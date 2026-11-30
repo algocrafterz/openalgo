@@ -12,7 +12,7 @@ from collections import Counter
 from datetime import date, timedelta
 
 from signal_engine.bugs import store
-from signal_engine.ops import logs
+from signal_engine.ops import exits, logs
 from signal_engine.ops.model import FAIL, OK, WARN, Check, write_phase
 
 #: Signatures that touch order flow or a known failure mode get named in the report.
@@ -91,9 +91,16 @@ def run(day: str) -> str:
         f"{sum(today.values())} errors today, of {len(today)} kinds; {new} new and {rising} "
         "happening more than usual, compared with the previous 5 trading days."
     )
-    return write_phase(
-        "logs", day, checks or [Check("errors", OK, "no error records today")], summary
-    )
+    checks = checks or [Check("errors", OK, "no error records today")]
+    # The unconfirmed exits come first: a position may be open with nothing managing it, which
+    # outranks every error signature. FAIL makes this phase RED, so the verdict, the workflow
+    # page and the bug tracker all show it. The full per-row list is in its own report.
+    exit_check, unresolved = exits.check()
+    checks.insert(0, exit_check)
+    exits.write_report(day, exit_check, unresolved)
+    if unresolved:
+        summary = f"{exits.headline(unresolved)}\n\nSee unconfirmed-exits-{day}.md.\n\n{summary}"
+    return write_phase("logs", day, checks, summary)
 
 
 # --- R3.2: conservative detector turning recurring errors into MEDIUM bugs -----------------------

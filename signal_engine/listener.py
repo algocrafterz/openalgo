@@ -137,7 +137,7 @@ def _is_exit_text(text: str) -> bool:
         return False
 
 
-def _record_phase_decline(text: str, source: str, reason: str) -> None:
+def _record_phase_decline(text: str, source: str, reason: str, sig_id: str | None = None) -> None:
     """Write a DECLINED row for a signal refused before it ever reached the pipeline.
 
     A signal that vanishes with nothing in the ledger is unauditable — which is exactly the
@@ -152,6 +152,8 @@ def _record_phase_decline(text: str, source: str, reason: str) -> None:
         signal = parse(text)
         if signal is None or signal.direction not in (Direction.LONG, Direction.SHORT):
             return
+        if sig_id and not signal.sig_id:
+            signal = signal.model_copy(update={"sig_id": sig_id})
         save_declined(signal, stage="channel_phase", reason=f"[{source}] {reason}")
     except Exception as e:
         logger.warning(f"Could not record declined signal from [{source}]: {e}")

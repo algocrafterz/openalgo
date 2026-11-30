@@ -193,6 +193,24 @@ def _check_duplicate(signal: Signal):
     return None
 
 
+def forget_duplicate(signal: Signal) -> None:
+    """Drop the duplicate-window key a validated signal left behind (outbox exit retry only).
+
+    The key shape must match _check_duplicate. A full exit whose handler raised before any order
+    left its key here, and the retry would be answered IGNORED. Nothing on the listener path calls
+    this, and it does not change how _check_duplicate decides.
+    """
+    _recent_signals.pop(
+        (
+            signal.strategy.upper(),
+            signal.symbol,
+            signal.direction.value,
+            signal.tp_level or signal.entry,
+        ),
+        None,
+    )
+
+
 # Order matters: blacklist before the EXIT short path, duplicate last (it records state).
 _CHECKS = (
     _check_blacklist,

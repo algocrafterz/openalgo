@@ -428,6 +428,10 @@ def run_open_day(env, monkeypatch, backfill_exit, sessions):
     }
     for name, value in lists.items():
         monkeypatch.setattr(readiness, name, lambda *a, _v=value, **k: list(_v))
+    # The unconfirmed-exit check reads the live outbox database: keep it healthy and hermetic here.
+    monkeypatch.setattr(
+        readiness.exits, "check", lambda *a, **k: (Check("unconfirmed exits", OK, "none"), [])
+    )
     captured = {}
     monkeypatch.setattr(
         readiness, "write_phase", lambda phase, day, checks, summary: captured.update(c=checks)
@@ -476,6 +480,7 @@ def test_the_check_is_in_the_open_day_phase_once_and_changes_no_other_check(env,
         "task openAlgoAutoStart",
         f"close-day {PREV}",
         "NSE calendar coverage",
+        "unconfirmed exits",
     ]
 
 

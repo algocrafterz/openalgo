@@ -41,6 +41,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from signal_engine import ingest_outbox
 from signal_engine.analysis.breakingtrade import alerts, eod_summary, flip_watch
 
 # Both strategies the scanner trades, paired with the alert `kind` their TP-hit exit routes
@@ -112,10 +113,12 @@ def _last_level_hit(symbol: str, since: str, strategy: str) -> str | None:
     can both be open on the same symbol at once (confirmed real: BANDHANBNK on 2026-09-23) -
     without this, the two positions' TP1/TP1.5/TP2 progress would be read as one shared state.
 
-    Only DELIVERED rows count as "hit". If Telegram delivery ever fails, the engine never
-    received the exit instruction - counting the attempt as done anyway would dedup out any
-    retry and leave that position silently stuck at the previous level forever. An undelivered
-    attempt is retried on the next poll instead, exactly like a poll that found nothing to send.
+    Only a row the engine has, or is about to have, counts as "hit": delivered = 1, or an outbox
+    row still pending, claimed, or unconfirmed (an exit that may have sold: it failed at or after
+    the order step, or a restart found it claimed with no ledger row; never repeated blind, and
+    an operator resolving it does not change that). A row the engine DECLINED, EXPIRED or could not dispatch (FAILED)
+    never became an exit, so counting it would dedup out any retry and leave that position
+    silently stuck at the previous level forever. It is retried on the next poll instead.
     """
     # datetime() on BOTH sides, not a raw string compare. trades.db writes executed_at with
     # datetime.isoformat() ("2026-09-11T11:46:43.327851") while this database writes
@@ -126,10 +129,11 @@ def _last_level_hit(symbol: str, since: str, strategy: str) -> str | None:
     # times for AXISBANK on 2026-09-11 between 14:52 and 14:54. Each carries ExitQtyPct 50,
     # so against a live position that is half the remainder exited, five times over.
     with alerts._connect() as conn:
+        marks = ",".join("?" for _ in ingest_outbox.LEVEL_SENT_STATUSES)
         rows = conn.execute(
             f"SELECT scan FROM alerts WHERE kind = 'tp_hit' AND symbol = ? AND strategy = ? "
-            f"AND {alerts.SINCE_CLAUSE} AND delivered = 1",
-            (symbol, strategy, since),
+            f"AND {alerts.SINCE_CLAUSE} AND (delivered = 1 OR engine_status IN ({marks}))",
+            (symbol, strategy, since, *ingest_outbox.LEVEL_SENT_STATUSES),
         ).fetchall()
     hit = {r[0] for r in rows}
     last = None
@@ -152,12 +156,11 @@ def _send_tp_hit(
     TP-HIT alerts (Entry/SL as 0.0 placeholders - the engine looks up the real position from its
     own tracker, not from this message) - so no special case is needed anywhere downstream.
 
-    Sent on `kind` (trade_signal for BREAKINGTRADE, trade_signal_watchlist for
+    Queued on `kind` (trade_signal for BREAKINGTRADE, trade_signal_watchlist for
     BREAKINGTRADE-WATCHLIST) so the exit lands on the SAME channel its entry did - matching
     every other per-strategy channel split in this module (see alerts.py's docstring).
 
-    Always records the attempt (delivered or not) - see _last_level_hit for why the delivered
-    flag, not the record itself, is what gates a retry.
+    Always records the attempt - see _last_level_hit for which outbox states count as sent.
     """
     message = "\n".join(
         [
@@ -170,7 +173,8 @@ def _send_tp_hit(
             f"ExitQtyPct: {exit_qty_pct:.1f}",
         ]
     )
-    delivered, message_id = alerts.send(message, kind)
+    # No Telegram: the row IS the exit instruction. It is written as an outbox row for the
+    # engine's drain (signal_engine/ingest_outbox.py), routed to the entry's strategy channel.
     alerts.record(
         "tp_hit",
         message,
@@ -179,8 +183,7 @@ def _send_tp_hit(
         scan=level,
         strategy=strategy,
         deliver=False,
-        delivered=delivered,
-        message_id=message_id,
+        engine_kind=kind,
     )
 
 

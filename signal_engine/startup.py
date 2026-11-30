@@ -12,7 +12,7 @@ from datetime import datetime
 
 from loguru import logger
 
-from signal_engine import mode_guard, order_reconcile
+from signal_engine import ingest_outbox, mode_guard, order_reconcile
 from signal_engine.api_client import fetch_available_capital, fetch_trading_mode
 from signal_engine.config import settings
 from signal_engine.db import fetch_last_entry_trade, set_trade_mode
@@ -1152,6 +1152,9 @@ async def _serve_until_shutdown(handle_message, shutdown_event) -> None:
     no new signals" and says so loudly, and only an actual shutdown signal ends it.
     """
     listener_task = asyncio.create_task(start_listener(handle_message))
+    # BreakingTrade signals arrive through the database outbox, not Telegram. The drain runs
+    # beside the listener and is cancelled with it (see ingest_outbox.py).
+    outbox_task = ingest_outbox.start(handle_message)
     shutdown_task = asyncio.create_task(shutdown_event.wait())
 
     done, _ = await asyncio.wait(
@@ -1162,7 +1165,7 @@ async def _serve_until_shutdown(handle_message, shutdown_event) -> None:
         await _enter_degraded_mode()
         await shutdown_task
 
-    for task in (listener_task, shutdown_task):
+    for task in (listener_task, shutdown_task, outbox_task):
         if not task.done():
             task.cancel()
 

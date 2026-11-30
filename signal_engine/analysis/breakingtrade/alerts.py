@@ -1,17 +1,18 @@
 """Telegram alerts for the scanner, persisted so they can be scored later.
 
-ONLY TRADE SIGNALS ARE POSTED. send() delivers a message only for the kinds in _SIGNAL_KINDS:
-the entry signals (alert_trade_signal) and the staged TP exits (tp_watch._send_tp_hit) that the
-engine's listener reads back from the strategy channel and trades. Every other kind (watchlist
-transitions, BTST list, structure flips, EOD scorecards, poller health, start/stop) is recorded
-in the database only. Outgoing Telegram notifications were removed in November 2026; critical
-data problems are logged and recorded only (see critical.py).
+TRADE SIGNALS GO TO THE ENGINE THROUGH A DATABASE OUTBOX, NOT TELEGRAM. A trade signal (the kinds in
+_SIGNAL_KINDS, plus the staged TP exits tp_watch records as 'tp_hit') is written to this table as an
+outbox row (engine_status = 'pending', see record()). The engine's own drain,
+signal_engine/ingest_outbox.py, reads the row and trades it through the same handle_message the
+Telethon listener uses, after the same two gates (the strategy channel's `enabled` flag and the
+analyze/live phase). Telegram refused the bot post in November 2026 ("chat not found"), and a signal
+that depends on a chat the bot cannot reach never trades. Every other kind (watchlist transitions,
+BTST list, structure flips, EOD scorecards, poller health, start/stop) is recorded only. Outgoing
+Telegram notifications were removed in November 2026; critical data problems are logged and recorded
+only (see critical.py).
 
-INBOUND SIGNAL TRANSPORT, NOT A NOTIFICATION: send() is the one outgoing Telegram HTTP call left
-in signal_engine. It posts a trade signal into its strategy channel so that the engine's own
-Telethon listener reads it back and trades it, exactly like a TradingView alert. Inside signal_engine
-the bot token (BREAKINGTRADE_BOT_TOKEN) is used by this transport only; the example strategy
-strategies/examples/momentum_rank_strategy.py reads the same token for its own posts.
+send() below is the old Telegram transport. Nothing in the poller calls it for a signal kind any
+more; it stays, guarded, because test_no_outgoing_telegram pins what it refuses.
 
 TWO DESIGN DECISIONS WORTH KNOWING
 
@@ -62,6 +63,7 @@ scratch.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import sqlite3
 import time
@@ -70,6 +72,7 @@ from datetime import datetime
 import httpx
 from dotenv import dotenv_values
 
+from signal_engine import ingest_outbox
 from signal_engine.analysis.breakingtrade import review, store
 from signal_engine.timeutils import IST
 
@@ -174,6 +177,8 @@ def _connect() -> sqlite3.Connection:
     conn = sqlite3.connect(store._DB_PATH, timeout=10)
     conn.executescript(_SCHEMA)
     _add_missing_columns(conn)
+    # The engine outbox columns, index and cutover marker (see signal_engine/ingest_outbox.py).
+    ingest_outbox.ensure_schema(conn)
     return conn
 
 
@@ -423,6 +428,17 @@ def send(text: str, kind: str = None, monospace: bool = False) -> tuple[bool, in
         return False, None
 
 
+def channel_name_for(kind: str) -> str:
+    """The config.yaml telegram.channels name this kind's engine gates are checked against.
+
+    Resolved at write time from the strategy group and OpenAlgo's current analyze/live phase,
+    the same decision chat_id_for() made when a signal was posted to Telegram. The outbox drain
+    checks that this channel is enabled and that its phase matches the running phase.
+    """
+    group = _CHANNEL_GROUP_BY_KIND.get(kind, _DEFAULT_CHANNEL_GROUP)
+    return f"{_CHANNEL_NAME_BY_GROUP[group]}-{_current_phase()}"
+
+
 def record(
     kind: str,
     message: str,
@@ -436,6 +452,7 @@ def record(
     when: datetime | None = None,
     range_integrity: int | None = None,
     entry_vs_ib: float | None = None,
+    engine_kind: str | None = None,
 ) -> bool:
     """Persist an alert row, optionally delivering it.
 
@@ -448,6 +465,13 @@ def record(
     when the caller already sent the message itself (the multi-symbol callers below), or filled
     in here when `deliver=True` does the sending.
 
+    ENGINE OUTBOX. A trade signal (a kind in _SIGNAL_KINDS) is never sent to Telegram. It is
+    written as an outbox row (engine_status = 'pending') that the engine's own drain
+    (signal_engine/ingest_outbox.py) reads and trades. `engine_kind` marks a row that is not a
+    signal kind itself but must reach the engine: tp_watch passes the entry's kind for a
+    'tp_hit' exit so the exit routes to the same strategy channel. Returns True when a new
+    pending row was written, False for a duplicate of a signal already queued this minute.
+
     when: the LOGICAL time this alert is for (defaults to wall-clock now). Callers whose
     dedup check keys off a caller-supplied timestamp - alert_btst()'s captured_at, the scan
     time rather than the moment record() happens to run - must pass it here too, or the
@@ -456,17 +480,35 @@ def record(
     with real datetime.now(), so on any day those two disagreed the "one message per day" gate
     never found the earlier row and sent a duplicate every run.
     """
-    if deliver:
+    route_kind = engine_kind or (kind if kind in _SIGNAL_KINDS else None)
+    if route_kind is None and deliver:
         delivered, message_id = send(message, kind)
+    if route_kind is not None:
+        # Apply the outbox schema, and so record the cutover on a first-ever write, BEFORE the
+        # row is stamped: a created_at older than the cutover is expired by the drain unread.
+        with contextlib.closing(_connect()):
+            pass
+    created_at = (
+        (when or datetime.now(IST).replace(tzinfo=None)).replace(microsecond=0).isoformat(sep=" ")
+    )
+    outbox = None
+    if route_kind is not None:
+        key = ingest_outbox.dedupe_key(kind, strategy, symbol, direction, scan, created_at)
+        outbox = (
+            "pending",
+            channel_name_for(route_kind),
+            key,
+            ingest_outbox.sig_id_for(key) if kind in _SIGNAL_KINDS else None,
+        )
+        delivered = False
     with _connect() as conn:
-        conn.execute(
-            "INSERT INTO alerts (created_at, kind, symbol, direction, scan, message, "
-            "delivered, message_id, strategy, range_integrity, entry_vs_ib) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        cur = conn.execute(
+            "INSERT OR IGNORE INTO alerts (created_at, kind, symbol, direction, scan, message, "
+            "delivered, message_id, strategy, range_integrity, entry_vs_ib, "
+            "engine_status, engine_channel, engine_dedupe_key, engine_sig_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
-                (when or datetime.now(IST).replace(tzinfo=None))
-                .replace(microsecond=0)
-                .isoformat(sep=" "),
+                created_at,
                 kind,
                 symbol,
                 direction,
@@ -477,8 +519,11 @@ def record(
                 strategy,
                 range_integrity,
                 entry_vs_ib,
+                *(outbox or (None, None, None, None)),
             ),
         )
+    if outbox is not None:
+        return cur.rowcount == 1
     return delivered
 
 

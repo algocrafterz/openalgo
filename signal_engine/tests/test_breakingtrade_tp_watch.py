@@ -17,10 +17,13 @@ def isolated_dbs(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "_DB_PATH", str(tmp_path / "breakingtrade.db"))
     monkeypatch.setattr("signal_engine.analysis.breakingtrade.flip_watch._TRADES_DB",
                          str(tmp_path / "trades.db"))
-    # Delivery must succeed by default here, unlike other test files - _last_level_hit's dedup
-    # is gated on delivered=1 (see its docstring), so a permanently-undelivered mock would make
-    # every "does it dedup" test re-fire forever regardless of whether the logic is correct.
-    monkeypatch.setattr(alerts, "send", lambda text, kind=None, monospace=False: (True, 999))
+    # TP exits reach the engine through the database outbox, never Telegram: send() must not be
+    # called at all. _last_level_hit counts a pending outbox row as already sent.
+    def _no_telegram(*args, **kwargs):
+        raise AssertionError("tp_watch must not post to Telegram")
+
+    monkeypatch.setattr(alerts, "send", _no_telegram)
+    monkeypatch.setattr(alerts, "_current_phase", lambda: "analyze")
 
 
 def _make_trades_db(path, rows):
@@ -208,18 +211,44 @@ class TestCheck:
         monkeypatch.setattr(eod_summary, "fetch_ltp", lambda symbol, exchange="NSE": None)
         assert tp_watch.check(datetime(2026, 9, 7, 10, 25)) == 0
 
-    def test_undelivered_tp_hit_is_retried_not_silently_dropped(self, monkeypatch):
-        """If Telegram is down when TP1 fires, the engine never got the exit instruction - the
-        next poll must try again, not treat the failed attempt as done."""
+    def test_a_queued_tp_hit_is_not_queued_again(self, monkeypatch):
+        """A pending outbox row is the exit instruction: the next poll must not repeat it."""
         entry, sl, tp1 = _open_long()
         monkeypatch.setattr(eod_summary, "fetch_ltp", lambda symbol, exchange="NSE": tp1)
-        monkeypatch.setattr(alerts, "send", lambda text, kind=None, monospace=False: (False, None))
 
         first = tp_watch.check(datetime(2026, 9, 7, 10, 25))
         second = tp_watch.check(datetime(2026, 9, 7, 10, 30))
 
-        assert first == 1
-        assert second == 1  # retried - TP1 was never actually delivered
+        assert (first, second) == (1, 0)
+
+    @pytest.mark.parametrize("status", ["declined", "expired", "failed"])
+    def test_a_refused_tp_hit_is_retried_not_silently_dropped(self, monkeypatch, status):
+        """If the engine refused the exit (declined, expired, failed), it never became an exit:
+        the next poll must queue it again, not treat the refused attempt as done."""
+        entry, sl, tp1 = _open_long()
+        monkeypatch.setattr(eod_summary, "fetch_ltp", lambda symbol, exchange="NSE": tp1)
+        assert tp_watch.check(datetime(2026, 9, 7, 10, 25)) == 1
+        with alerts._connect() as conn:
+            conn.execute("UPDATE alerts SET engine_status = ? WHERE kind = 'tp_hit'", (status,))
+
+        assert tp_watch.check(datetime(2026, 9, 7, 10, 30)) == 1
+        with alerts._connect() as conn:
+            rows = conn.execute(
+                "SELECT engine_status FROM alerts WHERE kind = 'tp_hit' ORDER BY rowid"
+            ).fetchall()
+        assert rows == [(status,), ("pending",)]
+
+    @pytest.mark.parametrize("status", ["claimed", "consumed", "unconfirmed"])
+    def test_a_tp_hit_the_engine_has_or_may_have_acted_on_is_never_repeated(
+        self, monkeypatch, status
+    ):
+        entry, sl, tp1 = _open_long()
+        monkeypatch.setattr(eod_summary, "fetch_ltp", lambda symbol, exchange="NSE": tp1)
+        assert tp_watch.check(datetime(2026, 9, 7, 10, 25)) == 1
+        with alerts._connect() as conn:
+            conn.execute("UPDATE alerts SET engine_status = ? WHERE kind = 'tp_hit'", (status,))
+
+        assert tp_watch.check(datetime(2026, 9, 7, 10, 30)) == 0
 
     def test_short_position_fires_on_price_falling_to_target(self, monkeypatch):
         from signal_engine.analysis.breakingtrade import flip_watch
@@ -277,7 +306,7 @@ class TestBothStrategiesWatched:
             ).fetchall()
         assert rows == [("BREAKINGTRADE", "TP1"), ("BREAKINGTRADE-WATCHLIST", "TP1")]
 
-    def test_a_watchlist_exit_routes_to_the_watchlist_send_kind(self, monkeypatch):
+    def test_a_watchlist_exit_routes_to_the_watchlist_channel(self, monkeypatch):
         from signal_engine.analysis.breakingtrade import flip_watch
 
         entry, sl, tp1 = 345.85, 341.20, 350.50
@@ -287,15 +316,14 @@ class TestBothStrategiesWatched:
               "2026-09-07 09:55:04")],
         )
         monkeypatch.setattr(eod_summary, "fetch_ltp", lambda symbol, exchange="NSE": tp1)
-        sent_kinds = []
-        monkeypatch.setattr(
-            alerts, "send",
-            lambda text, kind=None, monospace=False: (sent_kinds.append(kind), (True, 999))[1],
-        )
 
         tp_watch.check(datetime(2026, 9, 7, 10, 25))
 
-        assert sent_kinds == ["trade_signal_watchlist"]
+        with alerts._connect() as conn:
+            rows = conn.execute(
+                "SELECT engine_channel, engine_status FROM alerts WHERE kind = 'tp_hit'"
+            ).fetchall()
+        assert rows == [("intraday-breakingtrade-watchlist-analyze", "pending")]
 
 
 class TestMessageParsesCorrectly:
@@ -445,10 +473,6 @@ class TestFetchLtpFeedFirst:
             ],
         )
         monkeypatch.setattr("signal_engine.analysis.breakingtrade.flip_watch._TRADES_DB", db)
-        sent = []
-        monkeypatch.setattr(
-            alerts, "send", lambda text, kind=None, monospace=False: sent.append(text) or (True, 1)
-        )
         prices = iter([2290.0, 2296.1, 2300.0])
 
         def fake_post(url, json, timeout):
@@ -460,6 +484,8 @@ class TestFetchLtpFeedFirst:
         hits = [tp_watch.check(datetime(2026, 10, 28, 10, 30, 0)) for _ in range(3)]
 
         assert hits == [0, 1, 0]
+        with alerts._connect() as conn:
+            sent = [r[0] for r in conn.execute("SELECT message FROM alerts WHERE kind = 'tp_hit'")]
         assert sent == [
             "\n".join(
                 [

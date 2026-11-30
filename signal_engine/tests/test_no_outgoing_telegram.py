@@ -652,7 +652,8 @@ def test_every_allowlist_entry_is_still_needed():
 
 
 def test_the_bot_api_is_called_from_exactly_one_place():
-    """alerts.py makes the one HTTP post; tp_watch only goes through alerts.send."""
+    """alerts.py makes the one HTTP post (send(), which refuses every non-signal kind). Neither
+    record() nor tp_watch calls it for a trade signal any more: signals go to the engine outbox."""
     alerts_code = _python_code_text(
         (SIGNAL_ENGINE / "analysis/breakingtrade/alerts.py").read_text()
     )
@@ -660,7 +661,10 @@ def test_the_bot_api_is_called_from_exactly_one_place():
     assert "_TELEGRAM_API" in alerts_code
     tp_code = _python_code_text((SIGNAL_ENGINE / "analysis/breakingtrade/tp_watch.py").read_text())
     assert "httpx" not in tp_code and "requests" not in tp_code
-    assert "alerts.send" in tp_code
+    assert "alerts.send" not in tp_code
+    record_code = alerts_code[alerts_code.index("def record(") : alerts_code.index("def telegram_link")]
+    assert "send(" in record_code  # only for a kind that is not routed to the engine outbox
+    assert "route_kind is None and deliver" in record_code
 
 
 # ---------------------------------------------------------------------------------------------
@@ -772,62 +776,74 @@ def _rows():
         ("live", "trade_signal_ri", "BREAKINGTRADE-RI", "-1006", "[LIVE] "),
     ],
 )
-def test_alert_trade_signal_posts_the_signal_to_its_strategy_channel(
+def test_alert_trade_signal_posts_nothing_and_queues_for_the_engine(
     transport, phase, kind, strategy, channel, tag
 ):
+    """A trade signal never reaches Telegram: it is an outbox row routed to the strategy channel
+    for the current phase. `channel` and `tag` belong to the old Telegram contract."""
     transport.phase = phase
     plan = _plan()
     assert alerts.alert_trade_signal(plan, strategy=strategy, kind=kind) is True
-    (post,) = transport.posts
-    assert post["url"] == f"https://api.telegram.org/bot{TOKEN}/sendMessage"
-    assert post["json"]["chat_id"] == channel
+    assert transport.posts == []
     body = alerts.build_trade_signal_message(plan, strategy)
-    assert post["json"]["text"] == f"{tag}{body}"
-    assert body.startswith(f"{strategy} LONG\nSymbol: TCS\nEntry: 2283.1\nSL: 2270.0\n")
-    assert post["timeout"] == 15
-    ((row_kind, symbol, message, delivered, message_id, row_strategy, _scan),) = _rows()
-    assert (row_kind, symbol, message, delivered, message_id, row_strategy) == (
-        kind,
-        "TCS",
-        body,
-        1,
-        77,
-        strategy,
+    with alerts._connect() as conn:
+        ((row_kind, message, delivered, row_strategy, status, engine_channel, sig_id),) = (
+            conn.execute(
+                "SELECT kind, message, delivered, strategy, engine_status, engine_channel, "
+                "engine_sig_id FROM alerts"
+            ).fetchall()
+        )
+    group = {
+        "trade_signal": "intraday-breakingtrade",
+        "trade_signal_watchlist": "intraday-breakingtrade-watchlist",
+        "trade_signal_ri": "intraday-breakingtrade-ri",
+    }[kind]
+    assert (row_kind, message, delivered, row_strategy, status) == (
+        kind, body, 0, strategy, "pending",
     )
+    assert engine_channel == f"{group}-{phase}"
+    assert sig_id and sig_id.startswith("BTO")
 
 
 @pytest.mark.parametrize(
     ("kind", "strategy", "channel"),
     [
-        ("trade_signal", "BREAKINGTRADE", "-1001"),
-        ("trade_signal_watchlist", "BREAKINGTRADE-WATCHLIST", "-1003"),
-        ("trade_signal_ri", "BREAKINGTRADE-RI", "-1005"),
+        ("trade_signal", "BREAKINGTRADE", "intraday-breakingtrade-analyze"),
+        ("trade_signal_watchlist", "BREAKINGTRADE-WATCHLIST", "intraday-breakingtrade-watchlist-analyze"),
+        ("trade_signal_ri", "BREAKINGTRADE-RI", "intraday-breakingtrade-ri-analyze"),
     ],
 )
-def test_send_tp_hit_posts_the_exit_to_the_entrys_channel(transport, kind, strategy, channel):
+def test_send_tp_hit_queues_the_exit_for_the_entrys_channel(transport, kind, strategy, channel):
     tp_watch._send_tp_hit("TCS", "up", 2296.1, "TP1", 50.0, strategy, kind)
-    (post,) = transport.posts
-    assert post["json"]["chat_id"] == channel
-    assert post["json"]["text"] == (
-        f"[PAPER] {strategy} EXIT\nSymbol: TCS\nEntry: 0.0\nSL: 0.0\nTP: 2296.1\n"
+    assert transport.posts == []
+    with alerts._connect() as conn:
+        ((row_kind, message, delivered, row_strategy, scan, status, engine_channel, sig_id),) = (
+            conn.execute(
+                "SELECT kind, message, delivered, strategy, scan, engine_status, engine_channel, "
+                "engine_sig_id FROM alerts"
+            ).fetchall()
+        )
+    assert message == (
+        f"{strategy} EXIT\nSymbol: TCS\nEntry: 0.0\nSL: 0.0\nTP: 2296.1\n"
         "TPLevel: TP1\nExitQtyPct: 50.0"
     )
-    ((row_kind, _sym, _msg, delivered, message_id, row_strategy, scan),) = _rows()
-    assert (row_kind, delivered, message_id, row_strategy, scan) == (
-        "tp_hit",
-        1,
-        77,
-        strategy,
-        "TP1",
+    assert (row_kind, delivered, row_strategy, scan, status, engine_channel) == (
+        "tp_hit", 0, strategy, "TP1", "pending", channel,
     )
+    assert sig_id is None  # an exit carries no SigID of its own
 
 
-def test_send_tp_hit_is_recorded_undelivered_when_the_post_fails(transport):
-    transport.response = _Resp(status_code=403)
+def test_a_failing_telegram_cannot_affect_a_queued_signal(transport):
+    """The Bot API refusing the post (the cause of this change) has no effect on a signal."""
+    transport.response = _Resp(status_code=400)
+    assert alerts.alert_trade_signal(_plan()) is True
     tp_watch._send_tp_hit("TCS", "up", 2296.1, "TP1", 50.0, "BREAKINGTRADE", "trade_signal")
-    assert len(transport.posts) == 1
-    ((row_kind, _s, _m, delivered, message_id, _st, _sc),) = _rows()
-    assert (row_kind, delivered, message_id) == ("tp_hit", 0, None)
+    assert transport.posts == []
+    with alerts._connect() as conn:
+        assert conn.execute("SELECT engine_status FROM alerts").fetchall() == [
+            ("pending",),
+            ("pending",),
+        ]
 
 
 @pytest.mark.parametrize("failure", [_Resp(status_code=404), ConnectionError("no route")])

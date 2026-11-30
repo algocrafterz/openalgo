@@ -55,6 +55,13 @@ _PLAIN: dict[str, tuple[str, str]] = {
         "Daily risk limits start fresh.",
         "The daily risk counters already show trades before the open.",
     ),
+    "unconfirmed exits": (
+        "Every exit the engine sent is accounted for.",
+        "An exit or an entry may not have completed and the engine will not try again. Check "
+        "the broker for the positions listed and close any that are still open (or that you "
+        "do not want) by hand. The close-of-day "
+        "square-off does not prove it was handled.",
+    ),
     "errors since the last close": (
         "No errors since yesterday's close.",
         "Errors were logged since yesterday's close (most are usually broker connection drops).",

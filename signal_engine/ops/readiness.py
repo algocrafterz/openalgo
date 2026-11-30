@@ -22,7 +22,7 @@ import threading
 import urllib.request
 from datetime import date, datetime, timedelta
 
-from signal_engine.ops import automation, ipalert, jobs, logs, logscan, recovery, wakecheck
+from signal_engine.ops import automation, exits, ipalert, jobs, logs, logscan, recovery, wakecheck
 from signal_engine.ops.model import FAIL, IST, NOT_VERIFIED, OK, REPORTS, WARN, Check, write_phase
 from utils.logging import get_logger
 
@@ -617,6 +617,7 @@ def open_day(day: str) -> str:
         *_morning_tasks(day),
         _yesterday_close(day),
         _calendar_coverage(day),
+        exits.check()[0],
     ]
     summary = "Is everything ready before the market opens at 09:15?"
     return write_phase("open-day", day, checks, summary)

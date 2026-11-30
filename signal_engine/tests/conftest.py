@@ -99,6 +99,13 @@ def _never_touch_the_real_trades_db(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _never_touch_the_real_breakingtrade_db(tmp_path, monkeypatch):
+    """The engine's outbox drain reads data/breakingtrade.db, the poller's live alert log. Any
+    test that reaches startup (which starts the drain) must see an empty throwaway file."""
+    monkeypatch.setattr("signal_engine.ingest_outbox.DB_PATH", str(tmp_path / "outbox_bt.db"))
+
+
+@pytest.fixture(autouse=True)
 def _time_exit_clock_before_the_hard_deadline(monkeypatch):
     """Pin the wall clock the time exit reads to 14:45 IST.
 

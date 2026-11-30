@@ -244,3 +244,6 @@ mf finish
 FINISHED=1
 echo "=== close day $DAY done $(date +%T); status -> $STATUS ==="
 column -t -s $'\t' "$STATUS"
+# Last in the output so it cannot scroll past: exits the engine could not confirm. Read-only. Not a
+# step: a failure here never changes the close-day status. Exit 1 means some are unresolved or the outbox could not be read.
+timeout --kill-after=10 60 "${OPS[@]}" exits --day "$DAY" 2>> "$LOGS/ops_cron.log" || true

@@ -103,7 +103,7 @@ Same report and order, with these limits:
   | --- | --- | --- |
   | `eod` | `eod-<day>.md` (snapshot, ledger, pages vs fills, regression check) | 2, 3 |
   | `execution_health` | `execution-health-<day>.md` | 5 |
-  | `logs` | `logs-<day>.md` (error signatures, NEW/RISING vs 5 sessions) | 5 |
+  | `logs` | `logs-<day>.md` (error signatures, NEW/RISING vs 5 sessions; first check is unresolved unconfirmed BreakingTrade exits, FAIL = RED, detail in `unconfirmed-exits-<day>.md`: lead the report with it, section 2) | 2, 5 |
   | `weekly` (Fri) | `weekly-<mon>-to-<fri>.md` | 10 |
   | `backfill` | `signal_engine/logs/backfill_cron.log`, the day's `verify` lines | 8 |
   | `value_areas` | `value-areas-<day>.md` (the day's VAH/POC/VAL rows in `signal_engine/data/value_areas.db`, coverage) | 8 |
