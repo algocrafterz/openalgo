@@ -207,3 +207,6 @@ docs/audit/qa_audit/**/~$*
 
 # Generated weekly strategy performance reports (services/strategy_performance_report_service.py).
 /reports/
+
+# Generated review reports (docs/reviews/); report output only, nothing reads it.
+docs/reviews/
