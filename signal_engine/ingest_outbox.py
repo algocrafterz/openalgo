@@ -162,6 +162,9 @@ POLL_SECONDS = 1.5
 STARTUP_RETRY_MAX_SECONDS = 30.0
 #: After this many failed startup attempts every failure is also logged at CRITICAL.
 STARTUP_CRITICAL_AFTER = 3
+# How often the drain looks again when the BreakingTrade database has no signal table yet.
+# Kept well under the stale-signal limit so the first entries are not refused as stale.
+MISSING_TABLE_RECHECK_SECONDS = 5.0
 #: A claim whose owner is still alive is left alone unless it is older than this many seconds.
 CLAIM_MAX_AGE_SECONDS = 3600
 #: An entry written by an old poller (no engine_status) is only adopted while it is this fresh.
@@ -403,6 +406,21 @@ def _retrying(fn: Callable, path: str | None, read_only: bool = False):
     raise last  # type: ignore[misc]
 
 
+def signal_table_missing(path: str | None = None) -> str | None:
+    """Why the signal table cannot be used yet, or None when it exists. Never creates a file."""
+    target = path or DB_PATH
+    if not os.path.exists(target):
+        return "the database file does not exist"
+    found = _retrying(
+        lambda conn: conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'alerts'"
+        ).fetchone(),
+        target,
+        read_only=True,
+    )
+    return None if found else "the alerts table does not exist"
+
+
 def prepare(path: str | None = None) -> dict:
     """Make sure the outbox schema exists. Called once when the drain starts."""
     return _retrying(ensure_schema, path)
@@ -490,7 +508,7 @@ def release(row_id: int, note: str = "", path: str | None = None) -> bool:
 
 
 def fetch_unconfirmed(path: str | None = None) -> list[dict] | None:
-    """Every 'unconfirmed' exit row an operator has not resolved. Read-only; None = no database.
+    """Every unresolved 'unconfirmed' row (entry or exit). Read-only; None = no database.
 
     Unresolved means engine_status = 'unconfirmed' and engine_resolved_at is empty, whatever the
     age of the row: only `--resolve` ends it. Nothing else can, not even the close of the day,
@@ -523,27 +541,45 @@ def resolve_unconfirmed(
     now: datetime | None = None,
     path: str | None = None,
     symbol: str | None = None,
+    confirm_no_symbol: bool = False,
 ) -> bool:
-    """Record that an operator checked an 'unconfirmed' exit. Sends nothing, changes no status.
+    """Record that an operator checked an 'unconfirmed' order (entry or exit). Sends nothing.
 
-    engine_status stays 'unconfirmed', so tp_watch still counts the level as sent and the exit
+    engine_status stays 'unconfirmed', so tp_watch still counts the level as sent and the order
     can never be queued again. Only the resolved marker is written. False when the row is not an
-    unresolved unconfirmed exit. When symbol is given it is checked in the same statement as the
-    update (case and spaces ignored), so a row that changed state after it was read cannot be
-    resolved under the wrong symbol. A row with no recorded symbol has nothing to compare, so it
-    matches any symbol the operator names.
+    unresolved unconfirmed order, or when the outbox has not been migrated (this function never
+    changes a schema). When symbol is given it is checked in the same statement as the update
+    (case and spaces ignored), so a row that changed state after it was read cannot be resolved
+    under the wrong symbol. A row with no recorded symbol has nothing to compare: it is resolved
+    only when the operator names the symbol they checked AND sets confirm_no_symbol.
     """
 
+    target = path or DB_PATH
+    if not os.path.exists(target):
+        logger.warning("Nothing was resolved: the outbox database file does not exist.")
+        return False
+
     def work(conn):
-        add_missing_columns(conn)
+        have = _columns(conn)
+        if not {"engine_status", "engine_resolved_at", "engine_resolved_note"} <= have:
+            logger.warning(
+                "Nothing was resolved: the outbox database has not been migrated yet. "
+                "Run the upgrade first."
+            )
+            return False
         sql = (
             "UPDATE alerts SET engine_resolved_at = ?, engine_resolved_note = ? "
             "WHERE rowid = ? AND engine_status = 'unconfirmed' AND engine_resolved_at IS NULL"
         )
         args: tuple = (now_ist_text(now), note[:300], row_id)
-        if symbol is not None:
-            sql += " AND (trim(coalesce(symbol, '')) = '' OR lower(trim(symbol)) = lower(trim(?)))"
-            args += (symbol,)
+        if symbol is not None and symbol.strip():
+            sql += (
+                " AND (lower(trim(symbol)) = lower(trim(?))"
+                " OR (trim(coalesce(symbol, '')) = '' AND ?))"
+            )
+            args += (symbol, 1 if confirm_no_symbol else 0)
+        else:
+            sql += " AND trim(coalesce(symbol, '')) <> ''"
         cur = conn.execute(sql, args)
         return cur.rowcount == 1
 
@@ -826,12 +862,14 @@ class OutboxDrain:
         clock: Callable[[], datetime] | None = None,
         poll_seconds: float = POLL_SECONDS,
         exit_max_attempts: int = EXIT_MAX_ATTEMPTS,
+        missing_table_seconds: float = MISSING_TABLE_RECHECK_SECONDS,
     ) -> None:
         self._handle = handle_message
         self._path = db_path
         self._clock = clock or (lambda: datetime.now(UTC))
         self._poll = poll_seconds
         self._exit_cap = exit_max_attempts
+        self._missing_wait = missing_table_seconds
         self._prepared = False
         self._recovered = False
         self._cutover_alerted = False
@@ -867,6 +905,7 @@ class OutboxDrain:
         while not (self._prepared and self._recovered):
             try:
                 if not self._prepared:
+                    await self._wait_for_signal_table()
                     await self._io(prepare)
                     self._prepared = True
                 await self.recover()
@@ -884,6 +923,26 @@ class OutboxDrain:
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, STARTUP_RETRY_MAX_SECONDS)
 
+    async def _wait_for_signal_table(self) -> None:
+        """Wait, without creating anything, until the poller has made the signal table.
+
+        The poller owns the database file and its schema. A drain that created the file would
+        leave an empty database and fail every 30 seconds. One WARNING, then a quiet re-check.
+        A database that exists but cannot be read raises, and start-up logs it as before.
+        """
+        warned = False
+        while (why := await self._io(signal_table_missing)) is not None:
+            if not warned:
+                logger.warning(
+                    f"The BreakingTrade database has no signal table yet ({why}). No "
+                    "BreakingTrade signal can reach the engine until the signal poller creates "
+                    f"it. Checking again every {self._missing_wait:.0f} seconds."
+                )
+                warned = True
+            await asyncio.sleep(self._missing_wait)
+        if warned:
+            logger.info("The BreakingTrade signal table now exists; the outbox drain continues")
+
     async def drain_once(self) -> int:
         """Claim and process every pending row now. Returns how many this call claimed."""
         self._cutover_alerted = False
@@ -896,8 +955,28 @@ class OutboxDrain:
                 claimed.append(row)
         if claimed:
             # Concurrent, like the listener: a slow entry must not hold a TP exit behind it.
-            await asyncio.gather(*(self._process(r) for r in claimed), return_exceptions=True)
+            results = await asyncio.gather(
+                *(self._process(r) for r in claimed), return_exceptions=True
+            )
+            for row, result in zip(claimed, results, strict=True):
+                if isinstance(result, BaseException):
+                    self._log_process_error(row, result)
         return len(claimed)
+
+    @staticmethod
+    def _log_process_error(row: dict, exc: BaseException) -> None:
+        """Log an exception _process itself raised. Row states and retries are not touched."""
+        exit_row = _describe(row.get("message") or "")[0]
+        text = (
+            f"Outbox row {row.get('id')} ({row.get('kind')} {row.get('strategy')} "
+            f"{row.get('symbol')}) stopped with an unexpected error in the drain: "
+            f"{type(exc).__name__}: {exc}"
+        )
+        log = logger.opt(exception=exc)
+        if exit_row:
+            log.critical(text)
+        else:
+            log.error(text)
 
     # -- one row -------------------------------------------------------------------------
 
@@ -1434,14 +1513,19 @@ def _log_end(task: asyncio.Task) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """`--resolve ROW --symbol SYMBOL --note TEXT`: record that an operator checked an exit."""
+    """`--resolve ROW --symbol SYMBOL --note TEXT`: record that an operator checked an order."""
     parser = argparse.ArgumentParser(
         prog="python -m signal_engine.ingest_outbox",
-        description="Mark an 'unconfirmed' exit as checked by hand. Sends nothing.",
+        description="Mark an 'unconfirmed' order (entry or exit) as checked by hand. Sends nothing.",
     )
     parser.add_argument("--resolve", type=int, required=True, metavar="ROW_ID")
     parser.add_argument(
         "--symbol", required=True, help="the symbol on that row; guards against a mistyped row id"
+    )
+    parser.add_argument(
+        "--confirm-no-symbol",
+        action="store_true",
+        help="needed only when the row has no recorded symbol: you checked the --symbol position",
     )
     parser.add_argument("--note", required=True, help="what you found at the broker")
     parser.add_argument("--db-path", default=None, help="breakingtrade.db (default: the live one)")
@@ -1466,25 +1550,41 @@ def main(argv: list[str] | None = None) -> int:
     row = next((r for r in shown if r["id"] == args.resolve), None)
     if row is None or not migrated:
         sys.stdout.write(
-            f"Row {args.resolve} was not changed: it is not an unresolved unconfirmed exit, or "
-            "the outbox has not been migrated yet. Nothing was sent and nothing was altered.\n"
+            f"Row {args.resolve} was not changed: it is not an unresolved unconfirmed order "
+            "(entry or exit), or the outbox has not been migrated yet. Nothing was sent and "
+            "nothing was altered.\n"
         )
         return 1
     stored = (row["symbol"] or "").strip()
     if stored and stored.lower() != args.symbol.strip().lower():
         sys.stdout.write(
             f"Row {args.resolve} was not changed: it is for {row['symbol']}, not "
-            f"{args.symbol}. Check the row id in the unconfirmed-exits report.\n"
+            f"{args.symbol}. Check the row id in the unconfirmed orders report.\n"
         )
         return 1
-    if resolve_unconfirmed(args.resolve, args.note.strip(), path=args.db_path, symbol=args.symbol):
+    if not stored and not args.confirm_no_symbol:
         sys.stdout.write(
-            f"Row {args.resolve} is marked resolved. Nothing was sent. The exit is still never "
+            f"Row {args.resolve} was not changed: it has no recorded symbol, so {args.symbol} "
+            "cannot be checked against it. Check the broker position for that symbol yourself. "
+            "Then run the same command again with --confirm-no-symbol. Nothing was sent and "
+            "nothing was altered.\n"
+        )
+        return 1
+    if resolve_unconfirmed(
+        args.resolve,
+        args.note.strip(),
+        path=args.db_path,
+        symbol=args.symbol,
+        confirm_no_symbol=args.confirm_no_symbol,
+    ):
+        sys.stdout.write(
+            f"Row {args.resolve} is marked resolved. Nothing was sent. The order is still never "
             "sent again.\n"
         )
         return 0
     sys.stdout.write(
-        f"Row {args.resolve} was not changed: it is not an unresolved unconfirmed exit.\n"
+        f"Row {args.resolve} was not changed: it is not an unresolved unconfirmed order "
+        "(entry or exit).\n"
     )
     return 1
 

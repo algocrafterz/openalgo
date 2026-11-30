@@ -5,7 +5,7 @@
     uv run python -m signal_engine.ops logs [--day D]           error signatures vs the last 5 sessions
     uv run python -m signal_engine.ops jobs [--day D]           scheduled-job audit
     uv run python -m signal_engine.ops value-areas [--day D]    store the day's VAH/POC/VAL, check coverage
-    uv run python -m signal_engine.ops exits [--day D]          list unresolved unconfirmed exits (read-only; exit 1 when any)
+    uv run python -m signal_engine.ops exits [--day D]          list unresolved unconfirmed orders, entries and exits (read-only; exit 1 when any)
     uv run python -m signal_engine.ops track [--day D] [--logs [--write]]   record FAIL checks; log bugs dry-run unless --write
     uv run python -m signal_engine.ops retry-failed             overnight retry of yesterday's failed backfill (installed 08:56 line)
     uv run python -m signal_engine.ops recover                  08:36: retry only the open steps of the previous trading day

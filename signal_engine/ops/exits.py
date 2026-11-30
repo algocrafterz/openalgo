@@ -1,6 +1,6 @@
-"""Unresolved 'unconfirmed' BreakingTrade exits: the close-day and open-day check.
+"""Unresolved 'unconfirmed' BreakingTrade orders (entries and exits): the close-day and open-day check.
 
-An exit ends 'unconfirmed' when the engine may have sold but cannot prove it (see
+An order ends 'unconfirmed' when the engine may have sent it but cannot prove it (see
 signal_engine/ingest_outbox.py). The engine never sends it again, so only a person can finish it:
 check the broker, close the position by hand if it is open, then record that with
 `--resolve`. This module only reads. Unresolved means engine_status = 'unconfirmed' and
@@ -27,7 +27,8 @@ RESOLVE_HELP = (
     '--resolve <row> --symbol <symbol> --note "<what you found>"'
 )
 UNREADABLE = (
-    "The exit check could not read the outbox, so unconfirmed exits cannot be ruled out. "
+    "The check could not read the outbox, so unconfirmed orders (entries and exits) cannot be "
+    "ruled out. "
     "Check the broker positions for the BreakingTrade strategies by hand."
 )
 SQUARE_OFF_WARNING = (
@@ -81,7 +82,8 @@ def instruction(r: dict) -> str:
         return (
             f"This row has no recorded symbol. Check the broker positions for {r['strategy']} "
             "and close by hand any that are still open. Then resolve the row with the symbol "
-            f"of the position you checked: {command}"
+            f"of the position you checked, and add --confirm-no-symbol: {command} "
+            "--confirm-no-symbol"
         )
     command = RESOLVE_HELP.replace("<row>", shlex.quote(str(r["id"]))).replace(
         "<symbol>", shlex.quote(r["symbol"])
@@ -122,14 +124,14 @@ def headline(found: list[dict]) -> str:
 
 
 def _state(path: str | None) -> str | None:
-    """Why a readable outbox cannot hold unconfirmed exits yet, or None when it can."""
+    """Why a readable outbox cannot hold unconfirmed orders yet, or None when it can."""
 
     def work(conn):
         have = ingest_outbox._columns(conn)
         if not have:
-            return "outbox not migrated yet (no alerts table), so no unresolved exits"
+            return "outbox not migrated yet (no alerts table), so no unresolved orders"
         if "engine_status" not in have:
-            return "outbox not migrated yet (no engine_status column), so no unresolved exits"
+            return "outbox not migrated yet (no engine_status column), so no unresolved orders"
         return None
 
     return ingest_outbox._retrying(work, path or ingest_outbox.DB_PATH, read_only=True)
@@ -141,14 +143,14 @@ def check(path: str | None = None) -> tuple[Check, list[dict]]:
         found = rows(path)
         state = None if found is None else _state(path)
     except Exception:
-        logger.exception("The unconfirmed-exit list could not be read")
+        logger.exception("The unconfirmed-order list could not be read")
         return Check(CHECK_NAME, FAIL, UNREADABLE), []
     if found is None:
-        return Check(CHECK_NAME, OK, "no outbox database found, so no unresolved exits"), []
+        return Check(CHECK_NAME, OK, "no outbox database found, so no unresolved orders"), []
     if state:
         return Check(CHECK_NAME, OK, state), []
     if not found:
-        return Check(CHECK_NAME, OK, "no unresolved unconfirmed exits"), []
+        return Check(CHECK_NAME, OK, "no unresolved unconfirmed orders (entries and exits)"), []
     parts = [
         f"row {r['id']} {r['strategy']} {r['symbol']} {r['level']}"
         f"{' PARTIAL' if r['partial'] else ''}{' ENTRY' if r.get('entry') else ''} "
@@ -170,9 +172,9 @@ def render(found: list[dict], day: str, evidence: str | None = None) -> str:
     """The dedicated report. The first line is the headline; one block per row."""
     if not found:
         return (
-            f"# Unconfirmed exits, {day}: none unresolved\n\n"
+            f"# Unconfirmed orders (entries and exits), {day}: none unresolved\n\n"
             + (f"{evidence}.\n\n" if evidence else "")
-            + "Every exit the engine could not confirm has been resolved by an operator, or "
+            + "Every order the engine could not confirm has been resolved by an operator, or "
             "there were none.\n"
         )
     out = [
@@ -213,7 +215,7 @@ def run(day: str, path: str | None = None, folder: str | None = None) -> list[di
 
 def report_text(day: str, result: Check, found: list[dict]) -> str:
     if result.status == FAIL and not found:
-        return f"# ACTION REQUIRED, {day}: unconfirmed exits NOT CHECKED\n\n{UNREADABLE}\n"
+        return f"# ACTION REQUIRED, {day}: unconfirmed orders (entries and exits) NOT CHECKED\n\n{UNREADABLE}\n"
     return render(found, day, result.evidence)
 
 

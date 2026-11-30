@@ -20,6 +20,7 @@ Telegram answered the bot post with "chat not found" from 2026-11-25, so nothing
 `pending`, `claimed`, `consumed` (sets `delivered = 1`), `declined`, `expired`, `failed`, `unconfirmed`.
 An entry older than `stale_signal_seconds` is refused by the engine and set `expired`.
 An EXIT is never refused for age.
+The `engine_consumed_at` column means the time the row reached its final status. It is also written for `expired`, `failed` and `unconfirmed` rows, so it is not proof that the order was consumed or sent.
 
 ## Crash rule (a row left `claimed` at engine start)
 
@@ -61,7 +62,7 @@ placed by this engine. It is listed on close-day and open-day (`unconfirmed-exit
 2. Check the broker position for that strategy and symbol.
 3. If a position is open and unwanted, close it by hand. If it is flat, nothing more.
 4. Record it with `--resolve ROW --symbol SYMBOL --note "what you found"` (same command as an
-   exit). The entry is still never resent.
+   exit; see the symbol rule below). The entry is still never resent.
 
 ## Exit retry rule
 
@@ -96,11 +97,24 @@ partial). `sig_id` is `-` for a TP exit, which has none; the row id identifies i
 2. Check the broker position for that strategy and symbol (OpenAlgo position book).
 3. If it is still open, close it by hand. If it is flat or reduced as expected, nothing more.
 4. Record that you checked: `PYTHONPATH=. uv run python -m signal_engine.ingest_outbox --resolve
-   <row id> --symbol <symbol> --note "what you found"`. The symbol must match the row, so a
-   mistyped row id changes nothing. This sets `engine_resolved_at` and `engine_resolved_note`
-   only. It sends nothing and the row stays `unconfirmed`, so the exit is still never resent.
+   <row id> --symbol <symbol> --note "what you found"`. The symbol must match the row
+   (case and spaces ignored), so a mistyped row id changes nothing. This sets
+   `engine_resolved_at` and `engine_resolved_note` only. It sends nothing and the row stays
+   `unconfirmed`, so the order is still never resent.
 5. The existing reconcilers (order reconcile, the tracker position poll, the missing-stop retry)
    keep running; they book a position the broker shows flat. Nothing edits trade history.
+
+A row with no recorded symbol has nothing to match. For such a row you must pass the symbol you
+checked at the broker AND `--confirm-no-symbol`. Without the flag the command changes nothing and
+says: "Row N was not changed: it has no recorded symbol, so SYMBOL cannot be checked against it.
+Check the broker position for that symbol yourself. Then run the same command again with
+--confirm-no-symbol. Nothing was sent and nothing was altered."
+
+`--resolve` never changes a schema. On a database that has not been migrated it refuses and says:
+"Row N was not changed: it is not an unresolved unconfirmed order (entry or exit), or the outbox
+has not been migrated yet. Nothing was sent and nothing was altered." Run
+`cd upgrade && uv run migrate_breakingtrade_outbox.py` (or `migrate_all.py`) first. A path that does not exist is refused too, and the
+file is never created.
 
 Unresolved means `unconfirmed` with an empty `engine_resolved_at`, at any age. Close-day (the
 `logs` step, `unconfirmed-exits-<day>.md`, and `python -m signal_engine.ops exits`) and open-day
@@ -112,6 +126,13 @@ be read is retried up to 10 times, then an entry ends `failed` and an exit `unco
 
 - An unreadable cutover in `outbox_meta` is logged once per pass at CRITICAL. Entries are marked
   `failed` (they cannot be told from old-poller rows), exits still go ahead.
+- A drain that finds no BreakingTrade database file, or no `alerts` table, creates nothing. It
+  logs one WARNING ("The BreakingTrade database has no signal table yet ...") and checks again
+  every 5 seconds until the signal poller creates the table. A database that exists but cannot
+  be read still logs CRITICAL.
+- An exception raised by the drain's own handling of a row is logged with the row id, kind,
+  strategy and symbol (CRITICAL for an exit, ERROR for an entry). The row keeps its state and the
+  other rows in that pass still run.
 - A row with an unreadable `created_at` is marked `failed` and logged with its id, strategy,
   symbol and kind (CRITICAL as well for an exit). The drain and start-up recovery carry on with
   the other rows.
@@ -140,7 +161,8 @@ than it to `expired` without dispatch. The drain also refuses any row created be
 ## Upgrade
 
 `cd upgrade && uv run migrate_breakingtrade_outbox.py --status` shows what would change.
-`uv run migrate_all.py` runs it. The poller and the engine apply the same schema on connect.
+`uv run migrate_all.py` runs it. The poller and the engine apply the same schema on connect. The engine only does so when the
+database file and its `alerts` table already exist; it never creates the file.
 
 ## Not changed
 

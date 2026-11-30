@@ -2532,3 +2532,131 @@ async def test_two_drains_and_a_recover_never_send_one_entry_twice(env, real_ent
     rid2 = _queue_entry(symbol="INFY", age=3)
     await asyncio.gather(a.drain_once(), b.drain_once(), c.recover(), c.drain_once())
     assert len(real_entry.orders) == 1 and _status(rid2) == "consumed"
+
+
+# ---------------------------------------------------------------------------------------------
+# follow-up: a _process error is logged; a missing signal table is waited for, never created
+# ---------------------------------------------------------------------------------------------
+
+
+def _capture_log():
+    from loguru import logger as sink_logger
+
+    records = []
+    handler = sink_logger.add(lambda m: records.append(m.record), level="DEBUG")
+    return records, lambda: sink_logger.remove(handler)
+
+
+@pytest.mark.asyncio
+async def test_an_error_raised_by_process_itself_is_logged_and_the_other_rows_still_run(
+    env, monkeypatch
+):
+    exit_id = _queue_exit()
+    entry_id = _queue_entry(symbol="INFY")
+    other_id = _queue_entry(symbol="SBIN")
+    drain = OutboxDrain(Recorder())
+    real = drain._process
+    seen = []
+
+    async def flaky(row):
+        if row["id"] in (exit_id, entry_id):
+            raise ValueError("boom " + str(row["id"]))
+        seen.append(row["id"])
+        await real(row)
+
+    monkeypatch.setattr(drain, "_process", flaky)
+    records, stop = _capture_log()
+    try:
+        assert await drain.drain_once() == 3
+    finally:
+        stop()
+    assert seen == [other_id]
+    by_level = {}
+    for r in records:
+        if "stopped with an unexpected error" in r["message"]:
+            by_level[r["level"].name] = r["message"]
+    assert f"row {exit_id}" in by_level["CRITICAL"] and "BREAKINGTRADE" in by_level["CRITICAL"]
+    assert "TCS" in by_level["CRITICAL"] and "tp_hit" in by_level["CRITICAL"]
+    assert f"row {entry_id}" in by_level["ERROR"] and "INFY" in by_level["ERROR"]
+    assert "trade_signal" in by_level["ERROR"]
+    # row states are untouched by the logging
+    assert _status(exit_id) == "claimed" and _status(entry_id) == "claimed"
+
+
+@pytest.mark.asyncio
+async def test_a_missing_database_file_is_waited_for_and_never_created(tmp_path, monkeypatch):
+    path = str(tmp_path / "later.db")
+    monkeypatch.setattr(ingest_outbox, "DB_PATH", path)
+    monkeypatch.setattr(store, "_DB_PATH", path)
+    drain = OutboxDrain(Recorder(), poll_seconds=0.001, missing_table_seconds=0.01)
+    records, stop = _capture_log()
+    task = asyncio.create_task(drain._start_up())
+    try:
+        await asyncio.sleep(0.15)
+        assert not task.done()
+        assert not Path(path).exists()
+        warned = [r for r in records if r["message"].startswith("The BreakingTrade database has")]
+        assert len(warned) == 1 and warned[0]["level"].name == "WARNING"
+        assert not [r for r in records if r["level"].name in ("ERROR", "CRITICAL")]
+        with alerts._connect():  # the poller creates the schema
+            pass
+        await asyncio.wait_for(task, timeout=5)
+    finally:
+        stop()
+        task.cancel()
+    assert drain._prepared and drain._recovered
+    assert await drain.drain_once() == 0
+
+
+@pytest.mark.asyncio
+async def test_a_file_without_an_alerts_table_is_left_alone_until_the_table_appears(
+    tmp_path, monkeypatch
+):
+    path = str(tmp_path / "empty.db")
+    sqlite3.connect(path).close()
+    monkeypatch.setattr(ingest_outbox, "DB_PATH", path)
+    monkeypatch.setattr(store, "_DB_PATH", path)
+    before = Path(path).read_bytes()
+    drain = OutboxDrain(Recorder(), poll_seconds=0.001, missing_table_seconds=0.01)
+    records, stop = _capture_log()
+    task = asyncio.create_task(drain._start_up())
+    try:
+        await asyncio.sleep(0.1)
+        assert not task.done() and Path(path).read_bytes() == before
+        assert not [r for r in records if r["level"].name in ("ERROR", "CRITICAL")]
+        with alerts._connect():
+            pass
+        await asyncio.wait_for(task, timeout=5)
+    finally:
+        stop()
+        task.cancel()
+    assert drain._prepared
+
+
+@pytest.mark.asyncio
+async def test_a_file_that_is_not_a_database_still_logs_critical_and_does_not_just_wait(
+    tmp_path, monkeypatch
+):
+    path = str(tmp_path / "garbage.db")
+    Path(path).write_bytes(b"this is not an sqlite database " * 20)
+    monkeypatch.setattr(ingest_outbox, "DB_PATH", path)
+    monkeypatch.setattr(store, "_DB_PATH", path)
+    drain = OutboxDrain(Recorder(), poll_seconds=0.001, missing_table_seconds=0.01)
+    records, stop = _capture_log()
+    task = asyncio.create_task(drain._start_up())
+    try:
+        await asyncio.sleep(0.3)
+        assert not task.done()
+        levels = [r["level"].name for r in records]
+        assert "CRITICAL" in levels
+        assert not [r for r in records if r["message"].startswith("The BreakingTrade database has")]
+    finally:
+        stop()
+        task.cancel()
+    assert not drain._prepared
+
+
+def test_resolve_on_a_missing_path_creates_no_file_and_returns_false(tmp_path):
+    path = tmp_path / "nowhere.db"
+    assert ingest_outbox.resolve_unconfirmed(1, "checked", path=str(path)) is False
+    assert not path.exists()

@@ -92,7 +92,7 @@ def run(day: str) -> str:
         "happening more than usual, compared with the previous 5 trading days."
     )
     checks = checks or [Check("errors", OK, "no error records today")]
-    # The unconfirmed exits come first: a position may be open with nothing managing it, which
+    # The unconfirmed orders (entries and exits) come first: a position may be open with nothing managing it, which
     # outranks every error signature. FAIL makes this phase RED, so the verdict, the workflow
     # page and the bug tracker all show it. The full per-row list is in its own report.
     exit_check, unresolved = exits.check()

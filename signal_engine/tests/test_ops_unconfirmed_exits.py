@@ -452,7 +452,9 @@ def test_a_row_with_no_symbol_says_so_and_is_resolvable_with_the_symbol_checked(
         conn.commit()
     text = exits.instruction(exits.rows()[0])
     assert "no recorded symbol" in text and "--symbol -" not in text
-    assert ingest_outbox.main(["--resolve", str(rid), "--symbol", "TCS", "--note", "flat"]) == 0
+    assert "--confirm-no-symbol" in text
+    flat = ["--resolve", str(rid), "--symbol", "TCS", "--note", "flat", "--confirm-no-symbol"]
+    assert ingest_outbox.main(flat) == 0
     assert exits.check()[1] == []
 
 
@@ -596,3 +598,60 @@ def test_an_operator_can_resolve_an_unconfirmed_entry_and_it_leaves_the_list(db_
     with closing(sqlite3.connect(db_path)) as conn:
         status = conn.execute("SELECT engine_status FROM alerts WHERE rowid = ?", (rid,)).fetchone()
     assert status[0] == "unconfirmed"  # still never resent
+
+
+# -- follow-up: no-symbol rows need the flag, resolve never alters a schema ---------------------
+
+
+def _null_symbol_row(db_path):
+    rid = _add(db_path, symbol="TCS")
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.execute("UPDATE alerts SET symbol = NULL WHERE rowid = ?", (rid,))
+        conn.commit()
+    return rid
+
+
+def test_a_row_with_no_symbol_is_refused_without_the_flag(db_path, capsys):
+    rid = _null_symbol_row(db_path)
+    args = ["--resolve", str(rid), "--symbol", "TCS", "--note", "flat"]
+    assert ingest_outbox.main(args) == 1
+    out = capsys.readouterr().out
+    assert "no recorded symbol" in out and "--confirm-no-symbol" in out
+    assert _row(db_path, rid) == ("unconfirmed", None)
+
+
+def test_the_function_refuses_a_no_symbol_row_without_symbol_and_flag(db_path):
+    rid = _null_symbol_row(db_path)
+    assert ingest_outbox.resolve_unconfirmed(rid, "x", path=db_path) is False
+    assert ingest_outbox.resolve_unconfirmed(rid, "x", path=db_path, symbol="TCS") is False
+    assert ingest_outbox.resolve_unconfirmed(rid, "x", path=db_path, symbol="  ") is False
+    assert _row(db_path, rid) == ("unconfirmed", None)
+    done = ingest_outbox.resolve_unconfirmed(
+        rid, "x", path=db_path, symbol="TCS", confirm_no_symbol=True
+    )
+    assert done is True
+
+
+def test_the_flag_does_not_loosen_a_row_that_has_a_symbol(db_path, capsys):
+    rid = _add(db_path, symbol="TCS")
+    flag = ["--note", "x", "--confirm-no-symbol"]
+    assert ingest_outbox.main(["--resolve", str(rid), "--symbol", "INFY", *flag]) == 1
+    assert _row(db_path, rid) == ("unconfirmed", None)
+    assert ingest_outbox.main(["--resolve", str(rid), "--symbol", "TCS", *flag]) == 0
+
+
+def test_resolve_never_adds_columns_to_an_unmigrated_database(tmp_path):
+    old = tmp_path / "old.db"
+    with closing(sqlite3.connect(old)) as conn:
+        conn.executescript(alerts._SCHEMA)
+        alerts._add_missing_columns(conn)
+        conn.commit()
+
+    def cols():
+        with closing(sqlite3.connect(old)) as conn:
+            return [r[1] for r in conn.execute("PRAGMA table_info(alerts)")]
+
+    before, digest = cols(), _digest(old)
+    assert ingest_outbox.resolve_unconfirmed(1, "x", path=str(old), symbol="TCS") is False
+    assert cols() == before and "engine_resolved_at" not in cols()
+    assert _digest(old) == digest
