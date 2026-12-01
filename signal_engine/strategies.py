@@ -54,6 +54,11 @@ BREAKOUT_PY = "BREAKOUT-PY"
 # runner (strategy_core.ema_vwap_early). Paper only, like BREAKOUT-PY.
 EVWAP_EARLY_PY = "EVWAP-EARLY-PY"
 
+# EVWAP-EARLY-PY with one added rule: at most 4 open positions per direction at a time
+# (runner.strategies max_open_per_direction). Same core, parameters, stops and exits, its own
+# tag, book and P&L, so the two are compared on the same days. Paper only.
+EVWAP_EARLY_PY_CAP4 = "EVWAP-EARLY-PY-CAP4"
+
 # The Python runner's ORB15 (strategy_core.orb), a port of the Pine ORB build TradingView ran for
 # paper alerts. Paper only. It replaces the Pine ORB's entries on its own universe, so the Pine
 # alerts are kept as declined rows for the comparison (runner supersedes_pine_tag ORB).
@@ -102,6 +107,11 @@ REGISTRY: dict[str, StrategyMeta] = {
         EVWAP_EARLY_PY, None, False,
         "Python runner EMA/VWAP early displacement, trailing stop, no TP. Paper only (ANALYZE "
         "mode); lifecycle messages go to the admin notify channel, like BREAKOUT-PY.",
+    ),
+    EVWAP_EARLY_PY_CAP4: StrategyMeta(
+        EVWAP_EARLY_PY_CAP4, None, False,
+        "EVWAP-EARLY-PY variant, paper only (ANALYZE mode): identical rules plus at most 4 open "
+        "positions per direction (max_open_per_direction). Its own book, compared with the baseline.",
     ),
     ORB_PY: StrategyMeta(
         ORB_PY, None, False,

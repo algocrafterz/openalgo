@@ -43,6 +43,7 @@ from signal_engine.pipeline.strategies.orb import TAG as ORB_PY_TAG
 from signal_engine.pipeline.strategies.orb import OrbStrategy
 from signal_engine.pipeline.strategy import Strategy
 from signal_engine.pipeline.trail_driver import TrailExitDriver
+from signal_engine.strategies import EVWAP_EARLY_PY_CAP4
 from signal_engine.strategy_core import strategy_spec
 from signal_engine.strategy_core.breakout import BreakoutParams
 from signal_engine.timeutils import IST
@@ -63,10 +64,13 @@ def _spec_strategy(tag: str) -> Strategy:
 #: for paper-trading the Python signals beside the Pine BREAKOUT.
 #: EVWAP-EARLY-PY is the EMA/VWAP/ATR early-displacement strategy with a trailing stop and no
 #: take-profit (strategy_core.ema_vwap_early); its exits are owned by pipeline.trail_driver.
+#: EVWAP-EARLY-PY-CAP4 is the same strategy with the same default parameters under its own tag;
+#: its one difference, max_open_per_direction, is a config key enforced at entry in main.py.
 STRATEGY_FACTORIES: dict[str, Callable[[], Strategy]] = {
     "BREAKOUT": BreakoutStrategy,
     "BREAKOUT-PY": lambda: _spec_strategy("BREAKOUT-PY"),
     EVWAP_EARLY_TAG: EarlyDisplacementStrategy,
+    EVWAP_EARLY_PY_CAP4: lambda: EarlyDisplacementStrategy(name=EVWAP_EARLY_PY_CAP4),
     ORB_PY_TAG: OrbStrategy,
 }
 

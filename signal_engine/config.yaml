@@ -653,6 +653,23 @@ runner:
                  BHARTIARTL, SBIN, RECLTD, KOTAKBANK, ITC, HINDALCO, BANKBARODA, APOLLOTYRE,
                  FEDERALBNK, AXISBANK, ASHOKLEY, TATAPOWER, HDFCBANK, NTPC, BPCL]
 
+    # 2026-12-01: EVWAP-EARLY-PY-CAP4, PAPER ONLY, at the owner's request. The block above copied
+    # exactly, plus ONE rule: at most 4 positions open at a time per direction (4 LONG and 4 SHORT
+    # may coexist), counting open positions and entries being sent or watched. A signal over the
+    # cap is declined (stage risk_gates), never queued or retried. Its own tag, book and P&L; the
+    # baseline's positions never count toward its cap, and its positions never count toward the
+    # baseline. Compare with EVWAP-EARLY-PY on the same days:
+    # research/ideas/idea-033-ema-vwap-early-trail/variant-cap4.md.
+    EVWAP-EARLY-PY-CAP4:
+      signal_source: python
+      exit_plan: trailing_stop   # no targets; requires exit_owner strategy
+      exit_owner: strategy       # the strategy's trailing driver owns exits; the tracker adds no
+                                 # no-progress / loss-cut / profit-lock exits. Time exit still applies.
+      paper_only: true
+      supersedes_pine_tag: null  # no Pine counterpart
+      paper_limits: mode         # loose analyze limits, as the baseline
+      max_entries_per_direction_per_day: null   # as the baseline
+      max_open_per_direction: 4  # the one difference from EVWAP-EARLY-PY
 # ── No-progress Detection ────────────────────────────────
 # [tune] Move SL to break-even (or exit at market) when a trade hasn't progressed toward TP1.
 # Protects capital on "stuck" positions without waiting for the 15:00 time exit.
@@ -1023,6 +1040,11 @@ strategy_profiles:
     # Stops sit 0.10 ATR beyond the latest 5m swing. Floor raised 0.20% -> 0.40% on 2026-10-28:
     # round-trip charges are about 8 bps of price, so a 0.3% stop pays 0.27R in charges per trade
     # (0.20% pays 0.4R) while 12 sessions of stops under 0.3% averaged -0.36R gross.
+    min_sl_pct: 0.004
+  EVWAP-EARLY-PY-CAP4:
+    # Same profile as EVWAP-EARLY-PY above (no take-profit, 0.40% stop floor). Startup restore
+    # only visits strategies listed in this section, so the variant needs its own entry.
+    product: MIS
     min_sl_pct: 0.004
   EMA9VWAP:
     product: MIS

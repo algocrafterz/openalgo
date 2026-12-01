@@ -1869,6 +1869,50 @@ def _watch_token(strategy: str, symbol: str) -> str:
     return f"watch:{strategy}:{symbol}"
 
 
+#: Same-direction claims of strategies that set runner.strategies max_open_per_direction:
+#: claim token -> (strategy, symbol, direction). A claim is taken in the same synchronous step as
+#: the risk gates and held until the position is registered in the tracker or the entry ends
+#: without one, so an entry is never invisible to the cap in between. Empty for every other strategy.
+_direction_claims: dict[str, tuple[str, str, Direction]] = {}
+
+
+def _max_open_per_direction(strategy: str) -> int | None:
+    """The strategy's same-direction position cap, or None (no cap: the default)."""
+    runner = getattr(settings, "runner", None)
+    entry = runner.strategies.get(strategy.upper()) if runner is not None else None
+    return getattr(entry, "max_open_per_direction", None)
+
+
+def _claim_direction_slot(token: str, signal) -> None:
+    """Count an entry against its strategy's same-direction cap. No-op without a cap."""
+    if _max_open_per_direction(signal.strategy) is None:
+        return
+    _direction_claims.setdefault(
+        token, (signal.strategy.upper(), signal.symbol.upper(), signal.direction)
+    )
+
+
+def _release_direction_slot(token: str) -> None:
+    """Drop a same-direction claim. Idempotent."""
+    _direction_claims.pop(token, None)
+
+
+def _same_direction_symbols(strategy: str, direction) -> set[str]:
+    """Symbols this strategy holds or is entering in `direction`: tracked positions plus claims.
+
+    Deduplicated by symbol, so an entry registered in the tracker whose claim is not yet released
+    counts once. Synchronous, so a caller can check and claim with no await in between.
+    """
+    tag = strategy.upper()
+    symbols = {
+        p.symbol.upper()
+        for p in tracker.tracked_positions()
+        if p.strategy.upper() == tag and p.direction == direction
+    }
+    symbols.update(sym for s, sym, d in _direction_claims.values() if s == tag and d == direction)
+    return symbols
+
+
 def _hold_watched_entry_slot(signal) -> None:
     """Keep the slot of an entry whose fate is unknown reserved while it is watched.
 
@@ -1876,6 +1920,7 @@ def _hold_watched_entry_slot(signal) -> None:
     could take the slot, and a late fill adopted afterwards would leave the account over its cap.
     """
     risk_engine.reserve_entry(_watch_token(signal.strategy, signal.symbol), signal.strategy, signal.symbol)
+    _claim_direction_slot(_watch_token(signal.strategy, signal.symbol), signal)
 
 
 def _clear_unresolved(strategy: str, symbol: str) -> None:
@@ -1885,6 +1930,7 @@ def _clear_unresolved(strategy: str, symbol: str) -> None:
     slot is never visible as free in between.
     """
     risk_engine.release_entry(_watch_token(strategy, symbol))
+    _release_direction_slot(_watch_token(strategy, symbol))
     order_reconcile.clear_uncertain(strategy, symbol)
 
 
@@ -1912,6 +1958,9 @@ async def _handle_entry(signal) -> None:
         await _place_reserved_entry(signal)
     finally:
         risk_engine.release_entry(_entry_token(signal))
+        # Released only here, after _establish_position has registered the position (or the entry
+        # ended without one), so the same-direction cap never sees the entry as gone in between.
+        _release_direction_slot(_entry_token(signal))
 
 
 async def _place_reserved_entry(signal) -> None:
@@ -2116,8 +2165,21 @@ async def _entry_passes_risk_gates(signal) -> bool:
         await _decline(signal, stage="risk_gates", reason="sector concentration limit")
         return False
 
+    per_direction = _max_open_per_direction(signal.strategy)
+    if per_direction is not None:
+        taken = len(_same_direction_symbols(signal.strategy, signal.direction))
+        if taken >= per_direction:
+            reason = (
+                f"same-direction position limit reached: {taken} of {per_direction} "
+                f"{signal.direction.value} positions already open or being entered"
+            )
+            logger.warning(f"{signal.strategy} entry for {signal.symbol} declined: {reason}")
+            await _decline(signal, stage="risk_gates", reason=reason)
+            return False
+
     # No await since the checks above: take the slot now so a concurrent entry sees it.
     risk_engine.reserve_entry(_entry_token(signal), signal.strategy, signal.symbol)
+    _claim_direction_slot(_entry_token(signal), signal)
     return True
 
 
@@ -2536,6 +2598,10 @@ async def _adopt_untracked_entry(pending, order_id: str) -> None:
         f"ENTRY {pending.symbol} [{pending.strategy}] order {order_id} completed after a timeout: "
         "adopting it and placing its stop"
     )
+    # The caller released the watch claim with no await before this line; this claim takes over
+    # until the position is registered, so the same-direction cap never sees the fill as gone.
+    adopt_token = f"adopt:{pending.strategy}:{pending.symbol}"
+    _claim_direction_slot(adopt_token, signal)
     try:
         await _establish_position(signal, order, order.quantity, trade_result)  # saves the entry
     except Exception:  # noqa: BLE001 - alert instead of losing the position silently
@@ -2544,6 +2610,8 @@ async def _adopt_untracked_entry(pending, order_id: str) -> None:
             "It has no stop: check the broker now."
         )
         return
+    finally:
+        _release_direction_slot(adopt_token)
     logger.info(
         f"ENTRY ADOPTED: {pending.symbol} [{pending.strategy}] order {order_id} filled after a timeout "
         "and is now tracked with its stop."

@@ -134,6 +134,10 @@ class RunnerStrategy:
     supersedes_pine_tag: str | None = None
     #: This strategy's own symbol list. None = the runner-wide `runner.universe`.
     universe: tuple | None = None
+    #: The most positions this strategy holds at one time in ONE direction (LONG and SHORT count
+    #: separately), open positions plus entries being sent or watched. Optional in config.yaml:
+    #: absent or null = no cap. Enforced in main._entry_passes_risk_gates.
+    max_open_per_direction: int | None = None
 
 
 @dataclass(frozen=True)
@@ -799,10 +803,21 @@ def _runner_strategies(raw) -> dict:
             universe = _runner_universe(universe)
             if not isinstance(universe, tuple):
                 raise ConfigError(f"{name}.universe must be a list of symbols or absent")
+        per_direction = body.get("max_open_per_direction")
+        if per_direction is not None and (
+            isinstance(per_direction, bool)
+            or not isinstance(per_direction, int)
+            or per_direction < 1
+        ):
+            raise ConfigError(
+                f"{name}.max_open_per_direction must be a whole number of at least 1, "
+                f"or null or absent (no cap), got {per_direction!r}"
+            )
         out[str(tag).upper()] = RunnerStrategy(
             source, plan, owner, paper_only, cap, limits,
             None if superseded is None else superseded.strip().upper(),
             universe,
+            max_open_per_direction=per_direction,
         )
     return out
 
