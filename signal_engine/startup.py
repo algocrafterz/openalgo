@@ -378,10 +378,16 @@ async def reconcile_open_positions(risk_engine, tracker) -> None:
 
     sl_orders = await _recover_sl_order_ids(open_broker_positions)
     unmatched: list = []
+    ambiguous_symbols: set = set()
     restored = _restore_tracker_positions(
-        tracker, open_broker_positions, configured_product, sl_orders, unmatched=unmatched
+        tracker,
+        open_broker_positions,
+        configured_product,
+        sl_orders,
+        unmatched=unmatched,
+        ambiguous_symbols=ambiguous_symbols,
     )
-    _log_unmatched_positions(unmatched)
+    _log_unmatched_positions(unmatched, ambiguous_symbols)
     if restored > 0:
         logger.info(f"Tracker restoration complete: {restored}/{actual_open} position(s) restored")
     risk_engine.seed_concentration((p.strategy, p.symbol) for p in tracker.tracked_positions())
@@ -473,6 +479,12 @@ _WORKING_STATUSES = ("open", "trigger pending", "trigger_pending", "pending", "p
 async def _recover_sl_order_ids(open_broker_positions) -> dict:
     """Live stop-order ids for the symbols still open, from the broker orderbook.
 
+    Two kinds of key: (SYMBOL, STRATEGY, ACTION) -> (order id, quantity) for a stop carrying a
+    strategy tag (_match_owned_sl_orders), and SYMBOL -> order id for an untagged stop
+    (_match_open_sl_orders). Sandbox rows carry their tag; live rows are tagged by OpenAlgo's
+    orderbook_service (attach_strategy, from the strategy book), and a live order with no
+    strategy-book record comes back with an empty tag, which is the untagged case.
+
     Best-effort: an unreachable orderbook leaves every restored position without a stop id,
     which is exactly the pre-2026-09-11 behaviour — worse than knowing, but not worse than
     failing startup over it. It is logged loudly because the consequence (a rejected exit)
@@ -490,12 +502,28 @@ async def _recover_sl_order_ids(open_broker_positions) -> dict:
             "(FUND LIMIT INSUFFICIENT). Verify open stops manually."
         )
         return {}
-    matched = _match_open_sl_orders(orderbook)
+    # A stop that carries a strategy tag belongs to that strategy only, so it is keyed by its
+    # owner; only an untagged stop (empty tag on the row) stays keyed by symbol.
+    untagged = [o for o in orderbook or [] if isinstance(o, dict) and not _stop_owner(o)]
+    matched = _match_open_sl_orders(untagged)
     open_symbols = {str(p.get("symbol", "")).upper() for p in open_broker_positions}
     recovered = {sym: oid for sym, oid in matched.items() if sym in open_symbols}
-    missing = open_symbols - set(recovered)
-    if recovered:
-        logger.info(f"SL recovery: matched working stop orders for {sorted(recovered)}")
+    owned = {k: v for k, v in _match_owned_sl_orders(orderbook).items() if k[0] in open_symbols}
+    # Only a stop on the exit side of the broker's position protects it: an entry-side tagged
+    # stop does not clear the warning. Per leg, _restore_tracker_positions warns for a leg whose
+    # symbol is covered here only by another strategy's stop.
+    exit_side = {
+        str(p.get("symbol", "")).upper(): "SELL" if int(p.get("quantity", 0) or 0) > 0 else "BUY"
+        for p in open_broker_positions
+    }
+    covered = {k[0] for k in owned if k[2] in (exit_side.get(k[0]), "")}
+    missing = open_symbols - set(recovered) - covered
+    if recovered or owned:
+        logger.info(
+            "SL recovery: matched working stop orders for "
+            f"{sorted(set(recovered) | {k[0] for k in owned})}"
+        )
+    recovered.update(owned)
     if missing:
         logger.warning(
             f"SL recovery: no working stop order found for {sorted(missing)} — these "
@@ -517,19 +545,87 @@ def _match_open_sl_orders(orderbook) -> dict:
     """
     matched: dict = {}
     for order in orderbook or []:
-        if not isinstance(order, dict):
-            continue
-        order_type = str(order.get("pricetype") or order.get("price_type") or "").upper()
-        if order_type not in _SL_ORDER_TYPES:
-            continue
-        status = str(order.get("order_status") or order.get("status") or "").lower()
-        if status not in _WORKING_STATUSES:
+        if not _is_working_stop(order):
             continue
         symbol = str(order.get("symbol") or "").upper()
         order_id = str(order.get("orderid") or order.get("order_id") or "")
         if symbol and order_id:
             matched[symbol] = order_id
     return matched
+
+
+def _is_working_stop(order, statuses=_WORKING_STATUSES) -> bool:
+    """True for an orderbook row that is a stop order still working at the broker."""
+    if not isinstance(order, dict):
+        return False
+    order_type = str(order.get("pricetype") or order.get("price_type") or "").upper()
+    if order_type not in _SL_ORDER_TYPES:
+        return False
+    status = str(order.get("order_status") or order.get("status") or "").lower()
+    return status in statuses
+
+
+#: An owned stop that has partly filled is still working for the rest (executor's
+#: _LIVE_ORDER_STATUSES says the same). The untagged symbol-keyed path keeps _WORKING_STATUSES.
+_OWNED_WORKING_STATUSES = (*_WORKING_STATUSES, "partially filled")
+
+
+def _stop_owner(order: dict) -> str:
+    """The strategy tag an orderbook row carries, upper case; "" when it carries none."""
+    return str(order.get("strategy") or "").strip().upper()
+
+
+def _stop_open_quantity(order: dict) -> int:
+    """What the stop still covers: pending_quantity when the row gives a positive one (a
+    partly filled stop), else quantity."""
+    for field in ("pending_quantity", "quantity"):
+        try:
+            value = abs(int(float(order.get(field) or 0)))
+        except (TypeError, ValueError):
+            value = 0
+        if value > 0:
+            return value
+    return 0
+
+
+def _match_owned_sl_orders(orderbook) -> dict:
+    """(SYMBOL, STRATEGY, ACTION) -> (order id, quantity) of each strategy's working stop.
+
+    The sandbox nets every strategy on a symbol into one position, so two strategies holding
+    the same symbol each have their own stop on the one netted row. A stop is owned by the
+    strategy tag it carries (the same exact-tag rule as executor.protective_orders), and only
+    that strategy's restored leg may take its id: a borrowed id is cancelled by the wrong
+    strategy's exit and booked against the wrong leg when it fills. Rows without a tag are
+    left to _match_open_sl_orders. Later orders win, as there. A partly filled stop still counts
+    (_OWNED_WORKING_STATUSES), for the quantity it still covers (_stop_open_quantity).
+    """
+    owned: dict = {}
+    for order in orderbook or []:
+        if not _is_working_stop(order, _OWNED_WORKING_STATUSES):
+            continue
+        owner = _stop_owner(order)
+        symbol = str(order.get("symbol") or "").upper()
+        order_id = str(order.get("orderid") or order.get("order_id") or "")
+        if not (owner and symbol and order_id):
+            continue
+        action = str(order.get("action") or "").upper()
+        owned[(symbol, owner, action)] = (order_id, _stop_open_quantity(order))
+    return owned
+
+
+def _owned_stop(sl_orders: dict, symbol: str, strategy: str, exit_action: str):
+    """(order id, quantity) of `strategy`'s own working exit-side stop on `symbol`, or None."""
+    key = (symbol.upper(), strategy.upper())
+    return sl_orders.get((*key, exit_action)) or sl_orders.get((*key, ""))
+
+
+def _other_strategy_stop(sl_orders: dict, symbol: str, strategy: str, exit_action: str) -> bool:
+    """True when another strategy owns a working exit-side stop on `symbol`."""
+    sym, me = symbol.upper(), strategy.upper()
+    return any(
+        isinstance(k, tuple) and k[0] == sym and k[1] != me and k[2] in (exit_action, "")
+        for k in sl_orders or {}
+    )
 
 
 def _prior_legs_kwargs(symbol: str, strategy: str, found: dict) -> dict:
@@ -572,19 +668,34 @@ def _entry_time_kwarg(found: dict) -> dict:
 def _restore_tracker_positions(
     tracker, open_broker_positions, configured_product, sl_orders: dict = None,
     unmatched: list | None = None,
+    ambiguous_symbols: set | None = None,
 ) -> int:
     """Rebuild tracker entries from trades.db so exit paths see real entry/sl/tp values.
 
-    `sl_orders` is _match_open_sl_orders()'s symbol -> live stop id map; a symbol missing
-    from it keeps the old blank, which is honest — the engine simply does not know of a stop
-    for it.
+    `sl_orders` is _recover_sl_order_ids()'s map. A leg takes the working stop its own strategy
+    tag owns on the exit side (_match_owned_sl_orders). An untagged stop, keyed by symbol only,
+    keeps the old rule and goes to the first leg, in a multi-leg book too. A leg with neither
+    gets a blank id, which is honest - the engine simply does not know of a stop for it.
+    Another strategy's stop, and the leg's own stop on the entry side, are never assigned:
+    the id would be cancelled by this leg's exit and booked against this leg when it fills.
+    This differs from the old code for a single leg in two cases, both now blank where the old
+    code took the symbol's last working stop: the only working stop carries another tag, or
+    the leg's own tagged stop is on the entry side. A blank id is re-protected by the poll
+    loop's missing-stop retry.
 
     2026-09-24: when multiple strategies traded the same symbol today (see
     _lookup_entry_legs), this restores ONE TrackedPosition per entry leg instead of
-    collapsing them into one under the broker's combined quantity. Only the first leg can
-    carry the recovered sl_order_id — _match_open_sl_orders keeps just one working-stop id
-    per symbol — but PositionTracker._retry_missing_sl (added the same day) re-protects any
-    other leg from the next poll cycle on, so a blank id here is temporary, not permanent.
+    collapsing them into one under the broker's combined quantity. A leg without its own
+    stop id is re-protected by PositionTracker._retry_missing_sl from the next poll cycle on,
+    so a blank id here is temporary, not permanent.
+
+    When several strategies entered the symbol on the broker's side but their entry
+    quantities do not add up to the broker's, _resolve_ambiguous_legs decides: a strategy
+    trades.db already shows closed is dropped, then each strategy's own working stop
+    quantity, then a unique entry quantity equal to the broker's (the old rule). Only a
+    position none of these explains is left untracked and reported in `unmatched`, never
+    merged under one strategy. Its symbol is also added to `ambiguous_symbols`, so the report
+    names the right cause.
 
     Returns the number of positions restored.
     """
@@ -592,6 +703,8 @@ def _restore_tracker_positions(
 
     sl_orders = sl_orders or {}
     restored = 0
+    # SYMBOL -> (exit action, strategies holding a leg), for _log_orphan_owned_stops.
+    held: dict = {}
     for bp in open_broker_positions:
         bsymbol = bp.get("symbol", "")
         if not bsymbol:
@@ -601,7 +714,25 @@ def _restore_tracker_positions(
         bexch = bp.get("exchange", settings.exchange)
         bprod = configured_product
 
-        legs = _lookup_entry_legs(bsymbol, broker_qty=bqty, is_long=(bdir == Direction.LONG))
+        is_long = bdir == Direction.LONG
+        ambiguous: list = []
+        legs = _lookup_entry_legs(bsymbol, broker_qty=bqty, is_long=is_long, ambiguous=ambiguous)
+        exit_action = "SELL" if is_long else "BUY"
+        if ambiguous:
+            legs = _resolve_ambiguous_legs(bsymbol, ambiguous, bqty, sl_orders, exit_action)
+            if not legs:
+                logger.critical(
+                    f"Tracker restore [{bsymbol}]: broker holds {int(bp.get('quantity', 0))} but "
+                    f"{len(ambiguous)} strategies ({', '.join(s for s, _ in ambiguous)}) entered "
+                    "it on this side today and neither their entries, their own working stops nor "
+                    "a unique entry quantity explain it - not tracked rather than merged under one "
+                    "strategy"
+                )
+                if unmatched is not None:
+                    unmatched.append((bsymbol, int(bp.get("quantity", 0))))
+                if ambiguous_symbols is not None:
+                    ambiguous_symbols.add(bsymbol)
+                continue
         if not legs:
             logger.critical(
                 f"Tracker restore [{bsymbol}]: broker holds {int(bp.get('quantity', 0))} but there is "
@@ -612,7 +743,9 @@ def _restore_tracker_positions(
             continue
 
         recovered_sl = sl_orders.get(bsymbol.upper(), "")
+        owners = held.setdefault(bsymbol.upper(), (exit_action, set()))[1]
         for i, (strategy_for_pos, found) in enumerate(legs):
+            owners.add(strategy_for_pos.upper())
             if tracker.find_position(bsymbol, strategy_for_pos) is not None:
                 continue
 
@@ -620,6 +753,20 @@ def _restore_tracker_positions(
             # this leg's. Split case: each leg gets its OWN recorded quantity, not the
             # combined total.
             leg_qty = found["quantity"] if len(legs) > 1 else bqty
+            # The leg's own tagged exit-side stop first. An untagged stop (empty tag on the
+            # row) keeps the old rule: the first leg only, in a multi-leg book too. Another
+            # strategy's stop, or this leg's own entry-side stop, is never taken.
+            own = _owned_stop(sl_orders, bsymbol, strategy_for_pos, exit_action)
+            leg_sl = own[0] if own else (recovered_sl if i == 0 else "")
+            if not leg_sl and _other_strategy_stop(
+                sl_orders, bsymbol, strategy_for_pos, exit_action
+            ):
+                # _recover_sl_order_ids counted the symbol as covered by that stop.
+                logger.warning(
+                    f"SL recovery: no working stop order of its own for {bsymbol} "
+                    f"[{strategy_for_pos}] - another strategy's stop on the symbol is not used; "
+                    "the poll loop will place one."
+                )
 
             prior = _prior_legs_kwargs(bsymbol, strategy_for_pos, found)
             tracker.register(
@@ -634,7 +781,7 @@ def _restore_tracker_positions(
                     tp=found["tp"],
                     direction=bdir,
                     entry_order_id=found["order_id"],
-                    sl_order_id=recovered_sl if i == 0 else "",
+                    sl_order_id=leg_sl,
                     # The leg's own recorded fill, not the broker's netted average: another
                     # strategy's fill on the symbol moves that average (HDFCBANK 2026-10-28
                     # restored at 678.6, EVWAP's stop fill, instead of its own 675.15).
@@ -649,34 +796,58 @@ def _restore_tracker_positions(
                 )
             )
             restored += 1
-            if i == 0:
-                sl_note = (
-                    f" sl_order={recovered_sl}"
-                    if recovered_sl
-                    else " sl_order=UNKNOWN (no working stop found in the orderbook)"
-                )
+            if leg_sl:
+                sl_note = f" sl_order={leg_sl}"
+            elif i == 0:
+                sl_note = " sl_order=UNKNOWN (no working stop found in the orderbook)"
             else:
                 sl_note = " sl_order=UNKNOWN (multi-leg restore — poll loop will re-protect)"
             logger.info(
                 f"Tracker restored [{bsymbol}:{strategy_for_pos}]: qty={leg_qty} "
                 f"entry={found['entry']} sl={found['sl']} tp={found['tp']}{sl_note}"
             )
+    _log_orphan_owned_stops(sl_orders, held)
     return restored
 
 
-def _log_unmatched_positions(unmatched: list) -> None:
-    """One log line for broker positions the restart could not match to an entry row.
+def _log_orphan_owned_stops(sl_orders: dict, held: dict) -> None:
+    """CRITICAL for a working exit-side stop whose owner tag has no restored leg on a symbol
+    that does have restored legs. Such a leg gets no stop id, so the poll loop places a second
+    stop while this one keeps working: if both trigger, the position can reverse."""
+    for key, value in (sl_orders or {}).items():
+        if not isinstance(key, tuple):
+            continue
+        symbol, owner, action = key
+        exit_action, owners = held.get(symbol, ("", None))
+        if owners and owner and owner not in owners and action in (exit_action, ""):
+            logger.critical(
+                f"RESTART: working stop {value[0]} on {symbol} belongs to {owner} (qty {value[1]}), "
+                "which holds no restored position on it. Cancel it at the broker or check the "
+                "strategy it belongs to."
+            )
+
+
+def _log_unmatched_positions(unmatched: list, ambiguous_symbols=()) -> None:
+    """One log line for broker positions the restart could not match to an entry row, and one
+    for those several strategies could have held (`ambiguous_symbols`).
 
     The entry row is written when the broker accepts the order, so an engine position should
     always match; one that does not is a manual trade or a lost record, and nothing manages it.
     """
-    if not unmatched:
-        return
-    listed = ", ".join(f"{sym} {qty:+d}" for sym, qty in unmatched)
-    logger.critical(
-        f"RESTART: broker positions with no entry trade in trades.db today: {listed}. "
-        "The engine does not track them (no stop management, no time exit). Check the broker now."
-    )
+    ambiguous = [(sym, qty) for sym, qty in unmatched or [] if sym in set(ambiguous_symbols)]
+    missing = [(sym, qty) for sym, qty in unmatched or [] if sym not in set(ambiguous_symbols)]
+    if missing:
+        listed = ", ".join(f"{sym} {qty:+d}" for sym, qty in missing)
+        logger.critical(
+            f"RESTART: broker positions with no entry trade in trades.db today: {listed}. "
+            "The engine does not track them (no stop management, no time exit). Check the broker now."
+        )
+    if ambiguous:
+        listed = ", ".join(f"{sym} {qty:+d}" for sym, qty in ambiguous)
+        logger.critical(
+            f"RESTART: broker positions several strategies could hold, not told apart: {listed}. "
+            "The engine does not track them (no stop management, no time exit). Check the broker now."
+        )
 
 
 def _gather_candidate_entries(bsymbol: str) -> list:
@@ -772,7 +943,9 @@ def _lookup_entry_trade(bsymbol: str, broker_qty: int = 0, is_long: bool = True)
     return row, strategy
 
 
-def _lookup_entry_legs(bsymbol: str, broker_qty: int = 0, is_long: bool = True) -> list:
+def _lookup_entry_legs(
+    bsymbol: str, broker_qty: int = 0, is_long: bool = True, ambiguous: list | None = None
+) -> list:
     """Find today's entry trade(s) for a symbol, split per strategy leg when the broker
     position is really the sum of several.
 
@@ -813,11 +986,101 @@ def _lookup_entry_legs(bsymbol: str, broker_qty: int = 0, is_long: bool = True) 
             "instead of merging them"
         )
         # Oldest first: an arbitrary but stable and deterministic choice for which leg is
-        # "first" (and so gets the one recoverable sl_order_id, if any — see caller).
+        # "first" (and so gets an untagged recovered sl_order_id, if any - see caller).
         return sorted(same_direction, key=lambda item: item[1].get("executed_at") or "")
 
+    if len(same_direction) > 1 and ambiguous is not None:
+        # Several strategies on this side and no exact split: the caller decides
+        # (_resolve_ambiguous_legs); merging under the single best match below would give one
+        # strategy the others' shares.
+        ambiguous.extend(sorted(same_direction, key=lambda item: item[1].get("executed_at") or ""))
     row, strategy = _lookup_entry_trade(bsymbol, broker_qty=broker_qty, is_long=is_long)
     return [(strategy, row)] if row is not None else []
+
+
+def _split_by_owned_stops(
+    bsymbol: str, candidates: list, broker_qty: int, sl_orders: dict, exit_action: str
+) -> list:
+    """Split an ambiguous broker position by each strategy's own working stop quantity.
+
+    `candidates` are the strategies that entered `bsymbol` today on the broker's side, oldest
+    first. A strategy with an own working exit-side stop is taken to hold that stop's quantity
+    (a stop is re-placed for the remaining quantity after a partial exit); a strategy with no
+    stop of its own is taken as closed. The split is used only when those quantities add up
+    exactly to the broker's; otherwise [] (_resolve_ambiguous_legs tries the next rule).
+    """
+    legs = []
+    for strategy, row in candidates:
+        own = _owned_stop(sl_orders or {}, bsymbol, strategy, exit_action)
+        if own and own[1] > 0:
+            legs.append((strategy, dict(row, quantity=own[1])))
+    if legs and sum(r["quantity"] for _, r in legs) == broker_qty:
+        split = ", ".join(f"{s}={r['quantity']}" for s, r in legs)
+        logger.info(
+            f"Tracker restore [{bsymbol}]: entries of {', '.join(s for s, _ in candidates)} do "
+            f"not add up to the broker's {broker_qty}; their own working stops do - restoring {split}"
+        )
+        return legs
+    return []
+
+
+def _resolve_ambiguous_legs(
+    bsymbol: str, candidates: list, broker_qty: int, sl_orders: dict, exit_action: str
+) -> list:
+    """The legs of a broker position that several same-side strategies' entries do not add up to.
+
+    fetch_last_entry_trade returns a strategy's last entry today even when that entry has since
+    been closed, so a closed twin is still a candidate here. In order:
+
+    1. A candidate trades.db shows closed (a later EXIT row, db.fetch_all_open_positions) is
+       dropped. When trades.db shows none of them open, nothing is dropped: that view cannot
+       tell which one holds the position.
+    2. One candidate left: it holds the broker's whole position (the caller restores it at the
+       broker quantity).
+    2b. After a drop, the remaining candidates' entry quantities add up exactly to the
+       broker's: one leg each, oldest first (the split _lookup_entry_legs makes).
+    3. Each candidate's own working stop quantity, when those add up exactly
+       (_split_by_owned_stops).
+    4. The old rule: exactly one candidate whose entry quantity equals the broker's. This also
+       runs when own stops exist but did not add up in step 3 (a stale stop quantity); the
+       caller still gives each leg only its own stop.
+
+    Returns [] for genuine ambiguity; the caller leaves the position untracked and flags it.
+    """
+    from signal_engine import db
+
+    open_keys = {
+        (str(p.get("strategy", "")).upper(), str(p.get("symbol", "")).upper())
+        for p in db.fetch_all_open_positions()
+    }
+    live = [(s, r) for s, r in candidates if (s.upper(), bsymbol.upper()) in open_keys]
+    if live and len(live) < len(candidates):
+        live_names = {s for s, _ in live}
+        logger.info(
+            f"Tracker restore [{bsymbol}]: "
+            f"{', '.join(s for s, _ in candidates if s not in live_names)} already closed in "
+            "trades.db today - not a candidate for the broker's position"
+        )
+        candidates = live
+        if len(live) > 1 and sum(int(r.get("quantity", 0) or 0) for _, r in live) == broker_qty:
+            logger.info(
+                f"Tracker restore [{bsymbol}]: entries of {', '.join(s for s, _ in live)} add up "
+                f"to the broker's {broker_qty} - restoring one position per entry"
+            )
+            return sorted(live, key=lambda item: item[1].get("executed_at") or "")
+    if len(candidates) == 1:
+        return candidates
+    legs = _split_by_owned_stops(bsymbol, candidates, broker_qty, sl_orders, exit_action)
+    if legs:
+        return legs
+    exact = [(s, r) for s, r in candidates if int(r.get("quantity", 0) or 0) == broker_qty]
+    if len(exact) == 1:
+        logger.info(
+            f"Tracker restore [{bsymbol}]: own stops do not explain it; only "
+            f"{exact[0][0]}'s entry matches the broker's {broker_qty} - restoring it"
+        )
+        return exact
+    return []
 
 
 def _direction_name(direction) -> str:
