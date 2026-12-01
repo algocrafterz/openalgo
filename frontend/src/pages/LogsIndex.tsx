@@ -6,6 +6,7 @@ import {
   ClipboardList,
   Clock,
   FileText,
+  FileX,
   FlaskConical,
   HeartPulse,
   Shield,
@@ -63,6 +64,14 @@ export default function LogsIndex() {
       href: '/logs/workflow',
       color: 'bg-emerald-600',
       countLabel: 'schedule',
+    },
+    {
+      title: 'Not Traded Signals',
+      description: 'Signals that were declined or whose order failed, with the reason for each',
+      icon: FileX,
+      href: '/logs/not-traded',
+      color: 'bg-rose-500',
+      countLabel: 'signals',
     },
     {
       title: 'Bug Tracker',
