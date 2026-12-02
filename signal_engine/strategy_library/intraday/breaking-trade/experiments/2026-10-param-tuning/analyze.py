@@ -12,11 +12,16 @@ cols = ["trial", "period", "n", "net4", "exp4", "exp8", "t4", "pf4", "dd4", "lon
 
 def verdict(r, b):
     f = []
-    if r.n < 30: f.append("n<30")
-    if r.exp4 - b.exp4 < 0.03: f.append(f"dExp={r.exp4-b.exp4:+.3f}")
-    if not r.pf4 > b.pf4: f.append("PF")
-    if r.dd4 < b.dd4: f.append("DD")
-    if r.long_exp4 < b.long_exp4 or r.short_exp4 < b.short_exp4: f.append("side")
+    if r.n < 30:
+        f.append("n<30")
+    if r.exp4 - b.exp4 < 0.03:
+        f.append(f"dExp={r.exp4-b.exp4:+.3f}")
+    if not r.pf4 > b.pf4:
+        f.append("PF")
+    if r.dd4 < b.dd4:
+        f.append("DD")
+    if r.long_exp4 < b.long_exp4 or r.short_exp4 < b.short_exp4:
+        f.append("side")
     return f
 
 print("| trial | period | n | net4 Rs | exp net4 R | exp net8 R | t | PF | maxDD Rs | long n/exp | short n/exp | fails |")

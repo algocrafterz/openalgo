@@ -12,7 +12,7 @@ import os
 import shutil
 import subprocess
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 
 from signal_engine.ops.model import FAIL, IST, NOT_VERIFIED, OK, WARN, Check
 
@@ -45,7 +45,7 @@ def parse_output(text: str) -> datetime | None:
         parsed = datetime.fromisoformat(head + ("." + frac[:6] if frac else ""))
     except ValueError:
         return None
-    return parsed.replace(tzinfo=timezone.utc).astimezone(IST)
+    return parsed.replace(tzinfo=UTC).astimezone(IST)
 
 
 def _powershell() -> str | None:

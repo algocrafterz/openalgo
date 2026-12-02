@@ -1,6 +1,6 @@
 """Open-day late-wake check: was the PC resumed or booted after 08:30 IST on a trading day (BUG-024)?"""
 
-from datetime import datetime
+from datetime import UTC, datetime
 
 import pytest
 
@@ -59,9 +59,7 @@ def test_a_raising_provider_is_not_verified():
 
 
 def test_a_utc_time_is_converted_to_ist():
-    from datetime import timezone
-
-    utc = datetime(2026, 11, 6, 4, 9, 21, tzinfo=timezone.utc)  # 09:39:21 IST
+    utc = datetime(2026, 11, 6, 4, 9, 21, tzinfo=UTC)  # 09:39:21 IST
     assert run(utc).status == FAIL
 
 

@@ -109,8 +109,6 @@ def variants_10y(t: pd.DataFrame, chosen: dict, tbl: pd.DataFrame) -> pd.DataFra
     def add(name: str, w: pd.Series) -> None:
         for col in ("net2", "net5"):
             d = t.assign(w=w, x=t[col] * w, base=t[col])
-            taken = d[d.w > 0]
-            per_slot = d.x.sum() / len(d)
             diff = d.x - d.base
             lo, hi = day_block_boot(d.assign(diff=diff), "diff")
             for win, sub in (("ALL", d), ("OOS", d[d.window == "OOS"])):
@@ -146,7 +144,6 @@ def paper_replay(chosen_feature: pd.DataFrame, tbl: pd.DataFrame) -> pd.DataFram
     risk = (o.fill - o.sl).abs()
     notional = o.fill * o.qty
     stat = np.array([float(sched.charge(buy_value=n, sell_value=n, orders=2)) for n in notional]) / o.qty
-    out = []
     feats = chosen_feature
     o = o.join(feats, on="day")
     for slip in (2, 5, 10):
