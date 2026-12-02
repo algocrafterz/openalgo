@@ -28,6 +28,7 @@ from signal_engine.executor import (
     _SCAN_BEFORE_CLEAR,
     _UNCONFIRMED_SL,
     HOLD_MESSAGE,
+    PositionStop,
     adopt_resting_stop,
     build_exit_order,
     cancel_live_protective_orders,
@@ -35,10 +36,20 @@ from signal_engine.executor import (
     flag_duplicate_stop_groups,
     place_sl_order,
     resolve_pending_duplicate_stops,
+    resolve_stray_stops,
+    retire_episode,
+    round_to_tick,
+    stray_watch_keys,
 )
 from signal_engine.models import Direction, OrderStatus
 from signal_engine.risk import RiskEngine
 from signal_engine.timeutils import IST
+
+
+def _stop_key(pos) -> tuple:
+    """The executor's (strategy, symbol, action) key of a position's protective stop."""
+    action = "SELL" if pos.direction == Direction.LONG else "BUY"
+    return (str(pos.strategy).upper(), str(pos.symbol).upper(), action)
 
 
 def _dedupe_breakingtrade_overlap(records: list) -> list:
@@ -642,6 +653,14 @@ class PositionTracker:
         pos = self._positions.pop(key, None)
         if pos:
             logger.info(f"Unregistered position: {key}")
+            # BUG-042: a stop of this position still being placed (sandbox) is no longer waited
+            # for; if it lands on the closed position, resolve_stray_stops cancels it.
+            try:
+                retire_episode(
+                    _stop_key(pos), getattr(pos, "entry_order_id", "") or "", "position closed"
+                )
+            except Exception:  # noqa: BLE001 - bookkeeping must not break unregister
+                logger.exception(f"Could not retire the stop episode of {key}")
         # Purge stale throttle entries for this key so a later re-entry starts fresh
         for kind in ("age", "poll_wait"):
             self._last_debug_log.pop((key, kind), None)
@@ -1224,6 +1243,7 @@ class PositionTracker:
         """
         try:
             await self._audit_duplicate_stops()
+            await self._resolve_stray_stops()
             await resolve_pending_duplicate_stops()
             for strategy, symbol, _action in escalations():
                 logger.error(
@@ -1232,6 +1252,37 @@ class PositionTracker:
                 )
         except Exception:  # noqa: BLE001 - see docstring
             logger.exception("Protective stop reconciliation failed")
+
+    async def _resolve_stray_stops(self) -> None:
+        """Late stops of retired episodes (BUG-042 re-entry, sandbox). No read when none is watched.
+
+        A watched key with no tracked position counts as flat only when a readable position-book
+        row proves this strategy's own quantity is zero; unreadable or non-zero is not flat.
+        """
+        watched = stray_watch_keys()
+        if not watched:
+            return
+        positions = {}
+        for pos in self._positions.values():
+            long_ = pos.direction == Direction.LONG
+            trigger = (
+                round_to_tick(pos.sl, "up" if long_ else "down") if pos.sl and pos.sl > 0 else 0.0
+            )
+            positions[_stop_key(pos)] = PositionStop(
+                owner=getattr(pos, "entry_order_id", "") or "",
+                quantity=int(pos.quantity),
+                trigger=trigger,
+                sl_order_id=pos.sl_order_id or "",
+            )
+        flat = set()
+        for key, (exchange, product) in watched.items():
+            if key in positions:
+                continue
+            strategy, symbol, _action = key
+            own = await self.fetch_own_position_proven(symbol, strategy, exchange, product)
+            if own == 0:
+                flat.add(key)
+        await resolve_stray_stops(positions=positions, flat=flat)
 
     async def _audit_duplicate_stops(self) -> None:
         now = time.monotonic()
@@ -1348,6 +1399,7 @@ class PositionTracker:
                     sl_price=pos.sl,
                     product=pos.product,
                     strategy_tag=pos.strategy,
+                    owner=getattr(pos, "entry_order_id", ""),
                 )
                 if result.status == OrderStatus.SUCCESS:
                     pos.sl_order_id = result.order_id
@@ -1382,6 +1434,7 @@ class PositionTracker:
                 product=pos.product,
                 strategy_tag=pos.strategy,
                 fetch_book=fetch_orderbook,
+                owner=getattr(pos, "entry_order_id", ""),
             )
         except Exception:  # noqa: BLE001 - recovery must never break the poll
             logger.exception(f"{key}: reconcile-only stop adoption failed")
@@ -2408,6 +2461,7 @@ class PositionTracker:
             sl_price=pos.sl,
             product=pos.product,
             strategy_tag=pos.strategy,
+            owner=getattr(pos, "entry_order_id", ""),
         )
         if sl_result.status != OrderStatus.SUCCESS:
             logger.critical(
@@ -2429,6 +2483,7 @@ class PositionTracker:
             sl_price=be_price,
             product=pos.product,
             strategy_tag=pos.strategy,
+            owner=getattr(pos, "entry_order_id", ""),
         )
         if sl_result.status == OrderStatus.SUCCESS:
             pos.sl = be_price
@@ -2925,6 +2980,7 @@ class PositionTracker:
                 place_sl_order(
                     symbol=pos.symbol, exchange=pos.exchange, direction=pos.direction,
                     quantity=qty, sl_price=pos.sl, product=pos.product, strategy_tag=pos.strategy,
+                    owner=getattr(pos, "entry_order_id", ""),
                 ),
                 timeout=None if left is None else max(1.0, left),
             )

@@ -1766,6 +1766,7 @@ async def _place_runner_sl(
         sl_price=new_sl_price,
         product=pos.product,
         strategy_tag=pos.strategy,
+        owner=getattr(pos, "entry_order_id", "") or "",
     )
     if sl_result.status == OrderStatus.SUCCESS:
         pos.sl = new_sl_price  # update tracked SL so time_exit and check_positions stay consistent

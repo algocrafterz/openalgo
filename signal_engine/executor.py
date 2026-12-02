@@ -71,6 +71,9 @@ class _PendingDuplicate:
     since: float = 0.0  # time.monotonic() when first recorded
     failures: int = 0  # consecutive resolver passes that could not prove the key clean
     alerted: bool = False  # an operator alert for this key has been handed out
+    # The kept id an in-flight refusal cleared (reset_keep). Preferred only when the resolver
+    # must choose one of several live stops, so a tracked stop is never the one cancelled.
+    prior_keep: str = ""
 
 
 class _PendingDuplicateRegistry:
@@ -90,6 +93,18 @@ class _PendingDuplicateRegistry:
             self._items[key] = _PendingDuplicate(keep_id=keep_id, since=time.monotonic())
         elif keep_id:
             entry.keep_id = keep_id
+
+    def reset_keep(self, key) -> None:
+        """Forget the kept stop id of this key's entry (a new in-flight episode started).
+
+        The forgotten id is remembered as prior_keep: when several stops are live the resolver
+        keeps it (if it is still live) instead of the first one in the book.
+        """
+        entry = self._items.get(key)
+        if entry is not None:
+            if entry.keep_id:
+                entry.prior_keep = entry.keep_id
+            entry.keep_id = ""
 
     def get(self, key) -> "_PendingDuplicate | None":
         return self._items.get(key)
@@ -136,6 +151,37 @@ _LAST_UNKNOWN_SEND: dict[tuple, float] = {}
 _RESEND_GRACE_S = 25.0
 _MAX_UNKNOWN_SENDS = 2
 
+#: (strategy, symbol, action) -> time.monotonic() of the FIRST in-flight refusal of the current
+#: episode. The core refused a send because an identical stop is still being placed, which proves
+#: an earlier copy is pending. Never refreshed by later refusals, so the hold below is bounded.
+_INFLIGHT_SEEN: dict[tuple, float] = {}
+
+#: How long an in-flight stop is believed to be still pending. Equal to the sandbox's
+#: INFLIGHT_MAX_AGE_SECONDS (sandbox/order_manager.py:49); copied, not imported. After this the
+#: core itself stops refusing, so the hold ends and normal clearing/re-sending resumes.
+_INFLIGHT_HOLD_S = 300.0
+
+#: Start of the core's refusal of an identical order still being placed
+#: (sandbox/order_manager.py INFLIGHT_REJECTION_PREFIX). Same test as main._is_inflight_rejection.
+_INFLIGHT_REJECTION_MARKER = "duplicate order in flight"
+
+
+def is_inflight_rejection(result: TradeResult) -> bool:
+    """Did the core refuse this send because an identical copy is still being placed?"""
+    return result.status == OrderStatus.REJECTED and (
+        result.inflight is True or _INFLIGHT_REJECTION_MARKER in (result.message or "").lower()
+    )
+
+
+def _inflight_pending(key) -> bool:
+    """True while an in-flight refusal proves an earlier stop may still be landing.
+
+    Only _INFLIGHT_SEEN counts. A plain timeout (_LAST_UNKNOWN_SEND alone) keeps today's
+    behaviour: the resolver clears its flag on an empty book.
+    """
+    stamp = _INFLIGHT_SEEN.get(key)
+    return stamp is not None and time.monotonic() - stamp < _INFLIGHT_HOLD_S
+
 #: (strategy, symbol, action) -> when the first unresolved submission of the current episode began.
 #: A stop that landed AND fired after that moment is adopted instead of replaced.
 _EPISODE_START: dict[tuple, datetime] = {}
@@ -144,6 +190,105 @@ _EPISODE_START: dict[tuple, datetime] = {}
 #: resolver keeps their _UNCONFIRMED_SL flag even when the book shows 0 or 1 live stop, so the
 #: next place_sl_order reads the book and adopts a late stop before any send.
 _SCAN_BEFORE_CLEAR: set[tuple] = set()
+
+# ---------------------------------------------------------------------------------------------
+# Position episodes (BUG-042 re-entry). An episode is one position's unresolved stop submissions;
+# its owner is the entry order id of the position the stop protects ("" = unknown: a legacy
+# caller or a restored position without an entry id, which keeps the old behaviour exactly).
+# All of this is in memory: a restart forgets it.
+# ---------------------------------------------------------------------------------------------
+
+#: (strategy, symbol, action) -> owner of the current unresolved episode.
+_EPISODE_OWNER: dict[tuple, str] = {}
+
+
+@dataclass
+class _EpisodeShape:
+    """Exchange, product and the (quantity, trigger) of every unknown-outcome send of an episode."""
+
+    exchange: str
+    product: str
+    shapes: list
+
+
+#: (strategy, symbol, action) -> what the current episode sent with an unknown outcome.
+_EPISODE_SHAPES: dict[tuple, _EpisodeShape] = {}
+
+#: (strategy, symbol, action) -> (owner, order id) of the last stop confirmed or adopted for a
+#: position. The entry bracket is placed before tracker.register, so the tracker alone cannot
+#: say which stop protects a new position; the stray resolver never cancels this id.
+_EPISODE_STOP: dict[tuple, tuple[str, str]] = {}
+
+
+@dataclass
+class RetiredEpisode:
+    """An in-flight stop episode whose position is gone or replaced; its copy may still land."""
+
+    owner: str
+    start: datetime
+    quantity: int
+    trigger: float
+    inflight_since: float  # time.monotonic() of its first in-flight refusal
+    retired_at: float  # time.monotonic()
+    exchange: str = ""
+    product: str = ""
+    shapes: tuple = ()  # every (quantity, trigger) it sent with an unknown outcome
+    settled: bool = False  # its landed copy was cancelled, filled or adopted
+
+
+#: (strategy, symbol, action) -> retired in-flight episodes still watched for a late stop.
+_STRAY_WATCH: dict[tuple, list[RetiredEpisode]] = {}
+_STRAY_WATCH_TTL_S = 1800.0  # same bound as _UnconfirmedRegistry
+_STRAY_WATCH_MAX = 4  # per key; the oldest is dropped first
+
+#: (strategy, symbol, action) -> (new owner, retired episode) when a new position needs a stop
+#: of exactly the shape a retired episode may still land (the core refuses the copy meanwhile).
+_COLLISION: dict[tuple, tuple[str, RetiredEpisode]] = {}
+
+
+@dataclass(frozen=True)
+class AdoptionRecord:
+    """A stop placed for one entry that now protects another (audited carry-over)."""
+
+    order_id: str
+    from_owner: str
+    to_owner: str
+    quantity: int
+    trigger: float
+    at: datetime
+
+
+_ADOPTION_AUDIT: list[AdoptionRecord] = []
+_ADOPTION_AUDIT_MAX = 200
+
+#: Stray-stop resolver state: ids a flat key showed on the previous pass (two-pass rule), failed
+#: passes per key, and keys already escalated (escalations() hands them out once).
+_STRAY_SEEN: dict[tuple, set] = {}
+_STRAY_FAILURES: dict[tuple, int] = {}
+_STRAY_ALERTED: set[tuple] = set()
+
+#: A broker order stamp this many seconds before an episode start still counts as after it.
+_STAMP_SKEW_S = 2.0
+
+
+@dataclass(frozen=True)
+class PositionStop:
+    """What the stray resolver needs to know about a tracked position's stop."""
+
+    owner: str
+    quantity: int
+    trigger: float
+    sl_order_id: str = ""
+
+
+@dataclass(frozen=True)
+class StrayAction:
+    """One stray-stop decision: seen, cancelled, filled, unresolved or escalate_only."""
+
+    key: tuple
+    order_id: str
+    action: str
+
 
 #: loop -> {(strategy, symbol, action): Lock}. Locks bind to the loop that first waits on them,
 #: so they are kept per loop; one stop submission per key runs at a time.
@@ -161,6 +306,10 @@ def _stop_lock(key) -> asyncio.Lock:
 def _end_episode(key) -> None:
     _EPISODE_START.pop(key, None)
     _LAST_UNKNOWN_SEND.pop(key, None)
+    _INFLIGHT_SEEN.pop(key, None)
+    _EPISODE_OWNER.pop(key, None)
+    _EPISODE_SHAPES.pop(key, None)
+    _COLLISION.pop(key, None)
     if key in _SCAN_BEFORE_CLEAR:
         # The stop was scanned for and adopted or sent; the resolver's pass has settled the key
         # unless it is still pending, in which case it clears the flag itself on a later pass.
@@ -176,6 +325,231 @@ def _clear_unconfirmed(key) -> None:
         return
     _SCAN_BEFORE_CLEAR.discard(key)
     _UNCONFIRMED_SL.discard(key)
+    # The in-flight stamp belongs to the flag it was set for: a stale stamp would hold a later
+    # plain timeout of this key for up to _INFLIGHT_HOLD_S instead of the normal grace.
+    _INFLIGHT_SEEN.pop(key, None)
+
+
+def _note_episode(key, owner: str, order: Order) -> None:
+    """Record the owner and the shape of an unknown-outcome send of the current episode."""
+    _EPISODE_OWNER.setdefault(key, owner)
+    info = _EPISODE_SHAPES.get(key)
+    if info is None:
+        info = _EPISODE_SHAPES[key] = _EpisodeShape(order.exchange, order.product, [])
+    shape = (int(order.quantity), float(order.trigger_price))
+    if shape not in info.shapes:
+        info.shapes.append(shape)
+
+
+def _expire_stray_watch() -> None:
+    now = time.monotonic()
+    for key in list(_STRAY_WATCH):
+        kept = [w for w in _STRAY_WATCH[key] if now - w.retired_at <= _STRAY_WATCH_TTL_S]
+        if kept:
+            _STRAY_WATCH[key] = kept
+        else:
+            del _STRAY_WATCH[key]
+            _reset_stray_alert(key)
+
+
+def _reset_stray_alert(key) -> None:
+    """After an escalation, start counting again so a later problem on this key is escalated too.
+
+    Called when the key's stray watch is gone or a new episode is retired onto it. A key that
+    was never escalated keeps its count.
+    """
+    if key in _STRAY_ALERTED:
+        _STRAY_ALERTED.discard(key)
+        _STRAY_FAILURES.pop(key, None)
+
+
+def retire_episode(key, owner: str, reason: str) -> bool:
+    """Stop waiting for an in-flight stop of a position that is closed or replaced.
+
+    Only an episode with an in-flight refusal stamp (sandbox) and a recorded owner equal to
+    `owner` is retired; anything else (empty owner, plain timeout, another owner) is left exactly
+    as it is. The episode moves to the stray watch, so a copy that lands later is found and
+    cancelled, and the key's hold ends at once. Returns True when an episode was retired.
+    """
+    if owner and _EPISODE_STOP.get(key, ("", ""))[0] == owner:
+        _EPISODE_STOP.pop(key, None)  # that position no longer needs its stop protected
+    if not owner or _EPISODE_OWNER.get(key) != owner or key not in _INFLIGHT_SEEN:
+        return False
+    info = _EPISODE_SHAPES.get(key) or _EpisodeShape("", "", [])
+    shapes = tuple(info.shapes)
+    quantity, trigger = shapes[0] if shapes else (0, 0.0)
+    now = time.monotonic()
+    retired = RetiredEpisode(
+        owner=owner,
+        start=_EPISODE_START.get(key) or datetime.now(IST).replace(microsecond=0),
+        quantity=quantity,
+        trigger=trigger,
+        inflight_since=_INFLIGHT_SEEN[key],
+        retired_at=now,
+        exchange=info.exchange,
+        product=info.product,
+        shapes=shapes,
+    )
+    _expire_stray_watch()
+    watch = _STRAY_WATCH.setdefault(key, [])
+    watch.append(retired)
+    del watch[:-_STRAY_WATCH_MAX]
+    _reset_stray_alert(key)
+    _UNCONFIRMED_SL.discard(key)
+    _SCAN_BEFORE_CLEAR.discard(key)
+    _EPISODE_START.pop(key, None)
+    _LAST_UNKNOWN_SEND.pop(key, None)
+    _INFLIGHT_SEEN.pop(key, None)
+    _EPISODE_OWNER.pop(key, None)
+    _EPISODE_SHAPES.pop(key, None)
+    _PENDING_DUPLICATE_STOPS.reset_keep(key)
+    strategy, symbol, _action = key
+    logger.warning(
+        f"Stop for {symbol} [{strategy}] placed for entry {owner} is still being placed ({reason}); "
+        "no longer waiting for it. If it lands later it is checked and cancelled."
+    )
+    return True
+
+
+def _inherit_episode(key, retired: RetiredEpisode, owner: str, order: Order) -> None:
+    """A new position needs a stop of exactly the retired episode's shape, and the core refused
+    it because the old copy is still being placed. Hold with the OLD episode's start and
+    in-flight stamp, so the hold ends with the core's own 300 s marker, not 300 s from now."""
+    _UNCONFIRMED_SL.add(key)
+    _EPISODE_START[key] = retired.start
+    _INFLIGHT_SEEN[key] = retired.inflight_since
+    _LAST_UNKNOWN_SEND[key] = time.monotonic()
+    _EPISODE_OWNER[key] = owner
+    _EPISODE_SHAPES.pop(key, None)
+    _note_episode(key, owner, order)
+    _PENDING_DUPLICATE_STOPS.add(key, "")
+    _PENDING_DUPLICATE_STOPS.reset_keep(key)
+
+
+def _matching_retired(key, owner: str, quantity: int, trigger: float) -> RetiredEpisode | None:
+    """The newest unsettled retired episode of another owner that sent exactly this stop."""
+    if not owner or key not in _STRAY_WATCH:
+        return None
+    _expire_stray_watch()
+    for w in reversed(_STRAY_WATCH.get(key, [])):
+        if w.settled or w.owner == owner:
+            continue
+        if any(q == int(quantity) and _trigger_matches(t, trigger) for q, t in w.shapes):
+            return w
+    return None
+
+
+def _row_after(row: dict, start: datetime) -> bool:
+    from signal_engine.order_reconcile import parse_broker_stamp
+
+    stamp = parse_broker_stamp(row.get("timestamp") or row.get("order_timestamp"))
+    return stamp is not None and (start - stamp).total_seconds() <= _STAMP_SKEW_S
+
+
+def _row_matches_retired(row: dict, retired: RetiredEpisode) -> bool:
+    """Same quantity and trigger (one tick) as a send of `retired`, created after it started."""
+    try:
+        qty = int(row.get("quantity", 0))
+        trig = float(row.get("trigger_price", 0) or 0)
+    except (TypeError, ValueError):
+        return False
+    shaped = any(q == qty and _trigger_matches(trig, t) for q, t in retired.shapes)
+    return shaped and _row_after(row, retired.start)
+
+
+def _carry_over_source(
+    key, order_id: str, new_owner: str, tracked_stop_ids, book, quantity=None, trigger=None
+) -> RetiredEpisode | None:
+    if not new_owner or not order_id or order_id in set(tracked_stop_ids or ()):
+        return None
+    if _EPISODE_STOP.get(key, ("", ""))[1] == order_id:
+        return None  # a recorded stop: another position's, or this one's own (not a carry-over)
+    row = next((o for o in book or [] if isinstance(o, dict) and _order_id(o) == order_id), None)
+    if row is None:
+        return None
+    strategy, symbol, action = key
+    if (
+        str(row.get("symbol", "")).upper() != symbol
+        or str(row.get("action", "")).upper() != action
+        or str(row.get("strategy", "")).upper() != strategy
+    ):
+        return None
+    status = _order_status(row)
+    if status not in _LIVE_ORDER_STATUSES and status != "complete":
+        return None
+    try:
+        qty = int(row.get("quantity", 0))
+        trig = float(row.get("trigger_price", 0) or 0)
+    except (TypeError, ValueError):
+        return None
+    if quantity is not None and qty != int(quantity):
+        return None
+    if trigger is not None and not _trigger_matches(trig, float(trigger)):
+        return None
+    _expire_stray_watch()
+    for w in reversed(_STRAY_WATCH.get(key, [])):
+        if not w.settled and w.owner != new_owner and _row_matches_retired(row, w):
+            return w
+    return None
+
+
+def may_adopt_across_owner(
+    key, order_id: str, new_owner: str, tracked_stop_ids, book, quantity=None, trigger=None
+) -> bool:
+    """May the stop `order_id`, sent for a retired episode of this key, protect `new_owner`?
+
+    Pure check against one book read: the row is this strategy's stop on this symbol and side,
+    live (or filled), with the required quantity and trigger (within one tick), created after the
+    retired episode started; it is no tracked stop and no other position's recorded stop.
+    """
+    return (
+        _carry_over_source(key, order_id, new_owner, tracked_stop_ids, book, quantity, trigger)
+        is not None
+    )
+
+
+def adoption_audit() -> list[AdoptionRecord]:
+    """Stops carried over from one entry to another, oldest first (bounded)."""
+    return list(_ADOPTION_AUDIT)
+
+
+def _record_carry_over(
+    key, order_id: str, retired: RetiredEpisode, owner: str, quantity, trigger
+) -> None:
+    """Audit an explicit carry-over: log it and flag the new entry as a data-quality issue."""
+    retired.settled = True
+    _ADOPTION_AUDIT.append(
+        AdoptionRecord(
+            order_id, retired.owner, owner, int(quantity), float(trigger), datetime.now(IST)
+        )
+    )
+    del _ADOPTION_AUDIT[:-_ADOPTION_AUDIT_MAX]
+    strategy, symbol, action = key
+    logger.warning(
+        f"STOP CARRIED OVER | {symbol} [{strategy}]: stop {order_id} placed for entry {retired.owner} "
+        f"now protects entry {owner} ({action} {quantity} @ {trigger})"
+    )
+    reason = (
+        f"stop {order_id} placed for entry {retired.owner} was carried over to protect this entry"
+    )
+    try:
+        from signal_engine import db
+
+        db.flag_data_quality(owner, db.DATA_QUALITY_EXECUTION_ISSUE, reason)
+    except Exception:  # noqa: BLE001 - bookkeeping must never break the stop path
+        logger.exception(
+            f"Could not flag entry {owner} for {symbol} [{strategy}] as an execution issue"
+        )
+
+
+def stray_watch_keys() -> dict:
+    """Keys with a retired episode still watched: {key: (exchange, product)}."""
+    _expire_stray_watch()
+    return {
+        key: (watch[-1].exchange, watch[-1].product)
+        for key, watch in _STRAY_WATCH.items()
+        if any(not w.settled for w in watch)
+    }
 
 
 def round_to_tick(price: float, direction: str = "nearest") -> float:
@@ -375,11 +749,16 @@ async def place_sl_order(
     sl_price: float,
     product: str,
     strategy_tag: str,
+    owner: str = "",
 ) -> TradeResult:
     """Place a SL-M order with retries. Reusable for initial bracket and re-placement after partial exit.
 
     For LONG positions: SELL SL-M with trigger at sl_price (rounded up — fires earlier).
     For SHORT positions: BUY SL-M with trigger at sl_price (rounded down — fires earlier).
+
+    `owner` is the entry order id of the position the stop protects. "" keeps the old behaviour.
+    A non-empty owner that differs from the owner of an in-flight episode (sandbox) retires that
+    episode instead of waiting for it (see retire_episode).
 
     Returns TradeResult — caller must check .status == OrderStatus.SUCCESS.
     """
@@ -405,12 +784,13 @@ async def place_sl_order(
     )
 
     key = (strategy_tag.upper(), symbol.upper(), action.value)
+    owner = owner if isinstance(owner, str) else ""
     call_started = datetime.now(IST).replace(microsecond=0)  # broker order stamps are whole seconds
     # One submission per strategy/symbol/side at a time: a second caller (the tracker's missing-stop
     # retry) must see what the first one left on the book, not race it.
     async with _stop_lock(key):
         return await _place_sl_order_locked(
-            sl_order, trigger_price, symbol, strategy_tag, action, key, call_started
+            sl_order, trigger_price, symbol, strategy_tag, action, key, call_started, owner
         )
 
 
@@ -422,13 +802,55 @@ async def _place_sl_order_locked(
     action: Action,
     key,
     call_started: datetime,
+    owner: str = "",
 ) -> TradeResult:
+    renewed = False  # this call retired another position's in-flight episode or met its copy
+    if owner:
+        prior = _EPISODE_OWNER.get(key, "")
+        if prior and prior != owner and key in _INFLIGHT_SEEN:
+            # BUG-042 re-entry: the in-flight stop belongs to an earlier position. Waiting for it
+            # would leave this position without a stop for up to 300 s.
+            renewed = retire_episode(key, prior, f"a new entry {owner} needs its own stop")
+        retired = _matching_retired(key, owner, sl_order.quantity, trigger_price)
+        if retired is not None:
+            # Exactly the old stop's shape: the core refuses this send while the old copy is in
+            # flight, and a copy that has landed is that same order. Look for it first.
+            renewed = True
+            _COLLISION[key] = (owner, retired)
+            if key not in _UNCONFIRMED_SL:
+                found, readable = await _scan_resting_sl_order(
+                    sl_order, trigger_price, since=retired.start
+                )
+                if not readable:
+                    _inherit_episode(key, retired, owner, sl_order)
+                    logger.error(
+                        f"SL for {symbol}: an earlier entry's stop of the same size may still land and "
+                        "the order book is unreadable - not sending"
+                    )
+                    return TradeResult(
+                        status=OrderStatus.TIMEOUT,
+                        message="earlier SL submission unconfirmed; order book unreadable",
+                    )
+                if found is not None:
+                    adopted = await _adopt_carried_over(
+                        key, found, owner, sl_order, trigger_price, symbol, strategy_tag, action
+                    )
+                    if adopted is not None:
+                        return adopted
     if key in _UNCONFIRMED_SL:
         # An earlier submission for this stop timed out and was never resolved. It may have
         # landed (or even fired) since: adopt it, and send nothing without proof.
         found, readable = await _scan_resting_sl_order(
             sl_order, trigger_price, since=_EPISODE_START.get(key, call_started)
         )
+        collision = _COLLISION.get(key)
+        if found is not None and owner and collision is not None and collision[0] == owner:
+            adopted = await _adopt_carried_over(
+                key, found, owner, sl_order, trigger_price, symbol, strategy_tag, action
+            )
+            if adopted is not None:
+                return adopted
+            found = None  # not provably the old position's copy: never adopted across entries
         if found is not None:
             logger.info(
                 f"SL for {symbol} adopted from an earlier unconfirmed submission: id={found.order_id}"
@@ -438,13 +860,20 @@ async def _place_sl_order_locked(
             # _reconcile_pending_key), not merely because a cancel request was sent.
             await _remove_duplicate_stops(symbol, strategy_tag, action.value, found.order_id)
             _end_episode(key)
+            if owner:
+                _EPISODE_STOP[key] = (owner, found.order_id)
             return found
-        if readable and time.monotonic() - _LAST_UNKNOWN_SEND.get(key, float("-inf")) < _RESEND_GRACE_S:
+        recent_unknown = time.monotonic() - _LAST_UNKNOWN_SEND.get(key, float("-inf")) < _RESEND_GRACE_S
+        inflight_held = (
+            time.monotonic() - _INFLIGHT_SEEN.get(key, float("-inf")) < _INFLIGHT_HOLD_S
+        )
+        if readable and (recent_unknown or inflight_held):
             # Reconciled just now: nothing is on the book, but the last submission's outcome is
             # still unknown and it may yet land. Sending again is the duplicate-stop path.
             logger.warning(
-                f"SL for {symbol}: an earlier submission timed out under {_RESEND_GRACE_S:.0f}s ago and "
-                "is not on the book yet - holding, the position stays under watch"
+                f"SL for {symbol}: an earlier submission has not appeared on the order book yet; "
+                "holding, the position stays under watch"
+                + ("; it is still being placed" if inflight_held else "")
             )
             return TradeResult(status=OrderStatus.TIMEOUT, message=HOLD_MESSAGE)
         if not readable:
@@ -469,9 +898,76 @@ async def _place_sl_order_locked(
                 f"SL placed for {symbol}: id={result.order_id} trigger={trigger_price} (attempt {attempt})"
             )
             break
-        logger.warning(
-            f"SL attempt {attempt}/{settings.bracket_max_sl_retries} failed for {symbol}: {result.message}"
-        )
+        inflight_refused = is_inflight_rejection(result)
+        if not inflight_refused:
+            logger.warning(
+                f"SL attempt {attempt}/{settings.bracket_max_sl_retries} failed for {symbol}: {result.message}"
+            )
+        if inflight_refused:
+            # The core refused this send: an identical stop is still being placed by an earlier
+            # request. That is the same unknown as a timeout, so flag the key, send nothing more
+            # this cycle and report HOLD_MESSAGE (the tracker's retry does not count it).
+            # Residual gap (BUG-042): if the earlier request never lands the position stays
+            # without a stop for up to _INFLIGHT_HOLD_S from the first refusal (about 30 s
+            # before this change). A placement slower than that can still be duplicated; the
+            # 120 s twin audit is the backstop. A restart forgets the hold (R5 is not
+            # implemented), so the first retry after a restart sends.
+            # Re-entry (BUG-042, sandbox only): the hold belongs to the position that sent the
+            # stop (owner = its entry order id). A new position with another owner retires the
+            # old episode at the top of this function and sends its own stop at once.
+            # KNOWN EXPOSURE (bounded, not removed):
+            # (a) a new stop of exactly the old shape is refused by the core while the old copy
+            #     is in flight, so the new position has no stop for up to 300 s from the OLD
+            #     episode's first refusal (the core's own marker). If the old copy lands it is
+            #     carried over with an audit log line and a data-quality flag; if it never lands
+            #     the hold ends with the marker and the stop is sent.
+            # (b) an empty owner (a legacy caller, a restored position with no entry id) keeps
+            #     the old per-key hold exactly.
+            # (c) a plain timeout (no in-flight refusal, live brokers) is never retired, so the
+            #     in-flight hold is unchanged for live brokers. The duplicate cleanup's preference
+            #     for the executor's recorded stop over the first stop in the book does apply to
+            #     them: the recorded id is the tracked stop, so it is the one to keep. With twin
+            #     stops on a live broker only the choice of which twin is kept changes.
+            # (d) the episode state and the stray watch are in memory: after a restart nothing
+            #     is retired or watched. The 120 s twin audit finds a late old stop only when it
+            #     is an exact twin of the live stops; one of another size is not alerted.
+            # (e) the stray watch keeps at most 4 episodes per key for 1800 s; a copy landing
+            #     later is not cancelled by it.
+            # (f) a stray stop is cancelled only when it matches a retired episode's shape; a
+            #     cancel that fills is reported CRITICAL and no automatic order is placed.
+            collision = _COLLISION.get(key)
+            if (
+                owner
+                and collision is not None
+                and collision[0] == owner
+                and time.monotonic() - collision[1].inflight_since < _INFLIGHT_HOLD_S
+            ):
+                # The refused copy is the retired episode's own order: inherit its start and
+                # stamp, so this hold ends with the core's marker, not 300 s from now.
+                _inherit_episode(key, collision[1], owner, sl_order)
+                logger.warning(
+                    f"Stop for {symbol} is the same order an earlier entry's stop is still placing; "
+                    "waiting for it and taking it over when it lands"
+                )
+                return TradeResult(status=OrderStatus.TIMEOUT, message=HOLD_MESSAGE)
+            _UNCONFIRMED_SL.add(key)
+            _EPISODE_START.setdefault(key, call_started)
+            _note_episode(key, owner, sl_order)
+            now = time.monotonic()
+            seen = _INFLIGHT_SEEN.get(key)
+            if seen is None or now - seen >= _INFLIGHT_HOLD_S:
+                _INFLIGHT_SEEN[key] = now  # first refusal of this episode; an expired stamp restarts
+            _LAST_UNKNOWN_SEND[key] = time.monotonic()
+            _PENDING_DUPLICATE_STOPS.add(key, "")
+            # A kept id from an earlier episode names a stop that is not this one: left in place
+            # it bypasses the resolver's lone-stop deferral and lets the retry send a twin. The
+            # forgotten id is kept as prior_keep: if twins are live, the resolver keeps it rather
+            # than the first stop in the book, so a tracked stop is never the one cancelled.
+            _PENDING_DUPLICATE_STOPS.reset_keep(key)
+            logger.warning(
+                f"Stop for {symbol} is still being placed by an earlier request; waiting for it"
+            )
+            return TradeResult(status=OrderStatus.TIMEOUT, message=HOLD_MESSAGE)
         if result.status == OrderStatus.TIMEOUT:
             # A client-side TIMEOUT does not mean the broker never got the order — only
             # that the response never arrived in time. Blindly retrying stacks duplicate
@@ -483,6 +979,7 @@ async def _place_sl_order_locked(
             ambiguous = True
             _UNCONFIRMED_SL.add(key)
             _EPISODE_START.setdefault(key, call_started)
+            _note_episode(key, owner, sl_order)
             recovered, readable = await _await_resting_sl_order(
                 sl_order, trigger_price, since=_EPISODE_START[key]
             )
@@ -513,6 +1010,7 @@ async def _place_sl_order_locked(
             await asyncio.sleep(settings.bracket_retry_delay)
 
     if result.status != OrderStatus.SUCCESS:
+        # An in-flight refusal never reaches here: it returns at the hold above.
         logger.error(f"SL failed after {attempts_made} attempts for {symbol} — no SL protection")
         if ambiguous:
             # Timed-out requests can still land: INFY 2026-10-15 ended with nine live stops after
@@ -524,9 +1022,53 @@ async def _place_sl_order_locked(
             # 2026-10-14, 6 ms apart). Keep the confirmed order, cancel any twin. The unconfirmed
             # flag is cleared only when a book read proves no twin is left.
             await _remove_duplicate_stops(symbol, strategy_tag, action.value, result.order_id)
+        elif (renewed or (owner and key in _STRAY_WATCH)) and key in _PENDING_DUPLICATE_STOPS:
+            # A retired episode left an entry: the resolver must keep THIS stop, not live[0].
+            # tracker.unregister retires the episode before this call, so `renewed` is False
+            # then; the stray watch shows that an earlier position's stop may still land.
+            # Recorded as the kept id only with a non-empty owner and a pending duplicate
+            # cleanup on the key.
+            _PENDING_DUPLICATE_STOPS.add(key, result.order_id)
         _end_episode(key)
+        if owner:
+            _EPISODE_STOP[key] = (owner, result.order_id)
 
     return result
+
+
+async def _adopt_carried_over(
+    key,
+    found: TradeResult,
+    owner: str,
+    sl_order: Order,
+    trigger_price: float,
+    symbol: str,
+    strategy_tag: str,
+    action: Action,
+    fetch_book=None,
+) -> TradeResult | None:
+    """Adopt a stop an earlier position's episode sent, only when a fresh book read proves it.
+
+    Returns the adopted stop, or None when it cannot be proved to be that copy (nothing adopted).
+    """
+    if fetch_book is None:
+        from signal_engine.api_client import fetch_orderbook as fetch_book
+
+    book = await fetch_book()
+    retired = _carry_over_source(
+        key, found.order_id, owner, (), book, sl_order.quantity, trigger_price
+    )
+    if retired is None:
+        logger.warning(
+            f"SL for {symbol}: stop {found.order_id} matches but could not be proved to come from "
+            "the earlier entry; it is not taken over"
+        )
+        return None
+    _record_carry_over(key, found.order_id, retired, owner, sl_order.quantity, trigger_price)
+    await _remove_duplicate_stops(symbol, strategy_tag, action.value, found.order_id)
+    _end_episode(key)
+    _EPISODE_STOP[key] = (owner, found.order_id)
+    return found
 
 
 async def adopt_resting_stop(
@@ -538,11 +1080,13 @@ async def adopt_resting_stop(
     product: str,
     strategy_tag: str,
     fetch_book=None,
+    owner: str = "",
 ) -> TradeResult | None:
     """Reconcile only: adopt a matching stop that landed late, send nothing.
 
     For a position whose submissions all ended unknown. Returns the stop (twins removed) or
-    None when none is on the book or the book cannot be read.
+    None when none is on the book or the book cannot be read. With an `owner`, a stop that an
+    earlier position's retired episode sent is adopted only through the audited carry-over.
     """
     from signal_engine.models import Direction as _Direction
 
@@ -554,15 +1098,22 @@ async def adopt_resting_stop(
         trigger_price=trigger_price,
     )
     key = (strategy_tag.upper(), symbol.upper(), action.value)
+    owner = owner if isinstance(owner, str) else ""
     async with _stop_lock(key):
         found, _readable = await _scan_resting_sl_order(
             order, trigger_price, fetch_book, since=_EPISODE_START.get(key)
         )
         if found is None:
             return None
+        if _matching_retired(key, owner, quantity, trigger_price) is not None:
+            return await _adopt_carried_over(
+                key, found, owner, order, trigger_price, symbol, strategy_tag, action, fetch_book
+            )
         logger.info(f"SL for {symbol} adopted by reconcile-only recovery: id={found.order_id}")
         await _remove_duplicate_stops(symbol, strategy_tag, action.value, found.order_id)
         _end_episode(key)
+        if owner:
+            _EPISODE_STOP[key] = (owner, found.order_id)
         return found
 
 
@@ -636,7 +1187,199 @@ def escalations() -> list[tuple]:
         if entry is not None and entry.failures >= _ESCALATE_AFTER_FAILURES and not entry.alerted:
             entry.alerted = True
             out.append(key)
+    # Stray stops (resolve_stray_stops) share this hand-out: once per key until
+    # _reset_stray_alert starts the count again.
+    for key, failures in list(_STRAY_FAILURES.items()):
+        if failures >= _ESCALATE_AFTER_FAILURES and key not in _STRAY_ALERTED and key not in out:
+            _STRAY_ALERTED.add(key)
+            out.append(key)
     return out
+
+
+async def resolve_stray_stops(
+    positions: dict, flat: set, fetch_book=None, cancel=None
+) -> list[StrayAction]:
+    """Find and cancel a late stop of a retired episode (or any stop on a proved-flat key).
+
+    `positions` maps a key to the PositionStop of the tracked position on it; `flat` holds keys
+    whose own position a readable position read proved zero. One order-book read, and only when
+    a key is watched or flat. A stop is never targeted when it is a tracked stop, a recorded
+    current stop (_EPISODE_STOP, which covers the bracket placed before tracker.register) or an
+    audited carry-over. Per key:
+
+    * open (a tracked or recorded current stop exists): a live stop matching a retired episode's
+      shape (quantity, trigger within one tick, created after it started) is cancelled at once;
+      any other untracked stop beside a tracked one is only escalated.
+    * flat (no position, no new episode): every live stop of the key is cancelled once two
+      consecutive passes have seen it.
+    * neither (position state unknown): nothing is cancelled; escalated after three passes.
+
+    A cancel is verified by a fresh read. Cancelled: done. Filled: CRITICAL, no automatic order.
+    Still live or unreadable: counted; three in a row escalate once through escalations().
+    A key whose stop lock is held is skipped. Each cancel runs under the key's stop lock, after
+    the protected ids and the busy state are checked again. Never raises out of a bad row.
+    """
+    _expire_stray_watch()
+    for key in list(_STRAY_SEEN):
+        if key not in flat:
+            _STRAY_SEEN.pop(key, None)
+    if not (any(not w.settled for ws in _STRAY_WATCH.values() for w in ws) or flat):
+        return []
+    if fetch_book is None or cancel is None:
+        from signal_engine import api_client
+
+        fetch_book = fetch_book or api_client.fetch_orderbook
+        cancel = cancel or api_client.cancel_order
+    book = await fetch_book()
+    if book is None:
+        return []  # fails closed: nothing is cancelled without a readable book
+    positions = positions or {}
+    protected = _protected_stop_ids(positions)
+    keys = set(flat) | {k for k, ws in _STRAY_WATCH.items() if any(not w.settled for w in ws)}
+    keys |= set(positions)
+    actions: list[StrayAction] = []
+    for key in sorted(keys):
+        if _stop_lock(key).locked():
+            continue  # a submission for this key is running; look again next pass
+        strategy, symbol, action = key
+        live = [
+            o
+            for o in protective_orders(book, symbol, strategy, action)
+            if _order_id(o) not in protected
+        ]
+        watch = [w for w in _STRAY_WATCH.get(key, []) if not w.settled]
+        pos = positions.get(key)
+        current = (pos is not None and pos.sl_order_id) or _EPISODE_STOP.get(key, ("", ""))[1]
+        busy = _stop_busy(key)
+        targets: list[tuple[dict, RetiredEpisode | None]] = []
+        flat_branch = key in flat and pos is None and not busy
+        if flat_branch:
+            seen_before = _STRAY_SEEN.get(key, set())
+            matched = []
+            for o in live:
+                w = next((w for w in watch if _row_matches_retired(o, w)), None)
+                if w is None:
+                    # Not the shape of a retired episode: not provably stale, never cancelled.
+                    actions.append(_escalate_only(key, o))
+                else:
+                    matched.append((o, w))
+            _STRAY_SEEN[key] = {_order_id(o) for o, _w in matched}
+            for o, w in matched:
+                oid = _order_id(o)
+                if oid in seen_before:
+                    targets.append((o, w))
+                else:
+                    actions.append(StrayAction(key, oid, "seen"))
+                    logger.warning(
+                        f"Stop {oid} for {symbol} [{strategy}] is live on a closed position; it is "
+                        "cancelled on the next check if the position is still closed"
+                    )
+        elif current:
+            for o in live:
+                w = next((w for w in watch if _row_matches_retired(o, w)), None)
+                if w is not None:
+                    targets.append((o, w))
+                elif pos is not None and pos.sl_order_id and not _same_shape(o, pos):
+                    actions.append(_escalate_only(key, o))
+        elif not busy:
+            # Position state unknown and no new stop being placed: never cancelled, escalated.
+            # A busy key (a new position's stop is being placed or carried over) is left to
+            # place_sl_order, which adopts or refuses that copy itself.
+            for o in live:
+                if any(_row_matches_retired(o, w) for w in watch):
+                    actions.append(_escalate_only(key, o))
+        for row, retired in targets:
+            lock = _stop_lock(key)
+            if lock.locked():
+                break  # a submission for this key started meanwhile; look again next pass
+            async with lock:
+                # Checked again under the lock: since the decision above, a new position's stop
+                # may have taken this order over or started being placed. A submission for the
+                # key waits for this cancel and its verifying read, so it cannot take it over.
+                if _order_id(row) in _protected_stop_ids(positions):
+                    continue
+                if flat_branch and _stop_busy(key):
+                    continue
+                actions.append(await _cancel_stray(key, row, retired, fetch_book, cancel))
+    return actions
+
+
+def _protected_stop_ids(positions: dict) -> set:
+    """Stops never targeted: tracked, recorded current (_EPISODE_STOP) or an audited carry-over."""
+    protected = {p.sl_order_id for p in positions.values() if p.sl_order_id}
+    protected |= {oid for _owner, oid in _EPISODE_STOP.values() if oid}
+    protected |= {r.order_id for r in _ADOPTION_AUDIT}
+    return protected
+
+
+def _stop_busy(key) -> bool:
+    """A new position's stop is being placed or carried over on this key."""
+    return bool(_EPISODE_OWNER.get(key)) or key in _COLLISION
+
+
+def _same_shape(row: dict, pos: PositionStop) -> bool:
+    try:
+        return int(row.get("quantity", 0)) == int(pos.quantity) and _trigger_matches(
+            float(row.get("trigger_price", 0) or 0), float(pos.trigger)
+        )
+    except (TypeError, ValueError):
+        return False
+
+
+def _escalate_only(key, row: dict) -> StrayAction:
+    """An untracked stop that cannot be proved stale: never cancelled, escalated after 3 passes."""
+    strategy, symbol, _action = key
+    oid = _order_id(row)
+    _STRAY_FAILURES[key] = _STRAY_FAILURES.get(key, 0) + 1
+    if _STRAY_FAILURES[key] == 1:
+        logger.warning(
+            f"Stop {oid} for {symbol} [{strategy}] is live but is not the stop of the position; "
+            "it is not cancelled automatically - check the order book"
+        )
+    return StrayAction(key, oid, "escalate_only")
+
+
+async def _cancel_stray(key, row: dict, retired, fetch_book, cancel) -> StrayAction:
+    """Cancel one stray stop, then read the book again and say only what the book proves."""
+    strategy, symbol, _action = key
+    oid = _order_id(row)
+    try:
+        await cancel(oid, strategy)
+    except Exception:  # noqa: BLE001 - a failed request is checked against the book below
+        logger.exception(f"Cancel request for stray stop {oid} on {symbol} [{strategy}] failed")
+    book = await fetch_book()
+    status = ""
+    if book is not None:
+        status = next(
+            (_order_status(o) for o in book if isinstance(o, dict) and _order_id(o) == oid), ""
+        )
+    if status in _DEAD_ORDER_STATUSES:
+        if retired is not None:
+            retired.settled = True
+        _STRAY_FAILURES.pop(key, None)
+        _STRAY_ALERTED.discard(key)
+        _STRAY_SEEN.get(key, set()).discard(oid)
+        logger.warning(
+            f"Stop {oid} for {symbol} [{strategy}] left over from an earlier entry was cancelled "
+            "(confirmed by the order book)"
+        )
+        return StrayAction(key, oid, "cancelled")
+    if status in ("complete", "partially filled"):
+        if retired is not None:
+            retired.settled = True  # kept in the watch for the record; never acted on again
+        _STRAY_SEEN.get(key, set()).discard(oid)
+        logger.critical(
+            f"STRAY STOP FILLED | {symbol} [{strategy}]: stop {oid} left over from an earlier entry "
+            "filled instead of cancelling, so the position changed. No automatic order was "
+            "placed - check the position at the broker now."
+        )
+        return StrayAction(key, oid, "filled")
+    _STRAY_FAILURES[key] = _STRAY_FAILURES.get(key, 0) + 1
+    logger.error(
+        f"Stop {oid} for {symbol} [{strategy}] left over from an earlier entry could not be "
+        "confirmed cancelled; it will be tried again"
+    )
+    return StrayAction(key, oid, "unresolved")
 
 
 async def resolve_pending_duplicate_stops(force: bool = False, only: tuple | None = None) -> list:
@@ -668,7 +1411,10 @@ async def resolve_pending_duplicate_stops(force: bool = False, only: tuple | Non
         if book is None:
             entry.failures += 1
             continue
-        if await _reconcile_pending_key(key, entry, book, api_client):
+        outcome = await _reconcile_pending_key(key, entry, book, api_client)
+        if outcome is None:
+            continue  # deferred: an earlier stop may still be landing; not a failure
+        if outcome:
             _PENDING_DUPLICATE_STOPS.discard(key)
             settled.append(key)
         else:
@@ -676,13 +1422,39 @@ async def resolve_pending_duplicate_stops(force: bool = False, only: tuple | Non
     return settled
 
 
-async def _reconcile_pending_key(key: tuple, entry, book: list, api_client) -> bool:
-    """One reconcile pass for one pending key against an already-read book. True when settled."""
+async def _reconcile_pending_key(key: tuple, entry, book: list, api_client) -> bool | None:
+    """One reconcile pass for one pending key against an already-read book.
+
+    True when settled, False when it could not be proved clean, None when deferred (an earlier
+    submission may still land, or has just landed and not been adopted: flag and entry are kept,
+    no failure counted). A settle that dropped the unconfirmed flag also drops the in-flight
+    stamp, so a stale stamp cannot hold a later episode of the same key.
+    """
+    outcome = await _reconcile_pending_key_pass(key, entry, book, api_client)
+    if outcome is True and key not in _UNCONFIRMED_SL:
+        _INFLIGHT_SEEN.pop(key, None)
+    return outcome
+
+
+async def _reconcile_pending_key_pass(key: tuple, entry, book: list, api_client) -> bool | None:
     strategy, symbol, action = key
     live = [_order_id(o) for o in protective_orders(book, symbol, strategy, action)]
     status_by_id = {_order_id(o): _order_status(o) for o in book if isinstance(o, dict)}
     if len(live) <= 1:
         keep = entry.keep_id
+        if not live and key not in _SCAN_BEFORE_CLEAR and _inflight_pending(key):
+            # The deferral belongs to the current episode only: a new position with another
+            # owner retires the old episode (retire_episode drops this stamp), so it is not held
+            # here, and a late old stop is left to resolve_stray_stops. An empty owner keeps the
+            # old per-key deferral.
+            return None
+        if len(live) == 1 and not keep and key not in _SCAN_BEFORE_CLEAR and _inflight_pending(key):
+            # The original in-flight stop has landed but nothing has adopted it. Settling here
+            # would drop the flag and let the tracker's next retry skip the book scan and send a
+            # twin (PFC and BSE 2026-12-01). Keep the flag and the entry: place_sl_order reads
+            # the book first, adopts this stop and ends the episode. The 300 s bound still runs
+            # from the first refusal (the stamp is not refreshed), after which this settles.
+            return None
         if not live or not keep or live[0] == keep:
             _clear_unconfirmed(key)
             return True
@@ -695,8 +1467,16 @@ async def _reconcile_pending_key(key: tuple, entry, book: list, api_client) -> b
             )
         _clear_unconfirmed(key)
         return True
-    keep = entry.keep_id if entry.keep_id in live else live[0]
+    if entry.keep_id in live:
+        keep = entry.keep_id
+    elif entry.prior_keep in live:
+        keep = entry.prior_keep  # the stop kept before an in-flight refusal cleared the id
+    elif _EPISODE_STOP.get(key, ("", ""))[1] and _EPISODE_STOP[key][1] in live:
+        keep = _EPISODE_STOP[key][1]  # the current position's own stop, never live[0] over it
+    else:
+        keep = live[0]
     entry.keep_id = keep
+    entry.prior_keep = ""
     first_read = [book]  # reuse the read: the order book endpoint is rate limited
 
     async def fetch_book():
@@ -912,7 +1692,15 @@ async def cancel_live_protective_orders(
     targets = [_order_id(o) for o in protective_orders(book, symbol, strategy, action)]
     targets = [t for t in targets if t != keep_id]
     if not targets:
-        _clear_unconfirmed(key)
+        # An empty book while an earlier stop may still be landing keeps the flag (see R2);
+        # a stop on the book (keep_id) or a time-exit key (_SCAN_BEFORE_CLEAR) clears as before.
+        # The kept flag belongs to the position's episode: tracker.unregister retires it when
+        # the position closes, and a re-entry with another owner retires it before sending, so
+        # it no longer holds a new position's stop; a late old stop goes to the stray watch.
+        # Callers with an empty owner keep the old per-key hold.
+        empty = not protective_orders(book, symbol, strategy, action)
+        if not (empty and key not in _SCAN_BEFORE_CLEAR and _inflight_pending(key)):
+            _clear_unconfirmed(key)
         return StopSweep(clear=True)
 
     for order_id in targets:
@@ -978,6 +1766,7 @@ async def send_bracket_legs(
         sl_price=signal.sl,
         product=signal.product or settings.product,
         strategy_tag=signal.strategy,
+        owner=entry_order_id or "",
     )
     # TP exit via TradingView TP HIT signal -> _handle_exit (not a broker order)
     return sl_result, None

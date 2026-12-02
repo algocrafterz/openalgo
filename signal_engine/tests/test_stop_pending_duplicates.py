@@ -16,6 +16,8 @@ Rules under test:
 
 import asyncio
 import dataclasses
+import time as _real_time
+from datetime import datetime as _datetime
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -889,3 +891,802 @@ class TestTrackerPollRetriesPendingDuplicates:
         ):
             await t.check_positions()
         t._note_positionbook_failure.assert_awaited_once()
+
+
+# ---------------------------------------------------------------------------
+# BUG-042 R1/R2: an in-flight refusal is an unknown outcome, not a failure.
+# PFC 2026-12-01 13:27 and BSE 13:36: the first stop timed out, the core refused the re-sends
+# because the first copy was still being placed, the old code treated the refusals as plain
+# failures, cleared the flag within about 30 s and sent a twin once the original landed.
+# ---------------------------------------------------------------------------
+
+INFLIGHT = TradeResult(
+    order_id="",
+    status=OrderStatus.REJECTED,
+    message="Duplicate order in flight: an identical order is still being placed",
+    inflight=True,
+)
+STRAT = "EVWAP-EARLY-PY"
+
+
+def _hms(h, m, s):
+    return h * 3600 + m * 60 + s
+
+
+class _FakeClock:
+    """Stands in for the `time` module inside executor (it only calls monotonic)."""
+
+    def __init__(self):
+        # Anchored at the real monotonic clock so registry stamps made under the fake clock are
+        # never "old" once the patch is gone.
+        self.base = _real_time.monotonic()
+        self.t = self.base
+
+    def monotonic(self):
+        return self.t
+
+    def at(self, h, m, s):
+        self.t = self.base + _hms(h, m, s) - _hms(13, 0, 0)
+
+
+class _Venue:
+    """A broker that times out the first send and refuses every later one as in-flight."""
+
+    def __init__(self, clock, symbol, qty, trigger, script=None):
+        self.clock = clock
+        self.symbol = symbol
+        self.qty = qty
+        self.trigger = trigger
+        self.sends = []  # (clock time, order)
+        self.rows = []
+        self.script = script  # list of results, then INFLIGHT forever
+
+    async def send(self, order):
+        self.sends.append(self.clock.t)
+        if self.script and len(self.sends) <= len(self.script):
+            return self.script[len(self.sends) - 1]
+        return INFLIGHT
+
+    async def book(self):
+        return [dict(r) for r in self.rows]
+
+    def land(self, order_id):
+        self.rows.append(
+            {
+                "orderid": order_id,
+                "symbol": self.symbol,
+                "action": "SELL",
+                "quantity": self.qty,
+                "pricetype": "SL-M",
+                "trigger_price": self.trigger,
+                "order_status": "trigger pending",
+                "strategy": STRAT,
+                "product": "MIS",
+            }
+        )
+
+
+@pytest.fixture
+def inflight_state():
+    for reg in (executor._INFLIGHT_SEEN,):
+        reg.clear()
+    yield
+    executor._INFLIGHT_SEEN.clear()
+
+
+def _env(venue, clock):
+    return (
+        patch.object(executor, "settings", _cfg()),
+        patch.object(executor, "send_order", venue.send),
+        patch.object(executor, "time", clock),
+        patch("signal_engine.api_client.fetch_orderbook", venue.book),
+        patch("signal_engine.api_client.cancel_order", AsyncMock(return_value=True)),
+    )
+
+
+async def _place_sym(symbol, qty, sl):
+    return await executor.place_sl_order(
+        symbol=symbol,
+        exchange="NSE",
+        direction=Direction.LONG,
+        quantity=qty,
+        sl_price=sl,
+        product="MIS",
+        strategy_tag=STRAT,
+    )
+
+
+class TestInflightRefusalHoldsTheStop:
+    @pytest.mark.asyncio
+    async def test_timeout_then_inflight_refusal_stops_the_loop_and_holds(self, inflight_state):
+        clock = _FakeClock()
+        clock.at(13, 27, 20)
+        key = (STRAT, "PFC", "SELL")
+        venue = _Venue(clock, "PFC", 100, executor.round_to_tick(250.0, "up"), script=[TIMEOUT])
+        from contextlib import ExitStack
+
+        with ExitStack() as stack:
+            for cm in _env(venue, clock):
+                stack.enter_context(cm)
+            result = await _place_sym("PFC", 100, 250.0)
+        # attempt 1 timed out, attempt 2 was refused: nothing further is sent.
+        assert len(venue.sends) == 2
+        assert result.status == OrderStatus.TIMEOUT
+        assert result.message == executor.HOLD_MESSAGE
+        assert key in executor._UNCONFIRMED_SL
+        assert key in executor._EPISODE_START
+        assert key in executor._INFLIGHT_SEEN
+        assert key in executor._LAST_UNKNOWN_SEND
+        assert key in executor._PENDING_DUPLICATE_STOPS
+
+    @pytest.mark.asyncio
+    async def test_inflight_marker_without_flag_is_recognised(self, inflight_state):
+        marker_only = TradeResult(
+            status=OrderStatus.REJECTED, message="DUPLICATE ORDER IN FLIGHT for PFC"
+        )
+        assert executor.is_inflight_rejection(marker_only) is True
+        assert executor.is_inflight_rejection(INFLIGHT) is True
+        plain = TradeResult(status=OrderStatus.REJECTED, message="Insufficient funds")
+        assert executor.is_inflight_rejection(plain) is False
+        assert executor.is_inflight_rejection(TIMEOUT) is False
+
+    @pytest.mark.asyncio
+    async def test_genuine_rejection_still_retries_as_before(self, inflight_state):
+        """Control (8): a non-inflight REJECTED is retried up to the attempt limit, no hold."""
+        clock = _FakeClock()
+        clock.at(13, 27, 20)
+        rejected = TradeResult(status=OrderStatus.REJECTED, message="Insufficient funds")
+        venue = _Venue(clock, "PFC", 100, 250.0, script=[rejected] * 5)
+        from contextlib import ExitStack
+
+        with ExitStack() as stack:
+            for cm in _env(venue, clock):
+                stack.enter_context(cm)
+            result = await _place_sym("PFC", 100, 250.0)
+        assert len(venue.sends) == 5
+        assert result.message != executor.HOLD_MESSAGE
+        assert (STRAT, "PFC", "SELL") not in executor._INFLIGHT_SEEN
+        assert (STRAT, "PFC", "SELL") not in executor._UNCONFIRMED_SL
+
+    @pytest.mark.asyncio
+    async def test_pfc_replay_original_lands_and_is_adopted_with_no_twin(self, inflight_state):
+        clock = _FakeClock()
+        trig = executor.round_to_tick(250.0, "up")
+        venue = _Venue(clock, "PFC", 100, trig, script=[TIMEOUT])
+        key = (STRAT, "PFC", "SELL")
+        from contextlib import ExitStack
+
+        with ExitStack() as stack:
+            for cm in _env(venue, clock):
+                stack.enter_context(cm)
+            clock.at(13, 27, 20)
+            first = await _place_sym("PFC", 100, 250.0)  # attempt 1 timeout, 13:27:30 refusal
+            assert first.message == executor.HOLD_MESSAGE
+            sends_after_first = len(venue.sends)
+            assert sends_after_first == 2
+            for h, m, s in ((13, 27, 34), (13, 28, 7), (13, 28, 41), (13, 29, 17)):
+                clock.at(h, m, s)
+                await executor.resolve_pending_duplicate_stops(force=True)
+                assert key in executor._UNCONFIRMED_SL, f"flag cleared at {h}:{m}:{s}"
+                assert key in executor._PENDING_DUPLICATE_STOPS
+                held = await _place_sym("PFC", 100, 250.0)  # the tracker's missing-stop retry
+                assert held.message == executor.HOLD_MESSAGE
+            assert len(venue.sends) == sends_after_first  # nothing sent during the polls
+            assert executor._PENDING_DUPLICATE_STOPS.get(key).failures == 0
+            assert executor.escalations() == []
+
+            clock.at(13, 29, 44)
+            venue.land("26120148584204")
+            clock.at(13, 29, 48)
+            adopted = await _place_sym("PFC", 100, 250.0)
+        assert adopted.status == OrderStatus.SUCCESS
+        assert adopted.order_id == "26120148584204"
+        assert len(venue.sends) == sends_after_first  # 26120148588471 was never placed
+        assert [r["orderid"] for r in venue.rows] == ["26120148584204"]
+        assert key not in executor._UNCONFIRMED_SL  # (6) _end_episode cleared it
+        assert key not in executor._INFLIGHT_SEEN
+        assert key not in executor._LAST_UNKNOWN_SEND
+
+    @pytest.mark.asyncio
+    async def test_bse_replay_original_lands_and_is_adopted_with_no_second_send(
+        self, inflight_state
+    ):
+        clock = _FakeClock()
+        trig = executor.round_to_tick(80.0, "up")
+        venue = _Venue(clock, "BSE", 50, trig, script=[TIMEOUT])
+        key = (STRAT, "BSE", "SELL")
+        from contextlib import ExitStack
+
+        with ExitStack() as stack:
+            for cm in _env(venue, clock):
+                stack.enter_context(cm)
+            clock.at(13, 36, 6)
+            first = await _place_sym("BSE", 50, 80.0)
+            assert first.message == executor.HOLD_MESSAGE
+            sends = len(venue.sends)
+            clock.at(13, 36, 17)
+            assert (await _place_sym("BSE", 50, 80.0)).message == executor.HOLD_MESSAGE
+            clock.at(13, 36, 40)
+            await executor.resolve_pending_duplicate_stops(force=True)
+            assert (await _place_sym("BSE", 50, 80.0)).message == executor.HOLD_MESSAGE
+            clock.at(13, 36, 54)
+            venue.land("26120149014509")
+            adopted = await _place_sym("BSE", 50, 80.0)
+        assert adopted.order_id == "26120149014509"
+        assert len(venue.sends) == sends
+        assert [r["orderid"] for r in venue.rows] == ["26120149014509"]
+        assert key not in executor._UNCONFIRMED_SL
+
+    @pytest.mark.asyncio
+    async def test_original_never_lands_resend_after_300_seconds(self, inflight_state):
+        """(5) bounded fallback: the hold ends 300 s after the first refusal."""
+        clock = _FakeClock()
+        venue = _Venue(clock, "PFC", 100, executor.round_to_tick(250.0, "up"), script=[TIMEOUT])
+        key = (STRAT, "PFC", "SELL")
+        from contextlib import ExitStack
+
+        with ExitStack() as stack:
+            for cm in _env(venue, clock):
+                stack.enter_context(cm)
+            clock.at(13, 27, 20)
+            await _place_sym("PFC", 100, 250.0)
+            first_refusal = clock.t
+            sends = len(venue.sends)
+            clock.t = first_refusal + 299
+            await executor.resolve_pending_duplicate_stops(force=True)
+            assert key in executor._UNCONFIRMED_SL
+            assert (await _place_sym("PFC", 100, 250.0)).message == executor.HOLD_MESSAGE
+            assert len(venue.sends) == sends
+            # Past 300 s: the resolver clears the flag and a re-place is sent again.
+            clock.t = first_refusal + 301
+            settled = await executor.resolve_pending_duplicate_stops(force=True)
+            assert key in settled
+            assert key not in executor._UNCONFIRMED_SL
+            venue.script = [_ok("NEWSTOP")]
+            venue.sends.clear()
+            result = await _place_sym("PFC", 100, 250.0)
+        assert result.order_id == "NEWSTOP"
+        assert len(venue.sends) == 1
+
+    @pytest.mark.asyncio
+    async def test_resend_resumes_after_300s_even_without_the_resolver(self, inflight_state):
+        clock = _FakeClock()
+        venue = _Venue(clock, "PFC", 100, executor.round_to_tick(250.0, "up"), script=[TIMEOUT])
+        from contextlib import ExitStack
+
+        with ExitStack() as stack:
+            for cm in _env(venue, clock):
+                stack.enter_context(cm)
+            clock.at(13, 27, 20)
+            await _place_sym("PFC", 100, 250.0)
+            clock.t += 301
+            venue.script = [_ok("LATE")]
+            venue.sends.clear()
+            result = await _place_sym("PFC", 100, 250.0)
+        assert result.order_id == "LATE"
+        assert len(venue.sends) == 1
+
+    @pytest.mark.asyncio
+    async def test_cancel_sweep_keeps_flag_on_empty_book_within_300s_only(self, inflight_state):
+        clock = _FakeClock()
+        key = (STRAT, "PFC", "SELL")
+        clock.at(13, 27, 30)
+        executor._UNCONFIRMED_SL.add(key)
+        executor._INFLIGHT_SEEN[key] = clock.t
+        empty = AsyncMock(return_value=[])
+        with patch.object(executor, "time", clock):
+            clock.t += 60
+            sweep = await executor.cancel_live_protective_orders(
+                "PFC", STRAT, "SELL", fetch_book=empty, cancel=AsyncMock()
+            )
+            assert sweep.clear is True  # the book read itself is unchanged
+            assert key in executor._UNCONFIRMED_SL
+            clock.t += 300
+            await executor.cancel_live_protective_orders(
+                "PFC", STRAT, "SELL", fetch_book=empty, cancel=AsyncMock()
+            )
+        assert key not in executor._UNCONFIRMED_SL
+
+    @pytest.mark.asyncio
+    async def test_restart_state_unchanged_r5_not_implemented(self, inflight_state):
+        """(7) R5 (restart seeding) is NOT implemented. The registries live in memory, so after
+        a restart the first retry sends: the same as before this change."""
+        clock = _FakeClock()
+        venue = _Venue(clock, "PFC", 100, executor.round_to_tick(250.0, "up"), script=[TIMEOUT])
+        from contextlib import ExitStack
+
+        with ExitStack() as stack:
+            for cm in _env(venue, clock):
+                stack.enter_context(cm)
+            clock.at(13, 27, 20)
+            await _place_sym("PFC", 100, 250.0)
+            # simulated restart: every module registry is empty
+            executor._UNCONFIRMED_SL.clear()
+            executor._PENDING_DUPLICATE_STOPS.clear()
+            executor._LAST_UNKNOWN_SEND.clear()
+            executor._EPISODE_START.clear()
+            executor._INFLIGHT_SEEN.clear()
+            venue.script = [_ok("AFTER-RESTART")]
+            venue.sends.clear()
+            clock.at(13, 27, 40)
+            result = await _place_sym("PFC", 100, 250.0)
+        assert result.order_id == "AFTER-RESTART"
+        assert len(venue.sends) == 1  # sent straight away: nothing remembers the refusal
+
+    @pytest.mark.asyncio
+    async def test_first_seen_stamp_is_not_refreshed_but_an_expired_one_restarts(
+        self, inflight_state
+    ):
+        clock = _FakeClock()
+        venue = _Venue(clock, "PFC", 100, executor.round_to_tick(250.0, "up"), script=[TIMEOUT])
+        key = (STRAT, "PFC", "SELL")
+        from contextlib import ExitStack
+
+        with ExitStack() as stack:
+            for cm in _env(venue, clock):
+                stack.enter_context(cm)
+            clock.at(13, 27, 20)
+            await _place_sym("PFC", 100, 250.0)
+            first = executor._INFLIGHT_SEEN[key]
+            clock.t += 40  # past the resend grace but inside the hold: no send, stamp kept
+            await _place_sym("PFC", 100, 250.0)
+            assert executor._INFLIGHT_SEEN[key] == first
+            clock.t = first + 301  # hold over: a re-send is refused again, a new episode starts
+            await _place_sym("PFC", 100, 250.0)
+            assert executor._INFLIGHT_SEEN[key] == first + 301
+
+
+# ---------------------------------------------------------------------------
+# BUG-042 review corrections: the in-flight stamp dies with its flag; a new in-flight episode
+# forgets an older episode's kept id.
+# ---------------------------------------------------------------------------
+
+PFC_KEY = (STRAT, "PFC", "SELL")
+
+
+def _pfc_row(order_id, status="trigger pending"):
+    return {
+        "orderid": order_id,
+        "symbol": "PFC",
+        "action": "SELL",
+        "quantity": 100,
+        "pricetype": "SL-M",
+        "trigger_price": executor.round_to_tick(250.0, "up"),
+        "order_status": status,
+        "strategy": STRAT,
+        "product": "MIS",
+    }
+
+
+def _stamp_in_flight(clock):
+    """The state an in-flight refusal leaves, 60 s ago."""
+    executor._UNCONFIRMED_SL.add(PFC_KEY)
+    executor._INFLIGHT_SEEN[PFC_KEY] = clock.t - 60
+    executor._LAST_UNKNOWN_SEND[PFC_KEY] = clock.t - 60
+    executor._EPISODE_START.setdefault(PFC_KEY, _datetime.now())
+
+
+async def _later_plain_timeout_behaves_as_before(clock):
+    """A plain timeout of the same key, 30 s after its send and inside the old 300 s stamp.
+
+    Before the stamp is cleared this is held for up to 300 s; as at HEAD it gets the 25 s grace
+    only, so the resolver clears it on an empty book and the next place sends.
+    """
+    executor._UNCONFIRMED_SL.add(PFC_KEY)
+    executor._LAST_UNKNOWN_SEND[PFC_KEY] = clock.t - 30
+    executor._PENDING_DUPLICATE_STOPS.add(PFC_KEY, "")
+    settled = await executor.resolve_pending_duplicate_stops(force=True)
+    assert PFC_KEY in settled
+    assert PFC_KEY not in executor._UNCONFIRMED_SL
+
+
+class TestInflightStampDiesWithItsFlag:
+    @pytest.mark.asyncio
+    async def test_resolver_settle_with_the_stop_on_the_book_drops_the_stamp(self, inflight_state):
+        clock = _FakeClock()
+        _stamp_in_flight(clock)
+        executor._PENDING_DUPLICATE_STOPS.add(PFC_KEY, "26120148584204")
+        book = AsyncMock(return_value=[_pfc_row("26120148584204")])
+        with (
+            patch.object(executor, "time", clock),
+            patch("signal_engine.api_client.fetch_orderbook", book),
+        ):
+            settled = await executor.resolve_pending_duplicate_stops(force=True)
+            assert PFC_KEY in settled
+            assert PFC_KEY not in executor._UNCONFIRMED_SL
+            assert PFC_KEY not in executor._INFLIGHT_SEEN
+            executor._PENDING_DUPLICATE_STOPS.discard(PFC_KEY)
+            book.return_value = []
+            await _later_plain_timeout_behaves_as_before(clock)
+
+    @pytest.mark.asyncio
+    async def test_cancel_sweep_after_cancel_drops_the_stamp(self, inflight_state):
+        clock = _FakeClock()
+        _stamp_in_flight(clock)
+        reads = [[_pfc_row("26120148584204"), _pfc_row("26120148588471")], []]
+        book = AsyncMock(side_effect=lambda: reads.pop(0) if len(reads) > 1 else reads[0])
+        with patch.object(executor, "time", clock):
+            sweep = await executor.cancel_live_protective_orders(
+                "PFC", STRAT, "SELL", fetch_book=book, cancel=AsyncMock(return_value=True)
+            )
+            assert sweep.clear is True
+            assert PFC_KEY not in executor._UNCONFIRMED_SL
+            assert PFC_KEY not in executor._INFLIGHT_SEEN
+            executor._PENDING_DUPLICATE_STOPS.discard(PFC_KEY)
+            with patch("signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=[])):
+                await _later_plain_timeout_behaves_as_before(clock)
+
+    @pytest.mark.asyncio
+    async def test_cancel_sweep_with_only_the_kept_stop_drops_the_stamp(self, inflight_state):
+        clock = _FakeClock()
+        _stamp_in_flight(clock)
+        book = AsyncMock(return_value=[_pfc_row("26120148584204")])
+        with patch.object(executor, "time", clock):
+            sweep = await executor.cancel_live_protective_orders(
+                "PFC", STRAT, "SELL", keep_id="26120148584204", fetch_book=book, cancel=AsyncMock()
+            )
+            assert sweep.clear is True
+            assert PFC_KEY not in executor._UNCONFIRMED_SL
+            assert PFC_KEY not in executor._INFLIGHT_SEEN
+            executor._PENDING_DUPLICATE_STOPS.discard(PFC_KEY)
+            with patch("signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=[])):
+                await _later_plain_timeout_behaves_as_before(clock)
+
+    @pytest.mark.asyncio
+    async def test_cancel_sweep_keeps_the_stamp_while_the_flag_is_kept(self, inflight_state):
+        """Control: an empty book inside the 300 s hold keeps flag AND stamp (R2 unchanged)."""
+        clock = _FakeClock()
+        _stamp_in_flight(clock)
+        with patch.object(executor, "time", clock):
+            await executor.cancel_live_protective_orders(
+                "PFC", STRAT, "SELL", fetch_book=AsyncMock(return_value=[]), cancel=AsyncMock()
+            )
+        assert PFC_KEY in executor._UNCONFIRMED_SL
+        assert PFC_KEY in executor._INFLIGHT_SEEN
+
+    @pytest.mark.asyncio
+    async def test_end_episode_drops_the_stamp(self, inflight_state):
+        clock = _FakeClock()
+        _stamp_in_flight(clock)
+        executor._end_episode(PFC_KEY)
+        assert PFC_KEY not in executor._INFLIGHT_SEEN
+        assert PFC_KEY not in executor._LAST_UNKNOWN_SEND
+
+    @pytest.mark.asyncio
+    async def test_a_time_exit_key_keeps_flag_and_stamp(self, inflight_state):
+        """The wrapper's exception: a _SCAN_BEFORE_CLEAR flag stays, so its stamp stays."""
+        clock = _FakeClock()
+        _stamp_in_flight(clock)
+        executor._SCAN_BEFORE_CLEAR.add(PFC_KEY)
+        try:
+            executor._clear_unconfirmed(PFC_KEY)
+            assert PFC_KEY in executor._UNCONFIRMED_SL
+            assert PFC_KEY in executor._INFLIGHT_SEEN
+        finally:
+            executor._SCAN_BEFORE_CLEAR.discard(PFC_KEY)
+
+    @pytest.mark.asyncio
+    async def test_a_new_in_flight_episode_after_a_clear_starts_a_fresh_stamp(self, inflight_state):
+        clock = _FakeClock()
+        clock.at(13, 27, 20)
+        old = clock.t - 100
+        executor._INFLIGHT_SEEN[PFC_KEY] = old
+        executor._UNCONFIRMED_SL.add(PFC_KEY)
+        executor._clear_unconfirmed(PFC_KEY)
+        venue = _Venue(clock, "PFC", 100, executor.round_to_tick(250.0, "up"), script=[TIMEOUT])
+        from contextlib import ExitStack
+
+        with ExitStack() as stack:
+            for cm in _env(venue, clock):
+                stack.enter_context(cm)
+            result = await _place_sym("PFC", 100, 250.0)
+        assert result.message == executor.HOLD_MESSAGE
+        assert executor._INFLIGHT_SEEN[PFC_KEY] == clock.t  # fresh, not the cleared one
+
+
+class TestStaleKeptIdDoesNotBypassTheLoneStopDeferral:
+    async def _sequence(self):
+        """Old episode kept 26120100000001; a new in-flight episode of the same key follows,
+        then its original stop lands alone on the book and the resolver runs."""
+        clock = _FakeClock()
+        clock.at(13, 27, 20)
+        executor._PENDING_DUPLICATE_STOPS.add(PFC_KEY, "26120100000001")  # earlier episode
+        venue = _Venue(clock, "PFC", 100, executor.round_to_tick(250.0, "up"), script=[TIMEOUT])
+        from contextlib import ExitStack
+
+        with ExitStack() as stack:
+            for cm in _env(venue, clock):
+                stack.enter_context(cm)
+            held = await _place_sym("PFC", 100, 250.0)
+            assert held.message == executor.HOLD_MESSAGE
+            venue.land("26120148584204")
+            clock.t += 20
+            settled = await executor.resolve_pending_duplicate_stops(force=True)
+        return settled
+
+    @pytest.mark.asyncio
+    async def test_resolver_defers_and_keeps_the_flag(self, inflight_state):
+        settled = await self._sequence()
+        assert settled == []  # deferred: place_sl_order adopts the landed stop first
+        assert PFC_KEY in executor._UNCONFIRMED_SL
+        assert PFC_KEY in executor._PENDING_DUPLICATE_STOPS
+        assert executor._PENDING_DUPLICATE_STOPS.get(PFC_KEY).keep_id == ""
+        assert executor._PENDING_DUPLICATE_STOPS.get(PFC_KEY).failures == 0
+
+    @pytest.mark.asyncio
+    async def test_plain_timeout_registration_still_keeps_an_existing_kept_id(self, inflight_state):
+        """Control, as at HEAD: add(key, "") never overwrites or clears an existing kept id."""
+        executor._PENDING_DUPLICATE_STOPS.add(PFC_KEY, "26120100000001")
+        executor._PENDING_DUPLICATE_STOPS.add(PFC_KEY, "")
+        assert executor._PENDING_DUPLICATE_STOPS.get(PFC_KEY).keep_id == "26120100000001"
+        clock = _FakeClock()
+        venue = _Venue(
+            clock, "PFC", 100, executor.round_to_tick(250.0, "up"), script=[TIMEOUT, TIMEOUT]
+        )
+        from contextlib import ExitStack
+
+        with ExitStack() as stack:
+            for cm in _env(venue, clock):
+                stack.enter_context(cm)
+            await _place_sym("PFC", 100, 250.0)  # plain timeouts only, no in-flight refusal
+        assert PFC_KEY not in executor._INFLIGHT_SEEN
+        assert executor._PENDING_DUPLICATE_STOPS.get(PFC_KEY).keep_id == "26120100000001"
+
+
+# ---------------------------------------------------------------------------
+# BUG-042 known exposures, pinned as they are TODAY (not fixed). Each test below documents
+# current behaviour; change or delete it when the corresponding fix lands.
+# ---------------------------------------------------------------------------
+
+REENTRY_KEY = (STRAT, "PFC", "BUY")  # a short position: its protective stop is a BUY
+
+
+def _pfc_buy_row(order_id, qty, trigger, status="trigger pending"):
+    return {
+        "orderid": order_id,
+        "symbol": "PFC",
+        "action": "BUY",
+        "quantity": qty,
+        "pricetype": "SL-M",
+        "trigger_price": trigger,
+        "order_status": status,
+        "strategy": STRAT,
+        "product": "MIS",
+    }
+
+
+class _BuyVenue(_Venue):
+    """_Venue for a short position: a SUCCESS send puts a live BUY stop on the book."""
+
+    async def send(self, order):
+        result = await super().send(order)
+        if result.status == OrderStatus.SUCCESS:
+            self.rows.append(_pfc_buy_row(result.order_id, order.quantity, order.trigger_price))
+        return result
+
+
+async def _place_short(qty, sl, owner=""):
+    return await executor.place_sl_order(
+        symbol="PFC",
+        exchange="NSE",
+        direction=Direction.SHORT,
+        quantity=qty,
+        sl_price=sl,
+        product="MIS",
+        strategy_tag=STRAT,
+        owner=owner,
+    )
+
+
+@pytest.fixture
+def episode_state():
+    """The BUG-042 episode registries, cleared around each test."""
+
+    def wipe():
+        executor._INFLIGHT_SEEN.clear()
+        for reg in (
+            executor._EPISODE_OWNER,
+            executor._EPISODE_SHAPES,
+            executor._EPISODE_STOP,
+            executor._STRAY_WATCH,
+            executor._COLLISION,
+            executor._STRAY_SEEN,
+            executor._STRAY_FAILURES,
+            executor._STRAY_ALERTED,
+        ):
+            reg.clear()
+        executor._ADOPTION_AUDIT.clear()
+
+    wipe()
+    yield
+    wipe()
+
+
+class TestReentryWhileOldStopInFlight:
+    """BUG-042 re-entry fix, policy A (owner-approved). These two tests replaced the
+    characterization tests that pinned the unfixed exposure (a re-entry with a different stop
+    held without a stop until the 300 s bound; an old stop landing on the closed position left
+    live and settled beside the new one). The episode belongs to the position (owner = entry
+    order id); the old episode is retired, the new stop goes out at once, and a late old stop on a
+    flat position is cancelled within two passes. The empty-owner path keeps the old hold (see
+    test_stop_reentry_episodes.py).
+    """
+
+    @pytest.mark.asyncio
+    async def test_reentry_with_a_different_stop_is_sent_at_once(
+        self, inflight_state, episode_state
+    ):
+        clock = _FakeClock()
+        clock.at(13, 27, 20)
+        venue = _BuyVenue(
+            clock,
+            "PFC",
+            100,
+            executor.round_to_tick(250.0, "down"),
+            script=[TIMEOUT, INFLIGHT, _ok("REENTRY-STOP")],
+        )
+        from contextlib import ExitStack
+
+        with ExitStack() as stack:
+            for cm in _env(venue, clock):
+                stack.enter_context(cm)
+            # Old position E1: first send timed out, the next was refused as in flight.
+            old = await _place_short(100, 250.0, owner="E1")
+            assert old.message == executor.HOLD_MESSAGE
+            assert REENTRY_KEY in executor._INFLIGHT_SEEN
+            # The old position is exited: the sweep sees an empty book and keeps the flag.
+            clock.t += 20
+            sweep = await executor.cancel_live_protective_orders(
+                "PFC", STRAT, "BUY", fetch_book=venue.book, cancel=AsyncMock()
+            )
+            assert sweep.clear is True
+            # Re-entry E2 with a different size and trigger, 40 s later: sent at once.
+            clock.t += 40
+            sends_before = len(venue.sends)
+            sent = await _place_short(60, 260.0, owner="E2")
+        assert sent.status == OrderStatus.SUCCESS and sent.order_id == "REENTRY-STOP"
+        assert len(venue.sends) == sends_before + 1
+        assert REENTRY_KEY not in executor._INFLIGHT_SEEN
+        assert REENTRY_KEY not in executor._UNCONFIRMED_SL
+        assert [w.owner for w in executor._STRAY_WATCH[REENTRY_KEY]] == ["E1"]
+        assert executor._EPISODE_STOP[REENTRY_KEY] == ("E2", "REENTRY-STOP")
+
+    @pytest.mark.asyncio
+    async def test_old_stop_landing_on_the_flat_position_is_cancelled_within_two_passes(
+        self, inflight_state, episode_state
+    ):
+        clock = _FakeClock()
+        clock.at(13, 27, 20)
+        venue = _BuyVenue(clock, "PFC", 100, executor.round_to_tick(250.0, "down"), script=[TIMEOUT])
+        cancelled: list = []
+
+        async def cancel(order_id, strategy=None):
+            cancelled.append(order_id)
+            for r in venue.rows:
+                if r["orderid"] == order_id:
+                    r["order_status"] = "cancelled"
+            return True
+
+        from contextlib import ExitStack
+
+        with ExitStack() as stack:
+            for cm in _env(venue, clock):
+                stack.enter_context(cm)
+            await _place_short(100, 250.0, owner="E1")  # timeout, then in-flight refusal
+            clock.t += 20
+            await executor.cancel_live_protective_orders(  # exit sweep, empty book
+                "PFC", STRAT, "BUY", fetch_book=venue.book, cancel=AsyncMock()
+            )
+            # The position closes: tracker.unregister retires the episode.
+            assert executor.retire_episode(REENTRY_KEY, "E1", "position closed") is True
+            assert REENTRY_KEY not in executor._UNCONFIRMED_SL  # no hold left for the next entry
+            # The old stop now lands, on a position that is already closed (stamped after the
+            # episode started: only a stop provably from the retired episode is a target).
+            late = _pfc_buy_row("OLD-STOP", 100, executor.round_to_tick(250.0, "down"))
+            late["timestamp"] = _datetime.now(executor.IST).strftime("%Y-%m-%d %H:%M:%S")
+            venue.rows.append(late)
+            first = await executor.resolve_stray_stops(
+                positions={}, flat={REENTRY_KEY}, fetch_book=venue.book, cancel=cancel
+            )
+            assert [(a.order_id, a.action) for a in first] == [("OLD-STOP", "seen")]
+            assert cancelled == []  # one pass is not enough on a flat position
+            clock.t += 5
+            second = await executor.resolve_stray_stops(
+                positions={}, flat={REENTRY_KEY}, fetch_book=venue.book, cancel=cancel
+            )
+        assert [(a.order_id, a.action) for a in second] == [("OLD-STOP", "cancelled")]
+        assert cancelled == ["OLD-STOP"]
+        live = [r["orderid"] for r in venue.rows if r["order_status"] == "trigger pending"]
+        assert live == []
+        assert len(venue.sends) == 2  # the first send and the refused one; nothing more
+
+
+class TestKeptIdResetWithLiveTwinsPriorKeep:
+    """BUG-042 prior_keep fix (owner-approved; these tests replaced the characterization tests
+    that pinned the unfixed behaviour). An in-flight refusal still forgets the kept id (R1), but
+    remembers it as prior_keep. With two live stops the resolver keeps prior_keep when it is live,
+    so the tracked stop is never the one cancelled, whatever the order of the book.
+    """
+
+    TRIGGER = executor.round_to_tick(250.0, "up")
+
+    async def _refuse_then_resolve(self, order, audit_first=False):
+        clock = _FakeClock()
+        clock.at(13, 27, 20)
+        venue = _Venue(clock, "PFC", 100, self.TRIGGER)  # every send is refused as in flight
+        venue.rows = [_pfc_row(i) for i in order]
+        cancelled: list = []
+
+        async def cancel(order_id, strategy=None):
+            cancelled.append(order_id)
+            venue.rows = [r for r in venue.rows if r["orderid"] != order_id]
+            return True
+
+        from contextlib import ExitStack
+
+        with ExitStack() as stack:
+            for cm in _env(venue, clock):
+                stack.enter_context(cm)
+            stack.enter_context(patch("signal_engine.api_client.cancel_order", cancel))
+            executor._PENDING_DUPLICATE_STOPS.add(PFC_KEY, "KEEP1")  # the tracked stop
+            held = await _place_sym("PFC", 100, 250.0)  # a third copy, refused as in flight
+            assert held.message == executor.HOLD_MESSAGE
+            entry = executor._PENDING_DUPLICATE_STOPS.get(PFC_KEY)
+            kept_after_refusal, prior_after_refusal = entry.keep_id, entry.prior_keep
+            if audit_first:
+                executor.flag_duplicate_stop_groups(
+                    await venue.book(), keep_ids={PFC_KEY: "KEEP1"}
+                )
+            clock.t += 20
+            await executor.resolve_pending_duplicate_stops(force=True)
+        return (
+            kept_after_refusal,
+            prior_after_refusal,
+            cancelled,
+            [r["orderid"] for r in venue.rows],
+        )
+
+    @pytest.mark.asyncio
+    async def test_prior_keep_tracked_stop_kept_when_a_twin_is_listed_first(self, inflight_state):
+        kept, prior, cancelled, left = await self._refuse_then_resolve(["TWIN2", "KEEP1"])
+        assert kept == ""  # the refusal forgot the tracked id ...
+        assert prior == "KEEP1"  # ... and remembered it as prior_keep
+        assert cancelled == ["TWIN2"]  # the twin goes, never the TRACKED stop
+        assert left == ["KEEP1"]
+
+    @pytest.mark.asyncio
+    async def test_prior_keep_tracked_stop_kept_when_it_is_listed_first(self, inflight_state):
+        kept, prior, cancelled, left = await self._refuse_then_resolve(["KEEP1", "TWIN2"])
+        assert (kept, prior) == ("", "KEEP1")
+        assert cancelled == ["TWIN2"]
+        assert left == ["KEEP1"]
+
+    @pytest.mark.asyncio
+    async def test_prior_keep_twin_audit_before_the_resolver_gives_the_same_result(
+        self, inflight_state
+    ):
+        kept, prior, cancelled, left = await self._refuse_then_resolve(
+            ["TWIN2", "KEEP1"], audit_first=True
+        )
+        assert (kept, prior) == ("", "KEEP1")
+        assert cancelled == ["TWIN2"]
+        assert left == ["KEEP1"]
+
+    @pytest.mark.asyncio
+    async def test_prior_keep_not_live_falls_back_to_the_first_live_stop(self, inflight_state):
+        """KEEP1 is gone (not on the book): existing behaviour, the first live stop is kept."""
+        kept, prior, cancelled, left = await self._refuse_then_resolve(["TWIN2", "TWIN3"])
+        assert prior == "KEEP1"
+        assert cancelled == ["TWIN3"] and left == ["TWIN2"]
+
+    def test_prior_keep_add_is_unchanged_and_a_second_reset_does_not_wipe_it(self):
+        reg = executor._PendingDuplicateRegistry()
+        reg.add(PFC_KEY, "KEEP1")
+        reg.reset_keep(PFC_KEY)
+        reg.reset_keep(PFC_KEY)  # a second refusal of the same episode
+        entry = reg.get(PFC_KEY)
+        assert (entry.keep_id, entry.prior_keep) == ("", "KEEP1")
+        reg.add(PFC_KEY, "")  # add() with no id changes nothing, as before
+        assert (entry.keep_id, entry.prior_keep) == ("", "KEEP1")
+        reg.add(PFC_KEY, "NEW")
+        assert entry.keep_id == "NEW"
