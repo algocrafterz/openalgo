@@ -151,3 +151,51 @@ Skill verdict: **INCONCLUSIVE**
 ### Next evaluation
 
 Monthly. The first forward paper-based evaluation comes after CAP4 runs as its own paper strategy and has completed sessions of its own. No claim is made about when it starts.
+
+## Evaluation 2026-12-02 (first CAP4 paper session; recorded 2026-12-02)
+
+Evaluator / run id: forensic incident review of 2026-12-02 (two read-only reports), recorded by a Hermes subagent as a transcription. No new analysis was run by the recorder. Evaluation type: LIVE PAPER (Sandbox/analyze mode), 1 session. Not pooled with the 31-session replay above.
+
+### Classification
+
+Operationally successful, performance-invalidated first session. Not clean evidence of CAP4 edge. The 20-session evaluation plan is unchanged and this session does not count toward it as a clean session. It counts as session 1 of N for operational checks only.
+
+### Start and cap enforcement (EVIDENCE)
+
+- CAP4 started in ANALYZE mode: runner started 08:31:41, first dispatch 09:30:15, no "NOT started" line.
+- Cap enforcement worked: 11 cap declines between 09:45:22 and 10:00:38, all correct (exactly 4 CAP4 shorts open at each: KALYANKJIL, BSE, BEL, INDUSINDBK; BEL closed first at 10:10:54). Peak 4 short and 1 long, no breach.
+- 4 long plus 4 short coexistence was not exercised (only 2 long signals).
+- Signals: 20 CAP4 and 20 baseline at the same bars. CAP4 entries 6, declines 14 (11 cap, 1 APOLLOTYRE broker reject list, 1 KALYANKJIL already held, 1 at risk_gates). AXISBANK was lost by both tags to "stale before submit".
+- The 6 CAP4 entries each matched a baseline entry with the same bar, stop and quantity (quantity recompute floor(1000/(abs(entry-sl)*1.1)) matched on all 24 trades).
+- Replay of the day's baseline entries with the cap-4 rule admitted the same 6 trades (6 match, 0 extra, 0 missing). This answers prediction 3 for this session only.
+
+### Session disruption (EVIDENCE)
+
+A broker session failure from about 11:02 (recorded as BUG-048; no root cause confirmed) disrupted the session: no entries after about 11:05, price-based exits blind until 15:19. Related entries: BUG-043 (second occurrence, KALYANKJIL), BUG-049, BUG-050, BUG-051, BUG-052, BUG-053 (BSE cross-tag fill price), BUG-054 (phantom open legs), BUG-055 (EOD review time). One session proves nothing about edge.
+
+### Performance, 1 session (charges ESTIMATED)
+
+| Item | Baseline | CAP4 |
+| --- | --- | --- |
+| Trades | 18 | 6 |
+| Gross | 5,599.75 | 1,972.25 |
+| Est. charges | 705.06 | 207.07 |
+| Net | 4,894.69 | 1,765.18 |
+
+- Paired view on the 6 shared trades: baseline +2,018.45 vs CAP4 +1,972.25 (fill timing only, -46.2).
+- The cap removed 12 baseline trades with gross +3,581.30, est. charges 498.0, net about +3,083, of which +2,491.6 gross came from PFC, TCS and SBIN, which were stranded by the outage and closed at 15:19. HYPOTHESIS: outage artefact.
+- The CAP4 ledger (strategy_closed_trades) shows 2,997.05 while sandbox fills show 1,972.25, because of the untagged KALYANKJIL square-off (BUG-054). Sandbox fills are used above.
+- KALYANKJIL actual: closed 15:19:37 at 712, CAP4 -1,024.80 (-1.13R), baseline -994.30. HYPOTHESIS (see BUG-049): an exit filled at 10:40 would have lost about -156 for CAP4; market-order fill price unknown.
+
+### Predictions check against the replay (EVIDENCE for numbers; HYPOTHESIS for causes)
+
+- Positions per day: 22-25 expected, 6 today. Admission 33% against about 62.6% expected. Peak open 5 against 8. HYPOTHESIS: caused by the outage (entries stopped about 11:05) and an 89% short-signal day, not a replay error.
+- Baseline impact: NOT ASSESSED (the outage dominates).
+
+### Observation, not a bug and not attributed to CAP4: cycle time
+
+Window 09:20 to 11:00, all cycle log lines pooled (the cycle log line carries no strategy name, so the three runners cannot be separated). p90 seconds by session: 11-25 39.2, 11-26 30.9, 11-27 28.8, 11-30 29.1, 12-01 26.1, 12-02 55.7 (median 27.9, max 70.7). Stale-cycle messages: 0, 1, 0, 0, 1 before, and 63 on 12-02, of which only 1 inside 09:20-11:00. Broker data was already slow before 11:02 on 12-02: rate-limiter pacing refusals 3,450 against 10 on 12-01 over the same window; critical-lane requests 1,619 against 44; max critical wait 18.8 s; normal-lane max wait 17.7 s against 2.0 s; normal-lane request count up only 13%; this began with the 10:05 websocket drop. The data cannot separate "third runner added load" from "broker data slowness". Not an established CAP4 effect.
+
+### Plan and what to watch next session
+
+The 20-session plan is unchanged: compare CAP4 and baseline per session on gross and net, estimated charges, daily net std dev, drawdown and skip counts. The 31-session counterfactual replay above remains the benchmark (CAP4 would admit about 62.6% of positions, daily std dev about 0.65x, net about 37.9k better mostly from saved charges, selection no better than random). Watch next session: recovery after any re-login (quotes and history 200), cap declines still correct, shared-symbol exits using each tag's own fill price, pages_vs_fills for CAP4, p90 cycle time before 11:00.
