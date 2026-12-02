@@ -303,6 +303,40 @@ async def test_sweep_first_books_under_the_exit_id_and_the_poll_finds_nothing_to
         assert len(_rows()) == 1
 
 
+@pytest.mark.asyncio
+async def test_sweep_first_unclaimed_time_exit_hold_is_labelled_time_not_sl():
+    """BUG-041: the sweep books first for an unclaimed time-exit hold: TIME, as the poll gives it."""
+    with _Env(claimed="", time_exit_left_open=True) as env:
+        env.make_flat_and_filled()
+        await env.poll()  # the sweep is due: it hands the exit's id over, then the poll books
+        _assert_one_correct_close(env, EXIT_ID, label="TIME")
+        assert (
+            env.cancel.call_count == 0
+        )  # same as before: the id read as filled, nothing cancelled
+        assert env.place_sl.call_count == 0
+
+
+@pytest.mark.asyncio
+async def test_sweep_first_unclaimed_bad_fill_hold_is_labelled_squareoff_not_sl():
+    """BUG-041: the same for a bad-fill close hold: SQUAREOFF, as the poll gives it."""
+    with _Env(claimed="") as env:
+        env.make_flat_and_filled()
+        await env.poll()
+        _assert_one_correct_close(env, EXIT_ID, label="SQUAREOFF")
+        assert env.cancel.call_count == 0
+        assert env.place_sl.call_count == 0
+
+
+@pytest.mark.asyncio
+async def test_sweep_first_a_genuine_filled_stop_still_labels_sl():
+    """A stop that filled with no held exit adopted stays SL: the label change is for held exits."""
+    with _Env(hold=False, claimed="") as env:
+        env.pos.sl_order_id = EXIT_ID  # the stop itself is the complete order
+        env.make_flat_and_filled()
+        await env.poll()
+        _assert_one_correct_close(env, EXIT_ID, label="SL")
+
+
 # --- (c) no hold: an ordinary stop hit -------------------------------------------------------
 
 
@@ -504,3 +538,99 @@ async def test_the_leg_unregistered_during_the_read_is_not_touched():
         order = await env.tracker._adopt_held_exit_id(f"{SYM}:{STRAT}", env.pos)
         assert order is None and env.pos.sl_order_id == STOP
         assert env.pos.exit_order_id == ""
+
+
+# --- BUG-041 marker: a dedicated flag, not id equality, tells the label the stop id is an exit ---
+
+
+@pytest.mark.asyncio
+async def test_the_sweep_filled_branch_sets_the_marker_and_sends_nothing():
+    with _Env() as env:
+        env.make_flat_and_filled()
+        assert env.pos.sweep_booked_exit is False
+        await env.sweep()
+        assert env.pos.sweep_booked_exit is True
+        assert (env.pos.sl_order_id, env.pos.exit_order_id) == (EXIT_ID, EXIT_ID)
+        assert env.cancel.call_count == 0 and env.place_sl.call_count == 0
+        assert env.pos.quantity == QTY and env.tracker.find_position(SYM, STRAT) is env.pos
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "rows,hold_qty",
+    [
+        ([_book_row(EXIT_ID, "SELL", status="open")], QTY),  # still working: unfilled
+        ([_book_row(EXIT_ID, "SELL", status="rejected")], QTY),  # rejected
+        ([_book_row(EXIT_ID, "SELL", qty=20)], 20),  # a partial exit hold
+    ],
+)
+async def test_the_sweep_does_not_set_the_marker_unless_the_full_exit_filled(rows, hold_qty):
+    with _Env(rows=rows, hold_qty=hold_qty) as env:
+        await env.sweep()
+        assert env.pos.sweep_booked_exit is False
+        assert env.pos.exit_order_id == ""
+
+
+@pytest.mark.asyncio
+async def test_the_polls_own_adoption_does_not_set_the_marker():
+    with _Env(claimed="") as env:
+        await env.poll()
+        env.make_flat_and_filled()
+        env.throttle_sweep()  # only the poll acts
+        seen = []
+        orig = env.tracker._closing_label
+
+        async def spy(key, pos, sl_filled, stop_status=""):
+            seen.append((pos.exit_order_id, pos.sweep_booked_exit))
+            return await orig(key, pos, sl_filled, stop_status)
+
+        with patch.object(env.tracker, "_closing_label", spy):
+            await env.poll()
+        assert seen == [(EXIT_ID, False)]
+        _assert_one_correct_close(env, EXIT_ID, label="SQUAREOFF")
+
+
+@pytest.mark.asyncio
+async def test_a_filled_stop_the_poll_adopts_as_the_exit_still_labels_sl():
+    """Where id equality misfired: the adoption has no price-type filter, so a completed stop
+    can be named as the held exit. Its id then equals sl_order_id, and it is a genuine SL."""
+    env = _Env(claimed="", rows=[_book_row(STOP, "SELL")], held=0)
+
+    async def status(order_id, *_a, **_k):
+        return "complete" if order_id == STOP else ""
+
+    async def fill(order_id, *_a, **_k):
+        return EXIT_FILL if order_id == STOP else None
+
+    env._status, env._fill = status, fill
+    with env:
+        env.throttle_sweep()
+        await env.poll()
+        rows = _rows()
+        assert len(rows) == 1 and rows[0][1] == STOP
+        assert json.loads(rows[0][3])["exit_types"][-1] == "SL"
+        assert env.cancel.call_count == 0
+
+
+@pytest.mark.asyncio
+async def test_equal_or_empty_ids_without_the_marker_label_a_filled_stop_sl():
+    with _Env(hold=False, claimed="") as env:
+        key = f"{STRAT}:{SYM}"
+        for sl_id, exit_id in ((EXIT_ID, EXIT_ID), ("", ""), (EXIT_ID, "")):
+            env.pos.sl_order_id, env.pos.exit_order_id = sl_id, exit_id
+            assert await env.tracker._closing_label(key, env.pos, True, "complete") == "SL"
+
+
+@pytest.mark.asyncio
+async def test_the_marker_changes_only_a_filled_stop_label():
+    with _Env(hold=False, claimed="") as env:
+        key = f"{STRAT}:{SYM}"
+        env.pos.sweep_booked_exit = True
+        assert await env.tracker._closing_label(key, env.pos, True, "complete") == "SQUAREOFF"
+        assert await env.tracker._closing_label(key, env.pos, False, "cancelled") == "SQUAREOFF"
+        assert await env.tracker._closing_label(key, env.pos, False, "open") == "SL"
+
+
+def test_a_new_or_restored_position_starts_without_the_marker():
+    assert _make_position().sweep_booked_exit is False
+    assert dataclasses.fields(type(_make_position()))  # plain in-memory field, no persistence

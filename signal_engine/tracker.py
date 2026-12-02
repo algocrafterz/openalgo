@@ -288,6 +288,10 @@ class TrackedPosition:
     # row's order_id is written. sl_order_id keeps naming the stop, which the close label, the
     # stop-status read and the cancel all depend on.
     exit_order_id: str = ""
+    # True once the unconfirmed-exit sweep (main.sweep_unresolved_orders) has named a completed
+    # held exit as this leg's closing order (BUG-041). Record only: read by _closing_label so
+    # the close is not labelled as a filled stop. Set nowhere else; in-memory like the rest.
+    sweep_booked_exit: bool = False
     fill_price: float = 0.0  # Actual broker fill price for the entry order (0 = unknown)
     original_quantity: int = 0  # Set by register() — qty at entry, unchanged through partial exits
     realized_pnl: float = (
@@ -1881,6 +1885,17 @@ class PositionTracker:
         used (residual risk: a manual close, the 15:15 sandbox square-off or a catch-up
         settlement with a working stop). Label only: no order, price or P&L changes here.
         """
+        # Classification change (BUG-041), labels only. Old: a held exit the sweep booked was
+        # labelled SL, so it counted as a win or a loss. New: it is labelled TIME or SQUAREOFF
+        # (as when the poll books first), which the day counters treat as not decided. P&L,
+        # orders and position state are unchanged.
+        if sl_filled and pos.sweep_booked_exit:
+            # The sweep booked a held exit by writing its id as the stop's (BUG-041): the
+            # "filled stop" is the exit order, and the stop was cancelled before it was sent.
+            # A dedicated marker, not id equality: the poll's own adoption can name a filled
+            # stop as the exit, and equal-looking ids must still label that SL.
+            sl_filled = False
+            stop_status = "cancelled"
         if sl_filled:
             return "SL"
         own = self._square_off_orders.get(key)
@@ -3015,6 +3030,13 @@ class PositionTracker:
             return
         qty = await self._own_close_qty(key, pos)
         if qty <= 0:
+            held_id = await self._held_exit_completed(key, pos, strategy)
+            if held_id:
+                logger.info(
+                    f"Time exit: {key} - already closed by its own exit order {held_id}; "
+                    "nothing more to close"
+                )
+                return
             logger.critical(
                 f"Time exit: {key} - the broker position leaves nothing for this leg to "
                 f"close (tracked {pos.quantity}); no order sent. Check the position book before the "
@@ -3043,6 +3065,35 @@ class PositionTracker:
             self._deadline_unclosed.add(strategy)
         else:
             logger.error(f"Time exit: close order for {key} not confirmed: {result.message}")
+
+    async def _held_exit_completed(self, key: str, pos, strategy: str) -> str:
+        """The leg's own held exit order id when ONE status read shows it complete, else "".
+
+        Called only when the broker position leaves nothing for the leg to close. A leg whose
+        own exit order (sent earlier in this pass, or adopted from the order book) has filled
+        is closed, not a fault. Read-only: one fetch_order_status, no send, no cancel. Any
+        other answer (no id, no time left, unreadable, working, rejected, cancelled) returns ""
+        and the caller keeps its CRITICAL line. fetch_order_status returns "" on every API
+        failure itself; the except is for anything else, so the close path never raises.
+        """
+        order_id = self._square_off_orders.get(key) or pos.exit_order_id
+        if not order_id:
+            return ""
+        if not self._can_begin(_API_CALL_WORST_S, strategy):
+            return ""
+        try:
+            status = str(await fetch_order_status(order_id, pos.strategy) or "").strip().lower()
+        except Exception:
+            logger.exception(
+                f"Time exit: {key} - could not read the status of exit order {order_id}"
+            )
+            status = ""
+        if not status:
+            logger.warning(
+                f"Time exit: {key} - could not read whether its exit order {order_id} was filled"
+            )
+            return ""
+        return order_id if status in ("complete", "completed") else ""
 
     async def _own_close_qty(self, key: str, pos) -> int:
         """Shares to close for this leg: its tracked quantity, capped by what the broker's net

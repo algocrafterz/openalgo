@@ -2734,6 +2734,10 @@ async def sweep_unresolved_orders() -> None:
                 # is booked under the stop cancelled before the exit (4 days running, 10-27..10-30).
                 # A PARTIAL exit's id is never the order that closes the position (see below).
                 pos.sl_order_id = result.order_id
+                # Record only (BUG-041): the marker tells the poll's close label that the id in
+                # sl_order_id is an exit, not a filled stop. exit_order_id keeps the EXIT row id.
+                pos.exit_order_id = result.order_id
+                pos.sweep_booked_exit = True
             if result.duplicate_ids:
                 await _handle_duplicate_exit_fills(pos, pending.action, pending.quantity, result)
             if partial:

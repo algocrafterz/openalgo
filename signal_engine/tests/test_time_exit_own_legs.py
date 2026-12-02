@@ -181,3 +181,140 @@ class TestTimeExitEndToEnd:
         assert booked[RI]["order_id"] == f"X-{RI}"
         assert round(booked[BT]["total_pnl"], 2) == round(132 * (293.05 - 290.65), 2)
         assert round(booked[RI]["total_pnl"], 2) == round(132 * (293.05 - 290.8), 2)
+
+
+EVWAP = "EVWAP-EARLY-PY"
+LICI_EXIT_ID = "26120153107708"
+
+
+async def _lici_follow_up(status, *, held_id=LICI_EXIT_ID, via="square_off"):
+    """2026-12-01 LICI: tracked 127, the pass's own exit order filled, the broker is flat."""
+    pos = _make_position(symbol="LICI", strategy=EVWAP, quantity=127)
+    tracker = _tracker(pos)
+    key = tracker._key("LICI", EVWAP)
+    if held_id and via == "square_off":
+        tracker._square_off_orders[key] = held_id
+    elif held_id:
+        pos.exit_order_id = held_id
+    if isinstance(status, Exception):
+        read = AsyncMock(side_effect=status)
+    else:
+        read = AsyncMock(return_value=status)
+    send = AsyncMock(side_effect=lambda order, p: _ok("SHOULD-NOT-SEND"))
+    cancel = AsyncMock()
+    with (
+        patch("signal_engine.tracker.fetch_net_position", AsyncMock(return_value=0)),
+        patch("signal_engine.tracker.fetch_order_status", read),
+        patch("signal_engine.main._send_exit_with_retries", send),
+        patch("signal_engine.api_client.cancel_order", cancel),
+        patch("signal_engine.api_client.close_all_positions", AsyncMock()),
+        capturing() as logs,
+    ):
+        result = await tracker._close_one_leg(key, pos, EVWAP, send)
+    send.assert_not_awaited()
+    cancel.assert_not_awaited()
+    assert result is None  # same return value as before the change
+    assert tracker.find_position("LICI", EVWAP) is pos  # state untouched
+    assert tracker._square_off_orders.get(key) == (
+        (held_id or None) if via == "square_off" else None
+    )
+    return read, logs
+
+
+class TestLeaveNothingToCloseWithAHeldExit:
+    @pytest.mark.asyncio
+    async def test_a_filled_own_exit_is_info_not_critical(self):
+        read, logs = await _lici_follow_up("complete")
+        read.assert_awaited_once_with(LICI_EXIT_ID, EVWAP)
+        assert not logs.has("nothing for this leg to close", "DEBUG")
+        assert not logs.messages("CRITICAL")
+        assert logs.has(f"already closed by its own exit order {LICI_EXIT_ID}", "INFO")
+
+    @pytest.mark.asyncio
+    async def test_an_adopted_held_exit_id_is_read_too(self):
+        read, logs = await _lici_follow_up("COMPLETE", via="adopted")
+        read.assert_awaited_once_with(LICI_EXIT_ID, EVWAP)
+        assert not logs.messages("CRITICAL")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "status",
+        [
+            "open",
+            "pending",
+            "partially filled",
+            "trigger pending",
+            "rejected",
+            "cancelled",
+            "something new",
+        ],
+    )
+    async def test_any_other_status_keeps_the_critical(self, status):
+        read, logs = await _lici_follow_up(status)
+        read.assert_awaited_once_with(LICI_EXIT_ID, EVWAP)
+        assert logs.has("nothing for this leg to close", "CRITICAL")
+        assert not logs.has("could not read", "WARNING")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("failure", [None, "", RuntimeError("boom"), TimeoutError()])
+    async def test_an_unreadable_status_keeps_the_critical_and_warns(self, failure):
+        read, logs = await _lici_follow_up(failure)
+        read.assert_awaited_once()
+        assert logs.has("nothing for this leg to close", "CRITICAL")
+        assert logs.has(f"could not read whether its exit order {LICI_EXIT_ID} was filled")
+
+    @pytest.mark.asyncio
+    async def test_no_held_exit_keeps_the_critical_and_reads_nothing(self):
+        read, logs = await _lici_follow_up("complete", held_id="")
+        read.assert_not_awaited()
+        assert logs.has("nothing for this leg to close", "CRITICAL")
+        assert not logs.has("could not read", "WARNING")
+
+
+class TestHeldExitStatusReadRespectsTheDeadline:
+    @pytest.mark.asyncio
+    async def test_no_time_for_the_status_read_means_no_read_and_the_critical_stays(self):
+        """The one status read is gated by _can_begin(_API_CALL_WORST_S): when it says no, the
+        read never starts, the CRITICAL stays, no unreadable-status WARNING is logged (the read was
+        skipped, not failed) and nothing is sent or cancelled."""
+        from signal_engine import tracker as tracker_mod
+
+        pos = _make_position(symbol="LICI", strategy=EVWAP, quantity=127)
+        tracker = _tracker(pos)
+        key = tracker._key("LICI", EVWAP)
+        tracker._square_off_orders[key] = LICI_EXIT_ID
+        real_gate = tracker._can_begin
+        asked = []
+
+        def gate(cost, *args, **kwargs):
+            asked.append(cost)
+            if (
+                cost == tracker_mod._API_CALL_WORST_S
+                and tracker_mod._API_CALL_WORST_S != tracker_mod._CLOSE_BEGIN_MIN_S
+            ):
+                return False
+            return real_gate(cost, *args, **kwargs)
+
+        tracker._can_begin = gate
+        read = AsyncMock(return_value="complete")
+        send = AsyncMock(side_effect=lambda order, p: _ok("SHOULD-NOT-SEND"))
+        cancel = AsyncMock()
+        with (
+            patch("signal_engine.tracker.fetch_net_position", AsyncMock(return_value=0)),
+            patch("signal_engine.tracker.fetch_order_status", read),
+            patch("signal_engine.main._send_exit_with_retries", send),
+            patch("signal_engine.api_client.cancel_order", cancel),
+            patch("signal_engine.api_client.close_all_positions", AsyncMock()),
+            capturing() as logs,
+        ):
+            result = await tracker._close_one_leg(key, pos, EVWAP, send)
+        assert tracker_mod._API_CALL_WORST_S in asked  # the gate under test was reached
+        read.assert_not_awaited()
+        send.assert_not_awaited()
+        cancel.assert_not_awaited()
+        assert logs.has("nothing for this leg to close", "CRITICAL")
+        assert not logs.has("could not read", "WARNING")
+        assert not logs.has("already closed by its own exit order", "INFO")
+        assert result is None
+        assert tracker.find_position("LICI", EVWAP) is pos
+        assert tracker._square_off_orders.get(key) == LICI_EXIT_ID
