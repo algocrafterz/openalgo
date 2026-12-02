@@ -3779,35 +3779,78 @@
       "summary": "Test whether simple, causal-at-entry market-regime features separate ORB days that work from days that do not, selected on in-sample years and judged out of sample. Then replay gate, side and size variants on the 67 ORB paper trades and on the 87,279-trade ten-year population.",
       "title": "ORB market-regime gate and variant study",
       "verdict": "none"
+    },
+    {
+      "analysis_doc": "research/ideas/idea-037-bt-cost-aware-filter/PREREG.md",
+      "classification": {
+        "direction": null,
+        "market": null,
+        "strategy_category": "Breakout",
+        "strategy_tags": [
+          "breakingtrade",
+          "cost-aware",
+          "filter",
+          "forward-test",
+          "pre-registered"
+        ],
+        "timeframe": null,
+        "trading_style": null
+      },
+      "folder": "idea-037-bt-cost-aware-filter",
+      "horizon": "intraday",
+      "id": "IDEA-037",
+      "last_reviewed": "2026-12-02",
+      "research_state": "active",
+      "revisit_when": "The pre-registered 20-session checkpoint is reached and the verdict is recorded, the 2027-03-31 deadline passes, or the owner withdraws the study.",
+      "runs": [],
+      "source": {
+        "author": "Owner",
+        "captured": "2026-12-02",
+        "ref": "owner decision 2026-12-02 (offline evaluation of a frozen feature; BT and RI unchanged)",
+        "type": "self"
+      },
+      "stage": "inbox",
+      "status": "inbox",
+      "strategy_category": "Breakout",
+      "strategy_tags": [
+        "breakingtrade",
+        "cost-aware",
+        "filter",
+        "forward-test",
+        "pre-registered"
+      ],
+      "summary": "Test, on fresh forward sandbox sessions only, whether skipping BT and RI positions whose planned TP1 reward is small relative to planned charges plus synthetic slippage would have raised net P&L. Offline and read-only. Nothing trades differently. The rules, cutoffs and verdict logic are frozen in PREREG.md.",
+      "title": "BreakingTrade cost-aware entry filter, forward evaluation",
+      "verdict": "none"
     }
   ],
   "summary": {
     "by_category": {
-      "Breakout": 3,
+      "Breakout": 4,
       "Mean Reversion": 1,
       "Momentum": 1,
       "Other": 2,
       "Statistical / Quantitative": 2
     },
     "by_horizon": {
-      "intraday": 7,
+      "intraday": 8,
       "swing": 2
     },
     "by_status": {
       "backtested": 1,
       "evaluating": 2,
-      "inbox": 3,
+      "inbox": 4,
       "rejected": 3
     },
     "by_verdict": {
       "inconclusive": 1,
       "marginal": 1,
       "no-edge": 2,
-      "none": 5
+      "none": 6
     },
     "ideas_with_runs": 4,
-    "last_reviewed": "2026-10-28",
-    "total": 9,
+    "last_reviewed": "2026-12-02",
+    "total": 10,
     "total_runs": 10
   }
 }

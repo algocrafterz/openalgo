@@ -1,0 +1,163 @@
+{
+  "idea": "IDEA-037",
+  "formula_version": "feature_v1",
+  "protocol_version": "fwd_eval_v1",
+  "cutoffs": {
+    "BT": {
+      "20": 11.7773,
+      "30": 13.9127
+    },
+    "RI": {
+      "20": 12.462,
+      "30": 13.7361
+    }
+  },
+  "cutoffs_full_precision_provenance_only": {
+    "BT": {
+      "20": 11.777272556719383,
+      "30": 13.912729669555075
+    },
+    "RI": {
+      "20": 12.462005370478849,
+      "30": 13.736132897653636
+    }
+  },
+  "keep_rule": "keep when feature >= cutoff; remove when feature < cutoff",
+  "slippage_per_side": 0.0004,
+  "bootstrap": {
+    "seed": 20261202,
+    "draws": 10000,
+    "percentile_low": 5,
+    "statistic": "sum of session diffs",
+    "gating_variant": "drop_best_baseline_session"
+  },
+  "window": {
+    "n_sessions": 20,
+    "start": "set by commit timestamp rule",
+    "start_rule": "first session whose 09:15 IST open is strictly after the committer timestamp of the commit that adds PREREG.md",
+    "nothing_on_or_before": "2026-12-01",
+    "deadline": "2027-03-31"
+  },
+  "primary_strategy": "BT",
+  "secondary_strategy": "RI",
+  "exclusion_order": [
+    "ledger_unmatched",
+    "other_mode",
+    "imputed_qty",
+    "feature_inputs_missing",
+    "closed_outside_session",
+    "ledger_direction_conflict",
+    "qty_mismatch",
+    "duplicate_leg_suspect"
+  ],
+  "schedule_sha256_lf": {
+    "portfolio/costs.py": "de4676850c9844b679946f97f478a4a0e4b6757fe9632537afe748aaf495656f",
+    "portfolio/broker_fees.py": "fd462ea297863a569b98a6d44b14db76810b6fa6bf56596b7a98d35cee16cf59"
+  },
+  "schedule_git_blobs_head_informational": {
+    "portfolio/costs.py": "311a226de85436858ab132f7cbe6f7e46421f85b",
+    "portfolio/broker_fees.py": "64eaf4e7d5872b85f939e7ff8dd140e872d64f28"
+  },
+  "estimator": {
+    "module": "services/strategy_trade_enrichment.py",
+    "functions": [
+      "_schedule_for",
+      "_dp_charge",
+      "estimate_trade_cost",
+      "_entry_order_charge",
+      "estimate_trade_costs"
+    ],
+    "import_names": [
+      "fees_for",
+      "india_delivery",
+      "india_intraday"
+    ],
+    "method": "sha256 of sorted name:sha256(ast.dump without attributes, docstrings removed) lines; CRLF->LF",
+    "fingerprint": "39548c46f12b626fb919f31d1f6197ba3320ca76c0b92e81c010fd05eba44800",
+    "parts": {
+      "_schedule_for": "cfe32cb61880685bf7bdc3bd23bd0d80f7df02542af729cd5325b1f9e8eddf5e",
+      "_dp_charge": "54f21f4c286f3b0bfdd5b6daaff1d6383bebe23995bc0bff3eec0d1371e36735",
+      "estimate_trade_cost": "f151a5a33b7d3da9b06ef0273e4d13cb0b40cee374f9ee96cf0af4d2ad63295a",
+      "_entry_order_charge": "c25fb91b8d5c5e4d393050cbb10e60693920bd58739299d9f7ffb4c7943e7b1d",
+      "estimate_trade_costs": "45cf613ec805ce34c3d68dedc8ed62c6bc2199b18eb75de1b51e6e2a6076a0b3",
+      "import:portfolio.broker_fees": "8f67aef4c5ee0c5389b1c1044bba06d772f0b8d5ade07ada64522341723178e5",
+      "import:portfolio.costs": "1a417d43ddd7778c5303c96c177e33228e4397c235c5069931e6e85d739b2d25"
+    },
+    "python_at_registration": "3.12"
+  },
+  "golden_charges": [
+    {
+      "args": [
+        100.0,
+        101.0,
+        100,
+        "LONG"
+      ],
+      "charge": 3.58
+    },
+    {
+      "args": [
+        1000.0,
+        990.0,
+        50,
+        "SHORT"
+      ],
+      "charge": 17.71
+    },
+    {
+      "args": [
+        2500.5,
+        2540.0,
+        35,
+        "LONG"
+      ],
+      "charge": 31.45
+    },
+    {
+      "args": [
+        450.0,
+        441.25,
+        200,
+        "SHORT"
+      ],
+      "charge": 31.82
+    },
+    {
+      "args": [
+        5000.0,
+        5100.0,
+        20,
+        "LONG"
+      ],
+      "charge": 36.06
+    }
+  ],
+  "golden_breakdown_100000_buy_sell_orders2": {
+    "brokerage": 0.0,
+    "stt": 25.0,
+    "exchange_txn": 6.14,
+    "sebi": 0.2,
+    "stamp_duty": 3.0,
+    "tax": 1.1412,
+    "total": 35.4812
+  },
+  "golden_file": {
+    "path": "golden/feature_positions_golden.csv",
+    "legs_path": "golden/legs_golden.csv",
+    "legs_rows": 246,
+    "rows": 233,
+    "primary_rows": 229,
+    "primary_bt": 170,
+    "primary_ri": 59,
+    "feature_tolerance": 1e-09,
+    "b2_tolerance": 1e-09,
+    "b3_tolerance": 0.01,
+    "exception": {
+      "id": "BREAKINGTRADE|2026-09-25|INFY",
+      "entry_row_qty": 90,
+      "feature_at_qty_90": 10.863484,
+      "flag": "closed_outside_session",
+      "secondary_flags": ["qty_mismatch", "ledger_direction_conflict", "duplicate_leg_suspect"]
+    }
+  }
+}
