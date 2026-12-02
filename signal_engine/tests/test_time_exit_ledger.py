@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from signal_engine import db
+from signal_engine import tracker as tracker_mod
 from signal_engine.models import Action, Direction, Order, OrderStatus, Signal, TradeResult
 from signal_engine.strategies import ORB, RSI_TP_MR
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
@@ -43,7 +44,9 @@ def _position(**overrides):
 
 
 def _sell_order(symbol="RELIANCE", qty=50, order_id="CLOSE-9"):
-    stamp = (datetime.now(IST) + timedelta(minutes=1)).strftime("%Y-%m-%d %H:%M:%S")
+    # One minute after the square-off began, on the clock the tracker itself reads (the
+    # conftest pins tracker._now_ist), so the order is "placed after the pass started" at any hour.
+    stamp = (tracker_mod._now_ist() + timedelta(minutes=1)).strftime("%Y-%m-%d %H:%M:%S")
     return {
         "symbol": symbol, "action": "SELL", "quantity": qty, "order_status": "complete",
         "timestamp": stamp, "orderid": order_id,
@@ -273,7 +276,7 @@ class TestTimeExitAndThePollDoNotBookTheSameClose:
             patch("signal_engine.tracker.fetch_order_fill_price", AsyncMock(return_value=2490.0))
         ):
             await tracker._book_time_exit_trades(
-                snapshot, settings, datetime.now(IST).replace(microsecond=0)
+                snapshot, settings, tracker_mod._now_ist().replace(microsecond=0)
             )
         assert len(_exit_rows()) == 1  # the poll's row only
         assert engine._state(ORB).daily_realised_loss == pytest.approx(500.0)  # once, not twice

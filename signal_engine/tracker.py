@@ -2469,7 +2469,7 @@ class PositionTracker:
 
         # Whole seconds: broker order timestamps carry no sub-second part, so keeping one here
         # would make an order stamped in the same second look older than the square-off.
-        started = datetime.now(IST).replace(microsecond=0)
+        started = _now_ist().replace(microsecond=0)
         self._time_exit_started = started
         # Held from the first cancel to the last booking, so neither the poll nor a TP/EXIT
         # signal can book or act on a position the square-off is closing.
