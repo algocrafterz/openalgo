@@ -625,7 +625,9 @@ class OrderManager:
                             from sandbox.execution_engine import ExecutionEngine
 
                             engine = ExecutionEngine()
+                            quote_started = time.perf_counter()
                             quote = engine._fetch_quote(symbol, exchange)
+                            timer.quote(quote_started)
                             if quote and quote.get("ltp") and Decimal(str(quote["ltp"])) > 0:
                                 current_ltp = Decimal(str(quote["ltp"]))
                                 if (action == "BUY" and current_ltp <= price) or (
@@ -702,7 +704,9 @@ class OrderManager:
                             from sandbox.execution_engine import ExecutionEngine
 
                             engine = ExecutionEngine()
+                            quote_started = time.perf_counter()
                             quote = engine._fetch_quote(symbol, exchange)
+                            timer.quote(quote_started)
                             if quote and quote.get("ltp") and Decimal(str(quote["ltp"])) > 0:
                                 current_ltp = Decimal(str(quote["ltp"]))
                                 trigger_met = False

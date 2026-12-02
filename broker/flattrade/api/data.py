@@ -38,6 +38,9 @@ logger = get_logger(__name__)
 #: the most one request fans out at a time.
 QUOTE_POOL_SIZE = 10
 
+# A broker call slower than this is logged once as a warning (endpoint and seconds only).
+SLOW_BROKER_CALL_WARN_SECONDS = 5.0
+
 #: Workers in the pool each call starts for itself off gthread, as it always has.
 PER_CALL_QUOTE_WORKERS = 40
 
@@ -168,7 +171,10 @@ def get_api_response(endpoint, auth, method="POST", payload=None, retry_count=0)
             raise
         logger.warning(f"Flattrade connection dropped on {endpoint}; retrying once")
         return get_api_response(endpoint, auth, method, payload, retry_count + 1)
-    DATA_LIMITER.record_latency(time.perf_counter() - started)
+    elapsed = time.perf_counter() - started
+    DATA_LIMITER.record_latency(elapsed)
+    if elapsed > SLOW_BROKER_CALL_WARN_SECONDS:
+        logger.warning(f"Slow Flattrade call {endpoint}: {elapsed:.2f}s")
     data = response.text
 
     # Print raw response for debugging
@@ -347,7 +353,10 @@ class BrokerData:
             except httpx.TimeoutException:
                 DATA_LIMITER.record_timeout()
                 raise
-            DATA_LIMITER.record_latency(time.perf_counter() - started)
+            elapsed = time.perf_counter() - started
+            DATA_LIMITER.record_latency(elapsed)
+            if elapsed > SLOW_BROKER_CALL_WARN_SECONDS:
+                logger.warning(f"Slow Flattrade call GetQuotes: {elapsed:.2f}s")
             response = http_response.json()
 
             if response.get("stat") != "Ok":
