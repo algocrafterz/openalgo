@@ -2,6 +2,7 @@
 
 import base64
 import os
+import time
 from dataclasses import dataclass
 
 from argon2 import PasswordHasher
@@ -155,6 +156,13 @@ def get_session_based_cache_ttl():
 # cleared it; its caller still gets the value it read, which was current when
 # it asked. Under eventlet none of this interleaved, and the outcome of a
 # read that does not race a writer is unchanged.
+#
+# Clearing reaches this process only. A login written by another process (the
+# healthcheck's own short-lived process, or the other side of the gunicorn
+# worker and its websocket proxy child) cannot clear these caches, and its
+# ZeroMQ notice reaches the proxy child alone, if it arrives at all (BUG-048).
+# So a cached token is also checked against the row it came from: see
+# AUTH_RECHECK_SECONDS and _cached_record_is_current below.
 
 # Define auth token cache with TTL until session expiry to minimize DB hits
 auth_cache = LockedTTLCache(maxsize=1024, ttl=get_session_based_cache_ttl())
@@ -173,6 +181,27 @@ invalid_api_key_cache = LockedTTLCache(maxsize=512, ttl=300)  # 5 minutes
 # invalidate_user_cache, so the TTL is only a backstop.
 order_mode_cache = LockedTTLCache(maxsize=128, ttl=60)
 
+#: How often a cached token from get_auth_token or get_feed_token is checked
+#: against the database, in seconds. Those reads used to make no database query
+#: at all on a hit, so a login written by another process stayed invisible here
+#: until the session-long TTL ran out. Checking costs one indexed query for four
+#: columns; once per 5 seconds per user keeps that negligible beside the broker
+#: call the token is fetched for, and bounds how long another process's login
+#: can go unseen. get_auth_token_broker checks on every hit instead, because it
+#: already read the row on every hit to check revocation.
+AUTH_RECHECK_SECONDS = 5.0
+
+# When each auth-/feed- entry was last confirmed against the database, as
+# time.monotonic(), keyed like auth_cache and feed_token_cache.
+_token_checked_at = LockedTTLCache(maxsize=2048, ttl=get_session_based_cache_ttl())
+# For each cached get_auth_token_broker result, (result, stamp): the exact
+# result object and the change stamp of the row it was read from. Kept beside
+# auth_cache rather than in it, so the cached value keeps its tuple shape for
+# every reader. A stamp only counts while auth_cache still holds that same
+# object, so two fills that interleave can never pair a result with the stamp
+# of another row.
+_broker_result_stamps = LockedTTLCache(maxsize=1024, ttl=get_session_based_cache_ttl())
+
 
 def _generation(cache):
     """The cache's generation before a load, or None for a plain mapping.
@@ -183,13 +212,17 @@ def _generation(cache):
     return getattr(cache, "generation", None)
 
 
-def _fill(cache, key, value, generation) -> None:
-    """Store a loaded value unless the cache was invalidated since ``generation``."""
+def _fill(cache, key, value, generation) -> bool:
+    """Store a loaded value unless the cache was invalidated since ``generation``.
+
+    Returns:
+        True when the value was stored.
+    """
     fill = getattr(cache, "fill", None)
     if fill is not None and generation is not None:
-        fill(key, value, generation)
-    else:
-        cache[key] = value
+        return bool(fill(key, value, generation))
+    cache[key] = value
+    return True
 
 
 def _invalidate(cache, key) -> bool:
@@ -296,6 +329,70 @@ def _as_record(value) -> AuthRecord | None:
     if isinstance(value, Auth):
         return AuthRecord.from_row(value)
     return None
+
+
+def _token_stamp(auth, feed_token, broker, is_revoked) -> tuple:
+    """The change stamp of an ``Auth`` row: its stored ciphertexts and flags.
+
+    Fernet ciphertext is different every time a token is encrypted, and
+    upsert_auth encrypts on every call, so the stored strings change with every
+    login, even one that re-saves the same token. Comparing them as opaque
+    strings detects that the row was rewritten without decrypting anything.
+    Never log a stamp: it holds the encrypted tokens.
+    """
+    return (auth, feed_token, broker, bool(is_revoked))
+
+
+def _load_token_stamp(name):
+    """Read the change stamp of ``name``'s row, or None when there is no row.
+
+    One query for four columns. A column query never returns values from the
+    session's identity map, so a long-lived session cannot answer with a row
+    it loaded before another process rewrote it. Raises on a database error.
+    """
+    row = (
+        Auth.query.filter_by(name=name)
+        .with_entities(Auth.auth, Auth.feed_token, Auth.broker, Auth.is_revoked)
+        .first()
+    )
+    if row is None:
+        return None
+    return _token_stamp(row.auth, row.feed_token, row.broker, row.is_revoked)
+
+
+def _mark_checked(cache_key, checked_at: float) -> None:
+    _token_checked_at[cache_key] = checked_at
+
+
+def _cached_record_is_current(cache, cache_key, name, record) -> bool:
+    """Whether a cached token record may be served without reloading it.
+
+    Checks the record against its row at most once per AUTH_RECHECK_SECONDS.
+    When the row has changed (another process logged in, out or re-saved the
+    token) the entry is invalidated, so no read already in flight can store
+    the old record again, and the caller reloads. A failed check keeps the
+    cached record, which is what every read did before the check existed.
+    """
+    now = time.monotonic()
+    checked_at = _token_checked_at.get(cache_key)
+    if checked_at is not None and now - checked_at < AUTH_RECHECK_SECONDS:
+        return True
+    try:
+        current = _load_token_stamp(name)
+    except Exception:
+        logger.exception(
+            f"Could not check the saved broker login for {name}; using the cached copy"
+        )
+        _mark_checked(cache_key, now)
+        return True
+    cached = _token_stamp(record.auth, record.feed_token, record.broker, record.is_revoked)
+    if current is not None and current == cached:
+        _mark_checked(cache_key, now)
+        return True
+    _invalidate(cache, cache_key)
+    _token_checked_at.pop(cache_key, None)
+    logger.info(f"Saved broker login for {name} changed since it was cached; reloading it")
+    return False
 
 
 class ApiKeys(Base):
@@ -696,14 +793,15 @@ def upsert_auth(name, auth_token, broker, feed_token=None, user_id=None, revoke=
         # The database fallback in other processes will handle it
         logger.warning(f"Failed to publish cache invalidation for user {name}: {e}")
 
-    # Same-process invalidation. Production runs `gunicorn -w 1` per CLAUDE.md
-    # (single worker required for SocketIO state), so the WebSocket proxy's
-    # _POOLED_ADAPTERS registry lives in this very process. The ZeroMQ
-    # publish above is for hypothetical multi-process deployments; without
-    # also discarding the in-process cache here, the next WS connect after
-    # re-login reuses the pool that was initialised with the *old* token
-    # and fails with "Adapter initialization failed: No authentication
-    # token found" until the process is restarted. See issue #1394.
+    # Same-process invalidation. On the dev server the WebSocket proxy runs on
+    # a thread of this process, so its _POOLED_ADAPTERS registry lives here and
+    # this call is what drops the pool. Under gunicorn the proxy runs in a
+    # child process (or, on Docker, a separate one), and only the ZeroMQ
+    # publish above reaches its pools; here this call finds none. Without
+    # discarding the in-process pool, the next WS connect after re-login reuses
+    # the pool that was initialised with the *old* token and fails with
+    # "Adapter initialization failed: No authentication token found" until the
+    # process is restarted. See issue #1394.
     try:
         from websocket_proxy.broker_factory import cleanup_pools_for_user
         cleanup_pools_for_user(name, broker_name=broker)
@@ -765,7 +863,8 @@ def get_auth_token(name, bypass_cache: bool = False):
         if isinstance(auth_obj, Auth) and not auth_obj.is_revoked:
             # Update cache with fresh data
             record = AuthRecord.from_row(auth_obj)
-            _fill(auth_cache, cache_key, record, generation)
+            if _fill(auth_cache, cache_key, record, generation):
+                _mark_checked(cache_key, time.monotonic())
             return decrypt_token(record.auth)
         return None
 
@@ -775,19 +874,23 @@ def get_auth_token(name, bypass_cache: bool = False):
     cached = auth_cache.get(cache_key, MISSING)
     if cached is not MISSING and cached is not None:
         record = _as_record(cached)
-        if record is not None and not record.is_revoked:
+        if record is None or record.is_revoked:
+            auth_cache.pop(cache_key, None)
+            return None
+        # Another process may have logged in since: reload when the row changed.
+        if _cached_record_is_current(auth_cache, cache_key, name, record):
             return decrypt_token(record.auth)
-        auth_cache.pop(cache_key, None)
-        return None
 
     # Taken before the query: a re-login or revoke that commits while this
     # read is in flight clears the cache and moves the generation, and the
     # value read here is then returned but not stored.
     generation = _generation(auth_cache)
+    checked_at = time.monotonic()
     auth_obj = get_auth_token_dbquery(name)
     if isinstance(auth_obj, Auth) and not auth_obj.is_revoked:
         record = AuthRecord.from_row(auth_obj)
-        _fill(auth_cache, cache_key, record, generation)
+        if _fill(auth_cache, cache_key, record, generation):
+            _mark_checked(cache_key, checked_at)
         return decrypt_token(record.auth)
     return None
 
@@ -824,7 +927,10 @@ def get_auth_token_dbquery(name):
             logger.debug("get_auth_token_dbquery called with empty/None name")
             return None
 
-        auth_obj = Auth.query.filter_by(name=name).first()
+        # populate_existing: a session that outlives one request (a pool or
+        # background thread) would otherwise answer from the row it loaded
+        # earlier, not from what another process has written since.
+        auth_obj = Auth.query.filter_by(name=name).populate_existing().first()
         if auth_obj and not auth_obj.is_revoked:
             return auth_obj
         else:
@@ -855,16 +961,20 @@ def get_feed_token(name):
     cached = feed_token_cache.get(cache_key, MISSING)
     if cached is not MISSING and cached is not None:
         record = _as_record(cached)
-        if record is not None and not record.is_revoked:
+        if record is None or record.is_revoked:
+            feed_token_cache.pop(cache_key, None)
+            return None
+        # Another process may have logged in since: reload when the row changed.
+        if _cached_record_is_current(feed_token_cache, cache_key, name, record):
             return decrypt_token(record.feed_token) if record.feed_token else None
-        feed_token_cache.pop(cache_key, None)
-        return None
 
     generation = _generation(feed_token_cache)
+    checked_at = time.monotonic()
     auth_obj = get_feed_token_dbquery(name)
     if isinstance(auth_obj, Auth) and not auth_obj.is_revoked:
         record = AuthRecord.from_row(auth_obj)
-        _fill(feed_token_cache, cache_key, record, generation)
+        if _fill(feed_token_cache, cache_key, record, generation):
+            _mark_checked(cache_key, checked_at)
         return decrypt_token(record.feed_token) if record.feed_token else None
     return None
 
@@ -885,7 +995,8 @@ def get_feed_token_dbquery(name):
             logger.debug("get_feed_token_dbquery called with empty/None name")
             return None
 
-        auth_obj = Auth.query.filter_by(name=name).first()
+        # populate_existing: see get_auth_token_dbquery.
+        auth_obj = Auth.query.filter_by(name=name).populate_existing().first()
         if auth_obj and not auth_obj.is_revoked:
             return auth_obj
         else:
@@ -1179,15 +1290,26 @@ def get_auth_token_broker(provided_api_key, include_feed_token=False):
         user_id = verify_api_key(provided_api_key)
         if user_id:
             try:
-                auth_obj = Auth.query.filter_by(name=user_id).first()
-                if auth_obj and auth_obj.is_revoked:
+                # The same one query as before, now for the stamp columns only,
+                # which also answers whether the row changed since the result
+                # was cached: another process may have logged in (BUG-048).
+                current = _load_token_stamp(user_id)
+                if current is not None and current[3]:
                     # Token was revoked, remove from cache
                     auth_cache.pop(cache_key, None)
                     logger.warning(f"Cached auth token was revoked for user_id '{user_id}'.")
                     return (None, None, None) if include_feed_token else (None, None)
-                # Not revoked, return cached result
-                logger.debug(f"Auth token retrieved from cache for user_id: {user_id}")
-                return cached_result
+                held = _broker_result_stamps.get(cache_key)
+                if held is not None and held[0] is cached_result and held[1] == current:
+                    # Not revoked and unchanged, return cached result
+                    logger.debug(f"Auth token retrieved from cache for user_id: {user_id}")
+                    return cached_result
+                # Changed since it was cached, or cached without a stamp:
+                # invalidate, so no read in flight can store it again, and reload.
+                _invalidate(auth_cache, cache_key)
+                logger.info(
+                    f"Saved broker login for {user_id} changed since it was cached; reloading it"
+                )
             except Exception as e:
                 logger.exception(f"Error checking revocation status: {e}")
                 # On error, don't use cache. pop, not del: this is the recovery
@@ -1203,7 +1325,15 @@ def get_auth_token_broker(provided_api_key, include_feed_token=False):
 
     if user_id:
         try:
-            auth_obj = Auth.query.filter_by(name=user_id).first()
+            # populate_existing: see get_auth_token_dbquery.
+            auth_obj = Auth.query.filter_by(name=user_id).populate_existing().first()
+            stamp = (
+                _token_stamp(
+                    auth_obj.auth, auth_obj.feed_token, auth_obj.broker, auth_obj.is_revoked
+                )
+                if auth_obj
+                else None
+            )
             if auth_obj and not auth_obj.is_revoked:
                 decrypted_token = decrypt_token(auth_obj.auth)
                 if include_feed_token:
@@ -1214,15 +1344,17 @@ def get_auth_token_broker(provided_api_key, include_feed_token=False):
                 else:
                     result = (decrypted_token, auth_obj.broker)
 
-                # Cache the result
-                _fill(auth_cache, cache_key, result, generation)
+                # Cache the result, and the stamp of the row it came from
+                if _fill(auth_cache, cache_key, result, generation):
+                    _broker_result_stamps[cache_key] = (result, stamp)
                 logger.debug(f"Auth token cached for user_id: {user_id}")
                 return result
             else:
                 # Cache the negative result to prevent repeated DB queries and log spam
                 # (e.g., orphaned users with revoked sessions polled by background services)
                 negative_result = (None, None, None) if include_feed_token else (None, None)
-                _fill(auth_cache, cache_key, negative_result, generation)
+                if _fill(auth_cache, cache_key, negative_result, generation):
+                    _broker_result_stamps[cache_key] = (negative_result, stamp)
                 logger.warning(f"No valid auth token or broker found for user_id '{user_id}'. Cached negative result.")
                 return negative_result
         except Exception as e:

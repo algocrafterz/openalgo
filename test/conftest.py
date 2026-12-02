@@ -55,6 +55,30 @@ os.environ["SANDBOX_DATABASE_URL"] = "sqlite:///db/sandbox-test.db"
 os.environ["LOGS_DATABASE_URL"] = "sqlite:///db/logs-test.db"
 os.environ["LATENCY_DATABASE_URL"] = "sqlite:///db/latency-test.db"
 
+
+# The ZeroMQ bus gets a port of its own, assigned for the same reason as the
+# databases above. Several modules publish on it from inside a test: every
+# upsert_auth() that changes a token tells the market data service through
+# database/cache_invalidation.py. With the default port 5555 those messages
+# reached the operator's running instance, whose proxy then dropped the
+# trader's live feed. The port is only chosen here: the probe socket is closed
+# before it is returned, and nothing is left bound. The production bus port
+# and the websocket port are refused even if the system offers them.
+def _free_zmq_test_port() -> int:
+    import socket
+
+    for _ in range(50):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        if port not in (5555, 8765):
+            return port
+    raise RuntimeError("no free loopback port other than 5555 and 8765")
+
+
+os.environ["ZMQ_HOST"] = "127.0.0.1"
+os.environ["ZMQ_PORT"] = str(_free_zmq_test_port())
+
 # utils.logging calls setup_logging() at import time and always attaches a JSON
 # handler on $LOG_DIR/errors.jsonl, so every error a test deliberately provokes
 # was appended to the operator's production log -- the file CLAUDE.md names as

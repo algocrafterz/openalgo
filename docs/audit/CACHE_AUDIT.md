@@ -152,7 +152,12 @@ return result
 
 ### C. Local Cache Only or Shared
 
-**Local per-process only.** Each Flask worker and the WebSocket proxy maintain independent caches. Cross-process invalidation is handled via ZeroMQ pub/sub (`database/cache_invalidation.py`), but cache contents are never shared — only invalidation signals are broadcast.
+**Local per-process only.** Each process keeps its own caches: the Flask worker, the WebSocket proxy (a child process under gunicorn, a separate one on Docker), and any script that imports `database/auth_db.py`, such as the healthcheck. Cache contents are never shared. Two mechanisms keep the token caches consistent with the database:
+
+1. **Every process checks a cached token against its `auth` row.** `get_auth_token_broker` compares the row's stored ciphertext with the one its cached result was read from on every hit (the one query it already made for revocation). `get_auth_token` and `get_feed_token` do the same at most once per `AUTH_RECHECK_SECONDS` (5 s) per user. A login written by any process is therefore seen by every process within 5 s, and at once by `get_auth_token_broker`.
+2. **The WebSocket proxy also gets a ZeroMQ message.** `upsert_auth` publishes `CACHE_INVALIDATE_ALL_<user>` through `database/cache_invalidation.py`, which waits (at most `PUBLISH_READY_DEADLINE_S`, 1.5 s) for the proxy's subscription before sending, so a short-lived process is heard too. Only the proxy subscribes: it clears its caches and drops the user's feed pool so the next subscribe rebuilds it with the new token. The Flask worker never receives this message and relies on mechanism 1.
+
+`broker_cache`, `verified_api_key_cache` and `invalid_api_key_cache` have no database check. In a process other than the writer they are refreshed only by the ZeroMQ message (the proxy) or by their TTL.
 
 ---
 
@@ -256,7 +261,7 @@ The `BrokerSymbolCache` and `_freeze_qty_cache` have **no eviction policy** — 
 | Logout | Auth, feed, symbol, settings, telegram caches | `revoke_user_tokens()` at `session.py:76` |
 | Session expiry | Same as logout | `check_session_validity()` decorator |
 | Settings change | `_settings_cache` (specific key) | `set_analyze_mode()`, `set_security_settings()` |
-| Cross-process | Auth/feed caches in other processes | ZeroMQ pub/sub via `cache_invalidation.py` |
+| Cross-process | Auth/feed token caches in every process; proxy caches and feed pools | Row check on cache hit (`auth_db._cached_record_is_current`, `get_auth_token_broker`); ZeroMQ message to the proxy with a subscriber handshake (`cache_invalidation.publish_when_ready`) |
 
 ---
 
