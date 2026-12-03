@@ -20,9 +20,10 @@ import ast
 import inspect
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
+from apscheduler.events import EVENT_JOB_EXECUTED, EVENT_JOB_MISSED
 from apscheduler.executors.pool import ThreadPoolExecutor as ApsThreadPool
 from apscheduler.schedulers.background import BackgroundScheduler
 
@@ -177,6 +178,60 @@ def test_with_the_defaults_every_simultaneous_job_runs():
     assert _run_five_simultaneous_jobs(dict(chartink.SCHEDULER_JOB_DEFAULTS)) == 5
 
 
+def _run_job_late_by(job_defaults, lateness_seconds):
+    """Run one date job through APScheduler's executor entry point on a fake clock.
+
+    Returns (calls, event codes). The scheduler is never started and nothing
+    sleeps: run_job reads the clock once for its lateness check, so a clock that
+    says "run time plus lateness_seconds" is the whole of the situation.
+    """
+    from apscheduler.executors import base as aps_base
+
+    run_time = datetime(2026, 12, 3, 10, 0, 0, tzinfo=UTC)
+    late_now = run_time + timedelta(seconds=lateness_seconds)
+
+    class FakeDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return late_now if tz is None else late_now.astimezone(tz)
+
+    calls = []
+    scheduler = BackgroundScheduler(job_defaults=job_defaults)
+    job = scheduler.add_job(lambda: calls.append("ran"), "date", run_date=run_time, id="late-job")
+    # The scheduler fills in its job defaults when it stores the job, which an
+    # unstarted scheduler never does; apply the same fill-in here.
+    job._modify(**{k: v for k, v in scheduler._job_defaults.items() if not hasattr(job, k)})
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(aps_base, "datetime", FakeDatetime)
+        events = aps_base.run_job(job, "default", [run_time], "apscheduler.executors.test")
+    return calls, [event.code for event in events]
+
+
 def test_apschedulers_own_default_drops_the_late_ones():
-    """The defect: with a one second grace the jobs queued behind others are skipped."""
-    assert _run_five_simultaneous_jobs({}) < 5
+    """The defect: with a one second grace the jobs queued behind others are skipped.
+
+    Deterministic form of the original wall-clock test (five 0.5s jobs on a one
+    thread executor, fewer than five ran in four seconds). The executor's own
+    lateness check is driven by a fake clock instead.
+    """
+    # APScheduler's default grace is one second: 1.5s late is dropped and reported missed.
+    calls, codes = _run_job_late_by({}, 1.5)
+    assert calls == []
+    assert codes == [EVENT_JOB_MISSED]
+    # Boundary: 0.9s late is inside the one second grace and runs.
+    calls, codes = _run_job_late_by({}, 0.9)
+    assert calls == ["ran"]
+    assert codes == [EVENT_JOB_EXECUTED]
+
+
+@pytest.mark.parametrize("module", [ps, chartink])
+def test_the_configured_grace_runs_late_jobs_up_to_five_minutes(module):
+    """The repo's configured grace (300s) keeps the late jobs the default drops."""
+    defaults = dict(module.SCHEDULER_JOB_DEFAULTS)
+    for lateness in (1.5, 299):
+        calls, codes = _run_job_late_by(defaults, lateness)
+        assert calls == ["ran"], f"{lateness}s late was dropped"
+        assert codes == [EVENT_JOB_EXECUTED]
+    calls, codes = _run_job_late_by(defaults, 301)
+    assert calls == []
+    assert codes == [EVENT_JOB_MISSED]
