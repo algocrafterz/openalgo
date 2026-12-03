@@ -1077,7 +1077,7 @@ async def _watch_exit_for_late_fill(
 
 async def _hold_uncertain_exit(
     exit_order, pos, detail: str, order_ids: tuple = (), *, accepted: bool = False,
-    sl_cancelled: bool = True, notify: bool = True,
+    sl_cancelled: bool = True, notify: bool = True, fill_unread: bool = False,
 ) -> TradeResult:
     message = (
         f"UNCERTAIN: {exit_order.action.value} {exit_order.quantity} {pos.symbol} "
@@ -1096,6 +1096,12 @@ async def _hold_uncertain_exit(
             "another order. Do not exit by hand while that order is still working: cancel it at "
             "the broker first if you want to close by hand."
         )
+        if fill_unread:
+            text = (
+                f"{pos.symbol} [{pos.strategy}]: the exit order {candidates} appears to be filled "
+                "but its fill price could not be read. The engine is waiting for the order book and has "
+                "not placed another order. Do not exit by hand."
+            )
         if sl_cancelled:
             text += " The position's stop-loss was cancelled for this exit."
         logger.warning(text)
@@ -1294,7 +1300,7 @@ def _hold_minutes(pos) -> int:
 
 async def _hold_accepted_exit(
     pos, exit_qty: int, is_full_exit: bool, tp_level, trade_result, exit_order, sent_at, why: str,
-    sl_cancelled: bool = False,
+    sl_cancelled: bool = False, fill_unread: bool = False,
 ) -> None:
     """Hold an accepted exit whose outcome is unknown, exactly as a timed-out exit is held.
 
@@ -1311,7 +1317,8 @@ async def _hold_accepted_exit(
         )
     )
     await _hold_uncertain_exit(
-        exit_order, pos, why, (trade_result.order_id,), accepted=True, sl_cancelled=sl_cancelled
+        exit_order, pos, why, (trade_result.order_id,), accepted=True, sl_cancelled=sl_cancelled,
+        fill_unread=fill_unread,
     )
 
 
@@ -1364,6 +1371,24 @@ async def _exit_not_proven_filled(
     return False
 
 
+def _other_strategy_holds(pos) -> bool:
+    """True when another strategy tracks a position on this leg's netted broker position."""
+    return any(
+        p.strategy != pos.strategy
+        and (p.symbol, p.exchange, p.product) == (pos.symbol, pos.exchange, pos.product)
+        for p in tracker._positions.values()
+    )
+
+
+async def _read_exit_fill_once(order_id: str, pos) -> float | None:
+    """One order-specific fill read, no retry and no sleep; None when it gives no price."""
+    try:
+        return await fetch_order_fill_price(order_id, pos.strategy, max_attempts=1)
+    except Exception:
+        logger.exception(f"Could not read the fill price of exit order {order_id} for {pos.symbol}")
+        return None
+
+
 async def _book_exit_result(
     signal, pos, tp_level, exit_qty: int, is_full_exit: bool, trade_result,
     *, sl_cancelled: bool = False, exit_order=None, sent_at=None,
@@ -1387,10 +1412,40 @@ async def _book_exit_result(
             )
         if sent_at is None:
             sent_at = datetime.now(IST).replace(microsecond=0) - timedelta(seconds=5)
+        # Read before the awaits below: a sibling closing meanwhile still moved the snapshot.
+        shared = _other_strategy_holds(pos)
         if not await _exit_not_proven_filled(
             pos, exit_qty, is_full_exit, tp_level, trade_result,
             sl_cancelled=sl_cancelled, exit_order=exit_order, sent_at=sent_at,
         ):
+            return False
+        # The order may be complete now: one more read of its own fill (BUG-053).
+        fill_price = await _read_exit_fill_once(trade_result.order_id, pos)
+        if fill_price is None and (shared or _other_strategy_holds(pos)):
+            # The account-wide realised change would include the other strategy's close.
+            logger.warning(
+                f"EXIT {pos.symbol} [{pos.strategy}]: the fill price of order "
+                f"{trade_result.order_id} could not be read and another strategy also holds "
+                f"{pos.symbol}, so the account's realised P&L cannot be split between them. "
+                "Nothing is booked for this exit now: it is kept pending and booked when the "
+                "order book shows it, from the order's own fill if that can be read."
+            )
+            why = (
+                f"order {trade_result.order_id} may have filled but its fill price could not be "
+                f"read, and another strategy also holds {pos.symbol}"
+            )
+            await _hold_accepted_exit(
+                pos,
+                exit_qty,
+                is_full_exit,
+                tp_level,
+                trade_result,
+                exit_order,
+                sent_at,
+                why,
+                sl_cancelled=sl_cancelled,
+                fill_unread=True,
+            )
             return False
 
     pnl_delta, current_realised = await _book_realised_pnl_delta()
