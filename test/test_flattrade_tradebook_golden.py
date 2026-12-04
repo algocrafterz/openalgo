@@ -5,8 +5,8 @@ map_trade_data -> transform_tradebook_data -> attach_strategy -> format_trade_da
 unmodified. Only the raw broker call (get_trade_book), the symbol DB lookup
 (get_oa_symbol), the strategy-tag DB lookup, the analyze-mode flag and the API-key
 resolution are mocked. The expected JSON below was recorded from the code BEFORE the
-per-fill ledger work (map_trade_fills) was added and must never change with it: the
-public /api/v1/tradebook output is byte-identical.
+per-fill ledger work (map_trade_fills) was added. Upstream #2464 then made the public rows
+per-fill (quantity = flqty, price = flprc), so order 261117000004 is now rows of 23 and 2.
 
 Run with: uv run pytest test/test_flattrade_tradebook_golden.py -q
 """
@@ -71,11 +71,11 @@ EXPECTED_JSON = """{
    "exchange": "NSE",
    "orderid": "261117000004",
    "product": "MIS",
-   "quantity": 25,
+   "quantity": 23,
    "strategy": "Beta",
    "symbol": "TCS",
    "timestamp": "12:11:32 17-11-2026",
-   "trade_value": 60837.5
+   "trade_value": 55970.5
   },
   {
    "action": "BUY",
@@ -83,11 +83,11 @@ EXPECTED_JSON = """{
    "exchange": "NSE",
    "orderid": "261117000004",
    "product": "MIS",
-   "quantity": 25,
+   "quantity": 2,
    "strategy": "Beta",
    "symbol": "TCS",
    "timestamp": "12:11:30 17-11-2026",
-   "trade_value": 60837.5
+   "trade_value": 4867.0
   }
  ],
  "status": "success"
@@ -158,8 +158,8 @@ def test_api_v1_tradebook_response_is_golden(client):
     assert _canon(resp.get_json()) == EXPECTED_JSON
 
 
-def test_partial_fill_still_two_legacy_order_level_rows():
-    """get_tradebook keeps returning order-level rows (23+2 fill -> two rows of 25)."""
+def test_partial_fill_gives_two_fill_rows():
+    """23+2 fill -> rows of 23 and 2 (#2464)."""
     _, body, _ = _run(lambda: tradebook_service.get_tradebook(api_key="K"))
     rows = [r for r in body["data"] if r["orderid"] == "261117000004"]
-    assert [r["quantity"] for r in rows] == [25, 25]
+    assert [r["quantity"] for r in rows] == [23, 2]

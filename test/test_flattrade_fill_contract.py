@@ -73,7 +73,7 @@ def test_product_mapping_matches_the_existing_mapper(exch, prd, expected):
         assert [f["product"] for f in fills] == [expected] and skipped == 0
 
 
-def test_partial_fill_gives_two_fills_summing_to_the_order_while_legacy_stays_two_25s():
+def test_partial_fill_gives_two_fills_summing_to_the_order_and_tradebook_rows_are_23_and_2():
     fills, _ = _fills()
     parts = [f for f in fills if f["order_id"] == "261117000004"]
     assert sorted((f["fill_id"], f["qty"], f["price"]) for f in parts) == [
@@ -85,9 +85,9 @@ def test_partial_fill_gives_two_fills_summing_to_the_order_while_legacy_stays_tw
         datetime(2026, 11, 17, 12, 11, 30),
         datetime(2026, 11, 17, 12, 11, 32),
     ]
-    # the legacy public path is untouched: order-level rows, two rows of 25
+    # the public path is per-fill since #2464: rows of 23 and 2
     legacy = od.transform_tradebook_data(od.map_trade_data(copy.deepcopy(LIVE_ROWS)))
-    assert [r["quantity"] for r in legacy if r["orderid"] == "261117000004"] == [25, 25]
+    assert [r["quantity"] for r in legacy if r["orderid"] == "261117000004"] == [23, 2]
 
 
 def test_no_order_level_fallback_for_missing_per_fill_fields():

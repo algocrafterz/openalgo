@@ -108,11 +108,19 @@ describe('Navbar More menu', () => {
       .map((item) => item.textContent)
   }
 
-  it('lists only the pages a small laptop bar leaves out', async () => {
+  it('lists the fork pages and the pages a small laptop bar leaves out', async () => {
     screenWidth(1024)
     renderNavbar('/dashboard')
 
-    expect(await moreMenuLabels()).toEqual(['Platforms', 'Strategies', 'Logs', 'Tools'])
+    expect(await moreMenuLabels()).toEqual([
+      'P&L',
+      'Performance',
+      'Backtests',
+      'Platforms',
+      'Strategies',
+      'Logs',
+      'Tools',
+    ])
   })
 
   it('takes Tradebook and Trading as well below lg', async () => {
@@ -121,6 +129,9 @@ describe('Navbar More menu', () => {
 
     expect(await moreMenuLabels()).toEqual([
       'Tradebook',
+      'P&L',
+      'Performance',
+      'Backtests',
       'Trading',
       'Platforms',
       'Strategies',

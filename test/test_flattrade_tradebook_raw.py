@@ -126,16 +126,16 @@ def test_extract_rows_empty_book_and_errors():
 
 
 def test_existing_mapper_behaviour_unchanged():
-    """transform_tradebook_data still ignores flid/flqty/flprc/fltm and reads qty/avgprc."""
+    """transform_tradebook_data reads flqty/flprc (#2464)."""
     (t,) = transform_tradebook_data([_row(avgprc="100.0")])
     assert t == {
         "symbol": "SBIN-EQ",
         "exchange": "NSE",
         "product": "I",
         "action": "B",
-        "quantity": 10,
-        "average_price": 100.0,
-        "trade_value": 1000.0,
+        "quantity": 5,
+        "average_price": 101.25,
+        "trade_value": 506.25,
         "orderid": "ORD0001",
         "timestamp": "10:15:29 17-11-2026",
     }
