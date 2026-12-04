@@ -49,6 +49,7 @@ from flask_wtf.csrf import CSRFProtect  # Import CSRF protection
 
 from blueprints.admin import admin_bp  # Import the admin blueprint
 from blueprints.agent import agent_bp  # Import the agent blueprint
+from blueprints.alert_channels import alert_channels_bp  # Alert channels (/alerts page)
 from blueprints.alerts import alerts_bp  # Import the chart alert log blueprint
 from blueprints.analyzer import analyzer_bp  # Import the analyzer blueprint
 from blueprints.apikey import api_key_bp
@@ -56,10 +57,12 @@ from blueprints.arbitrage import arbitrage_bp  # Import the Arbitrage blueprint
 from blueprints.auth import auth_bp
 from blueprints.backtest_results import backtest_results_bp  # Backtest results page
 from blueprints.brlogin import brlogin_bp
+from blueprints.broker_config import broker_config_bp  # Broker Configuration and Select Broker
 from blueprints.broker_credentials import (
     broker_credentials_bp,  # Import the broker credentials blueprint
 )
 from blueprints.bug_tracker import bug_tracker_bp  # Bug tracker page (/logs/bugs)
+from blueprints.chart_sync import chart_sync_bp  # Web chart setup saved for devices
 from blueprints.chart_test import chart_test_bp  # Standalone chart test page (dev/testing only)
 from blueprints.chartink import chartink_bp  # Import the chartink blueprint
 from blueprints.core import core_bp
@@ -111,6 +114,7 @@ from blueprints.strategy_chart import strategy_chart_bp  # Import the strategy c
 from blueprints.strategy_module import strategy_module_bp  # Multi-leg options strategies with RMS
 from blueprints.strategy_pnl import strategy_pnl_bp  # Per-strategy P&L page
 from blueprints.strategy_portfolio import strategy_portfolio_bp  # Strategy Builder portfolio
+from blueprints.strike_profile import strike_profile_bp  # Import the Strike Profile blueprint
 from blueprints.system_permissions import (
     system_permissions_bp,  # Import the system permissions blueprint
 )
@@ -118,18 +122,24 @@ from blueprints.telegram import telegram_bp  # Import the telegram blueprint
 from blueprints.traffic import traffic_bp  # Import the traffic blueprint
 from blueprints.tv_json import tv_json_bp
 from blueprints.vol_surface import vol_surface_bp  # Import the vol surface blueprint
-from blueprints.watchlist import watchlist_bp  # Import the charting watchlist blueprint
+from blueprints.watchlist import (  # The charting watchlist, and its read for devices
+    watchlist_bp,
+    watchlist_device_bp,
+)
 from blueprints.websocket_example import websocket_bp  # Import the websocket example blueprint
 from blueprints.whatsapp import whatsapp_bp  # Import the WhatsApp blueprint
 from cors import init_cors
 from csp import apply_csp_middleware  # Import the CSP middleware
 from database.action_center_db import init_db as ensure_action_center_tables_exists
 from database.agent_db import init_db as ensure_agent_tables_exists
+from database.alert_channels_db import init_db as ensure_alert_channel_tables_exists
 from database.alert_log_db import init_db as ensure_alert_log_tables_exists
 from database.analyzer_db import init_db as ensure_analyzer_tables_exists
 from database.apilog_db import init_db as ensure_api_log_tables_exists
 from database.apscheduler_jobstore_db import ensure_jobstore_tables_exist
 from database.auth_db import init_db as ensure_auth_tables_exists
+from database.broker_keys_db import ensure_broker_keys_tables_exists
+from database.chart_sync_db import init_db as ensure_chart_sync_tables_exists
 from database.chartink_db import init_db as ensure_chartink_tables_exists
 from database.flow_db import init_db as ensure_flow_tables_exists
 from database.historify_db import init_database as ensure_historify_tables_exists
@@ -296,6 +306,12 @@ def create_app():
     # Exempt API endpoints from CSRF protection (they use API key authentication)
     csrf.exempt(api_v1_bp)
 
+    # Device sign-in (mobile and TV apps): always registered, on or off by the
+    # admin's switch on Admin, Device sign-in (stored in the database, read when
+    # used), independent of MCP_HTTP_ENABLED. See docs/prd/device-auth.md.
+    from utils.device_auth.startup import init_device_auth
+    init_device_auth(app, csrf, api_v1_bp)
+
     # Initialize security middleware before traffic logging
     init_security_middleware(app)
 
@@ -326,6 +342,7 @@ def create_app():
     app.register_blueprint(websocket_bp)  # Register WebSocket example blueprint
     app.register_blueprint(chart_test_bp)  # Register standalone chart test page (dev/testing only)
     app.register_blueprint(custom_indicators_bp)  # Register user chart indicators blueprint
+    app.register_blueprint(chart_sync_bp)  # Register chart sync (web chart setup for devices)
     app.register_blueprint(openscript_bp)  # Register trader authored OpenScript sources
     app.register_blueprint(openscript_runner_bp)  # Register the OpenScript strategy runner
     app.register_blueprint(pnltracker_bp)  # Register PnL tracker blueprint
@@ -341,7 +358,9 @@ def create_app():
     app.register_blueprint(ivchart_bp)  # Register IV chart blueprint
     app.register_blueprint(scalping_bp)  # Register Scalping terminal blueprint
     app.register_blueprint(watchlist_bp)  # Register charting watchlist blueprint
+    app.register_blueprint(watchlist_device_bp)  # Devices read the watchlists (read:charts)
     app.register_blueprint(alerts_bp)  # Register chart alert log blueprint
+    app.register_blueprint(alert_channels_bp)  # Register alert channels (/alerts page)
     app.register_blueprint(oitracker_bp)  # Register OI tracker blueprint
     app.register_blueprint(gamma_density_bp)  # Register Gamma Density blueprint
     app.register_blueprint(straddle_bp)  # Register straddle chart blueprint
@@ -349,12 +368,14 @@ def create_app():
     app.register_blueprint(custom_straddle_bp)  # Register custom straddle blueprint
     app.register_blueprint(vol_surface_bp)  # Register vol surface blueprint
     app.register_blueprint(gex_bp)  # Register GEX blueprint
+    app.register_blueprint(strike_profile_bp)  # Register Strike Profile blueprint
     app.register_blueprint(ivsmile_bp)  # Register IV Smile blueprint
     app.register_blueprint(oiprofile_bp)  # Register OI Profile blueprint
     app.register_blueprint(arbitrage_bp)  # Register Arbitrage blueprint
     app.register_blueprint(flow_bp)  # Register Flow blueprint
     app.register_blueprint(agent_bp)  # Register Agent blueprint
     app.register_blueprint(broker_credentials_bp)  # Register Broker credentials blueprint
+    app.register_blueprint(broker_config_bp)  # Broker Configuration and Select Broker
     app.register_blueprint(system_permissions_bp)  # Register System permissions blueprint
     app.register_blueprint(strategy_portfolio_bp)  # Register Strategy Portfolio blueprint
     app.register_blueprint(strategy_pnl_bp)  # Register Strategy P&L blueprint
@@ -536,6 +557,23 @@ def create_app():
             app.db_ready.wait(timeout=30)
 
     @app.before_request
+    def drop_ended_sessions():
+        """Clear a session a logout elsewhere ended, or a broker-less one past the rollover.
+
+        Runs ahead of every check below, so no route sees a sign-in that has
+        ended. Clearing only: a logout that ended it already revoked the broker
+        token, and a broker-less sign-in holds no token.
+        """
+        from flask import request
+
+        if request.path.startswith("/static/") or request.path.startswith("/assets/"):
+            return
+
+        from utils.session import end_session_if_signed_out
+
+        end_session_if_signed_out()
+
+    @app.before_request
     def check_session_expiry():
         """Check session validity before each request"""
         from flask import request
@@ -652,7 +690,7 @@ def create_app():
         # white-screening the SPA with "Unexpected token '<'" instead of failing
         # cleanly. React routes without a Flask endpoint still fall through to
         # the shell, which is deliberate.
-        if path.startswith(("/api/", "/flow/api/", "/flow/webhook/")):
+        if path.startswith(("/api/", "/flow/api/", "/flow/webhook/", "/chart-sync/api/")):
             return jsonify({"status": "error", "message": "Not found", "path": path}), 404
 
         if path.startswith(("/assets/", "/static/")) or "." in path.rsplit("/", 1)[-1]:
@@ -769,6 +807,9 @@ def setup_environment(app):
 
             db_init_functions = [
                 ("Auth DB", ensure_auth_tables_exists),
+                # After Auth DB: it puts the logged-in broker's keys back in
+                # place, reading the stored session from the auth table.
+                ("Broker Keys DB", ensure_broker_keys_tables_exists),
                 ("User DB", ensure_user_tables_exists),
                 ("Master Contract DB", ensure_master_contract_tables_exists),
                 ("API Log DB", ensure_api_log_tables_exists),
@@ -788,6 +829,8 @@ def setup_environment(app):
                 ("Scalping DB", ensure_scalping_tables_exists),
                 ("Watchlist DB", ensure_watchlist_tables_exists),
                 ("Alert Log DB", ensure_alert_log_tables_exists),
+                ("Alert Channels DB", ensure_alert_channel_tables_exists),
+                ("Chart Sync DB", ensure_chart_sync_tables_exists),
                 ("Leverage DB", ensure_leverage_tables_exists),
                 ("Strategy Portfolio DB", ensure_strategy_portfolio_tables_exists),
                 ("Agent DB", ensure_agent_tables_exists),
@@ -800,7 +843,7 @@ def setup_environment(app):
             ]
 
             db_init_start = time.time()
-            # max_workers=1 on purpose: 14 of the 20 functions above target the
+            # max_workers=1 on purpose: most of the functions above target the
             # same file (openalgo.db), and SQLite permits one writer per file,
             # so running them concurrently made them contend for the write lock
             # rather than progress in parallel - the "database is locked" seen
@@ -1093,6 +1136,16 @@ def _restore_caches_background():
 
             cache_result = restore_all_caches()
 
+            # A contract downloaded today before the cutoff, by a run that
+            # stopped before the cutoff: refresh it then, as that run would
+            # have (issue #2533).
+            try:
+                from utils.auth_utils import schedule_cutoff_refresh
+
+                schedule_cutoff_refresh((cache_result.get("symbol_cache") or {}).get("broker"))
+            except Exception:
+                logger.exception("Could not schedule the master contract cutoff refresh")
+
             if cache_result["success"]:
                 symbol_count = cache_result["symbol_cache"].get("symbols_loaded", 0)
                 auth_count = cache_result["auth_cache"].get("tokens_loaded", 0)
@@ -1119,6 +1172,7 @@ def shutdown_database_sessions(exception=None):
     from utils.db_sessions import remove_all_scoped_sessions
 
     remove_all_scoped_sessions()
+
 
 
 # Integrate the WebSocket proxy server with the Flask app. Where it runs is

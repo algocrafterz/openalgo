@@ -97,6 +97,54 @@ os.environ["LOG_DIR"] = "log/test"
 # binds correctly before any other test module's collection-time side effects run.
 import database.strategy_book_db  # noqa: E402,F401
 
+# utils.broker_keys reads the .env file itself to learn which broker .env sets
+# (os.environ holds whichever broker was logged in last). Point it at a file
+# that does not exist, so no test reads the operator's broker keys and every
+# test starts with no .env broker. A test that needs one writes its own file
+# and points env_file_path at it.
+from pathlib import Path  # noqa: E402
+
+import utils.broker_keys as _broker_keys  # noqa: E402
+
+_broker_keys.env_file_path = lambda: Path(__file__).resolve().parent / "__no_env_file_for_tests__"
+_broker_keys._STARTUP_VALUES = dict.fromkeys(_broker_keys.ENV_VARS.values())
+
+
+@pytest.fixture(autouse=True)
+def _device_settings_read_afresh():
+    """No test reads the device sign-in settings another test stored or cached.
+
+    They are cached per process (utils/device_auth/settings.py), and a test's
+    database is a file of its own, so a copy left by one test would answer the
+    next one's read. Only when a test has imported the module.
+    """
+    import sys
+
+    module = sys.modules.get("utils.device_auth.settings")
+    if module is not None:
+        module._reset_for_tests()
+    yield
+    module = sys.modules.get("utils.device_auth.settings")
+    if module is not None:
+        module._reset_for_tests()
+
+
+@pytest.fixture(autouse=True)
+def _free_the_broker_login_slot():
+    """A test that stops while a login holds the broker slot must not refuse the next one's.
+
+    Nor may a test's staged or pinned keys (a token read outside a request
+    pins for a minute), or the record of what it published, reach the next:
+    every test runs in the same thread and context.
+    """
+    _broker_keys._slot.update(broker=None, holders=set(), until=0.0)
+    _broker_keys._staged.set(None)
+    _broker_keys._published["state"] = None
+    yield
+    _broker_keys._staged.set(None)
+    _broker_keys._published["state"] = None
+
+
 # These are manual diagnostics, not pytest modules. test_bot_web.py starts the
 # Telegram bot from its module body. The WebSocket scripts require a live proxy,
 # operator API key and timed terminal interaction; their ``test_*`` helpers take

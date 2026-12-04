@@ -29,7 +29,6 @@ from database.symbol import SymToken
 from database.token_db import get_symbol_info
 from sandbox.fund_manager import FundManager
 from sandbox.position_locks import holds_position_lock
-from utils import real_threading
 from utils.constants import VALID_EXCHANGES
 from utils.logging import get_logger
 from utils.symbol_utils import is_future, is_option
@@ -184,6 +183,29 @@ class _StageTimer:
 #: conditional UPDATEs on this set, as the engine's fill claim is, so a fill,
 #: a cancel and a modify can never all act on the same resting order.
 _PENDING_STATUSES = ("open", "trigger pending")
+
+
+def api_order_status(status):
+    """The order_status the order book and order status endpoints report.
+
+    An SL or SL-M order waiting for its trigger is held as "trigger pending":
+    the execution engine needs the distinction, and the order-update stream
+    reports it (docs/prompt/websockets-format.md). The REST endpoints report
+    it as "open", as they did before 2.0.1.6 and as Zerodha's order book
+    does, because strategies built on the API treat "open" as the working
+    state and test in analyzer mode before going live.
+    """
+    return "open" if status == "trigger pending" else status
+
+
+# The last order id this process issued, as its IST day and eight-digit
+# sequence. Process-wide, not per OrderManager: every request builds its own
+# manager, and the id has to be unique across all of them. The lock covers
+# only this bookkeeping; like the other sandbox locks it is green under
+# eventlet, where real threads reach sandbox code through run_on_hub.
+_order_id_lock = threading.Lock()
+_last_order_day = None
+_last_order_seq = -1
 
 
 def _order_position(manager, order_data, *args, **kwargs):
@@ -836,11 +858,17 @@ class OrderManager:
                             400,
                         )
 
-                    # Block margin
-                    success, block_msg = self.fund_manager.block_margin(
+                    # Staged, not committed: the margin lands in the order's own
+                    # commit below, or not at all. block_margin committed here,
+                    # so anything failing before the order row was written (an
+                    # id clash on the insert, a database error) was rolled back
+                    # by the handler while the margin stayed blocked, with no
+                    # order to release it. The GTT paths stage the same way.
+                    success, block_msg = self.fund_manager.stage_margin_delta(
                         actual_margin_to_block, f"Order: {symbol} {action} {quantity}"
                     )
                     if not success:
+                        db_session.rollback()
                         return (
                             False,
                             {"status": "error", "message": block_msg, "mode": "analyze"},
@@ -1551,7 +1579,7 @@ class OrderManager:
                         "trigger_price": float(order.trigger_price) if order.trigger_price else 0.0,
                         "pricetype": order.price_type,  # Match broker API format
                         "product": order.product,
-                        "order_status": order.order_status,  # Match broker API format
+                        "order_status": api_order_status(order.order_status),
                         "average_price": float(order.average_price) if order.average_price else 0.0,
                         "filled_quantity": order.filled_quantity,
                         "pending_quantity": order.pending_quantity,
@@ -1613,7 +1641,7 @@ class OrderManager:
                         "trigger_price": float(order.trigger_price) if order.trigger_price else 0.0,
                         "price_type": order.price_type,
                         "product": order.product,
-                        "order_status": order.order_status,
+                        "order_status": api_order_status(order.order_status),
                         "average_price": float(order.average_price) if order.average_price else 0.0,
                         "filled_quantity": order.filled_quantity,
                         "pending_quantity": order.pending_quantity,
@@ -1715,33 +1743,45 @@ class OrderManager:
 
         return True, "Validation passed"
 
-    # The last sequence handed out, per date. A real lock: order placement runs on request
-    # threads and on engine threads, and the critical section is two integer operations.
-    _order_id_lock = real_threading.Lock()
-    _order_id_last: tuple[str, int] = ("", -1)
-
     def _generate_order_id(self):
         """
         Generate unique order ID in format: YYMMDD + 8-digit sequence
-        Example: 26102837000123 (2026-10-28, 10:16:40.123 IST)
+        Example: 26101250400000 (Year 2026, Oct 12th, 14:00:00.000 IST)
 
-        The sequence is the number of milliseconds since IST midnight (at most 86,399,999, so it
-        always fits eight digits). When two orders ask in the same millisecond, or the clock has
-        stepped back, the later one is given the next number after the last one handed out, so
-        no two IDs in this process are ever equal. The previous scheme (microsecond-of-second plus
-        a random pair) carried no time of day and could repeat.
+        The sequence is the millisecond of the IST day (at most 86,399,999, so
+        it fits in eight digits), raised to one past the last id this process
+        issued, so two orders in the same millisecond still differ. An id
+        already stored is skipped, which covers a restart and the random ids
+        the previous scheme issued earlier the same day.
+
+        The previous scheme combined the microsecond field with a random number
+        from 0 to 99. The hour, minute and second never reached the id, so every
+        order on a day drew from the same hundred million values, and a clash
+        failed the insert after the order's margin was already blocked.
         """
+        global _last_order_day, _last_order_seq
+
         now = datetime.now(pytz.timezone("Asia/Kolkata"))
         date_prefix = now.strftime("%y%m%d")  # YYMMDD format
-        millis = ((now.hour * 60 + now.minute) * 60 + now.second) * 1000 + now.microsecond // 1000
+        ms_of_day = (
+            now.hour * 3600 + now.minute * 60 + now.second
+        ) * 1000 + now.microsecond // 1000
 
-        with OrderManager._order_id_lock:
-            last_date, last_millis = OrderManager._order_id_last
-            if date_prefix == last_date and millis <= last_millis:
-                millis = last_millis + 1
-            OrderManager._order_id_last = (date_prefix, millis)
+        while True:
+            with _order_id_lock:
+                if _last_order_day != date_prefix:
+                    _last_order_day = date_prefix
+                    _last_order_seq = -1
+                _last_order_seq = max(ms_of_day, _last_order_seq + 1)
+                orderid = f"{date_prefix}{_last_order_seq:08d}"
 
-        return f"{date_prefix}{millis:08d}"
+            # Outside the lock: no other thread can be handed this id, and the
+            # lookup is the only I/O. The orderid column is uniquely indexed.
+            taken = (
+                db_session.query(SandboxOrders.id).filter(SandboxOrders.orderid == orderid).first()
+            )
+            if taken is None:
+                return orderid
 
     def _calculate_order_statistics(self, orders):
         """Calculate order statistics matching broker API format"""
@@ -1749,11 +1789,12 @@ class OrderManager:
         total_buy_orders = sum(1 for o in orders if o.action == "BUY")
         total_sell_orders = sum(1 for o in orders if o.action == "SELL")
 
-        # Count orders by status
-        total_completed_orders = sum(1 for o in orders if o.order_status == "complete")
-        total_open_orders = sum(1 for o in orders if o.order_status == "open")
-        total_rejected_orders = sum(1 for o in orders if o.order_status == "rejected")
-        total_trigger_pending_orders = sum(1 for o in orders if o.order_status == "trigger pending")
+        # Count orders by the status the order book reports, so an SL or SL-M
+        # order waiting for its trigger counts as open, as it reads in the book.
+        statuses = [api_order_status(o.order_status) for o in orders]
+        total_completed_orders = statuses.count("complete")
+        total_open_orders = statuses.count("open")
+        total_rejected_orders = statuses.count("rejected")
 
         return {
             "total_buy_orders": total_buy_orders,
@@ -1761,5 +1802,4 @@ class OrderManager:
             "total_completed_orders": total_completed_orders,
             "total_open_orders": total_open_orders,
             "total_rejected_orders": total_rejected_orders,
-            "total_trigger_pending_orders": total_trigger_pending_orders,
         }
