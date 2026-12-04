@@ -1,66 +1,79 @@
 # Upgrade record: OpenAlgo 2.0.2.8 to 2.0.4.0
 
 - Previous: 2.0.2.8 (merge base b4cf56ded). Target: 2.0.4.0 (tag commit e781b43e4, remote `upstream`).
-- Date: 2026-12-04. Branch: `task/upstream-2.0.4.0` (merge commit fb811e649, one follow-up commit).
+- Date: 2026-12-04. Branch: `task/upstream-2.0.4.0` (merge commit fb811e649, then the commits below).
 - Recovery: branch `task/upstream-2.0.4.0`; INT tip 207064cec; tag `pre-upgrade-2.0.2.8`.
 
 ## Adopted from upstream
-- Server-started broker login, one broker at a time, sign-out reaching every sign-in, 3 AM rollover,
-  broker keys (`utils/broker_keys`, `migrate_broker_keys.py`), lost-reply order safety (placeorder
-  answers 502 "may have been placed" and is never auto-resent), Flattrade order updates over the
-  market-data socket, Flattrade SL-M priced off the trigger with tick snapping (trigger 0 refused, 400),
-  Flattrade per-fill tradebook quantities (#2464), pre-open history bars dropped, sandbox order ids
-  unique, sandbox feed worker (#2192), sandbox charges, trigger-pending stops reported as `open`,
-  alert channels, device sign-in, chart sync, react-router and ws security bumps, SDK 2.4.1.
+- Server-started broker login (one broker at a time), sign-out reaching every sign-in, 3 AM rollover,
+  broker keys, lost-reply order safety (placeorder 502 "may have been placed", never auto-resent),
+  Flattrade order updates over the market-data socket, Flattrade SL-M priced off the trigger (trigger 0
+  refused, 400), Flattrade per-fill tradebook (#2464), sandbox feed worker (#2192), sandbox charges,
+  trigger-pending stops reported as `open`, alert channels, device sign-in, chart sync, react-router and
+  ws security bumps, SDK 2.4.1.
 
 ## Retained fork code
-- Discretionary ledger and per-fill reader, strategy P&L / performance / backtest pages and APIs,
-  bug tracker view, strategy columns in order/trade/position books, `cancelAllOutcome`.
-- Place-order source tag (inside upstream's lost-reply watch), Flattrade history floored-volume report,
-  Angel chunk end, in-flight guard and reduce-only ladder in `sandbox/order_manager.py`.
-- BUG-048 token re-check (`_cached_record_is_current`) on upstream's `_auth_record`; Flattrade OAuth re-login.
-- `lightweight-charts` kept in `frontend/package.json` (fork charts still use it; upstream dropped it).
+- Discretionary ledger and per-fill reader, strategy P&L / performance / backtest pages and APIs, bug
+  tracker view, strategy columns in books, `cancelAllOutcome`, place-order source tag, Flattrade
+  floored-volume report, Angel chunk end, in-flight guard and reduce-only ladder in
+  `sandbox/order_manager.py`, BUG-048 token re-check on upstream's `_auth_record`, Flattrade OAuth
+  re-login, `lightweight-charts`.
 
 ## Conflicts and resolutions
-- Upstream taken: Flattrade `transform_data`/`order_data` (fork ledger block, rejection_reason kept),
-  `sandbox/websocket_execution_engine.py`, `services/sandbox_service.py`, `sandbox/order_manager.py`
-  order-id code (class-level fork lock dropped).
+- Upstream taken: Flattrade `transform_data`/`order_data`, `sandbox/websocket_execution_engine.py`,
+  `services/sandbox_service.py`, `sandbox/order_manager.py` order-id code, PnLTracker.
 - Both kept: app.py, restx_api, subscribers, db_sessions, place_order_service, flattrade/angel data,
   test/conftest.py, migrate_all.py, docs/INDEX.md.
 - Manual: `database/auth_db.py` (`_auth_record` returns the record, caller decrypts; fork re-check on
-  cache hit and fill), `blueprints/brlogin.py` (a Flattrade OAuth code while already logged in goes
-  through the normal started-login checks instead of a bare token store).
-- Frontend: Navbar/navigation take upstream tabs; fork P&L, Performance, Backtests are always under
-  More (`collapseBelow: 'always'`, More shown at every width). PnLTracker taken from upstream.
-  `frontend/dist` rebuilt with Node 22.23.4; uv.lock regenerated with `uv lock`.
-- CLAUDE.md: kept at the INT version (edit of a protected file was not approved). Proposed merged
-  text: scratch `upgrade/CLAUDE.merged.proposed.md`.
+  cache hit and fill), `blueprints/brlogin.py` (Flattrade code while logged in uses the started-login checks).
+- Frontend: upstream tabs; fork P&L, Performance, Backtests always under More. `frontend/dist` rebuilt
+  with Node 22.23.4; uv.lock regenerated.
 
 ## Migrations and config
-- Upstream added: alert_channels, broker_keys, chart_sync, device_auth, muhurat_2026,
-  password_reset_grants, sandbox_charges; `qty_freeze_oct` renamed to `qty_freeze_nov_2026`.
-- `migrate_all.py`: 46 entries; the 8 fork migrations that exist in the tree run before upstream's
-  new block (a test pins chart sync last). Fresh scratch DB and a copy of the live DB: 46 of 46
-  succeeded, re-run also 46 of 46, exit 0.
+- `migrate_all.py`: 46 entries; the 8 fork migrations run before upstream's new block (a test pins chart
+  sync last). Fresh scratch DB and a copy of the live DB: 46 of 46, re-run 46 of 46.
 - Run migrations before restart. An in-progress broker login will not complete after restart.
 
-## signal_engine
-- No file under `signal_engine/` changed. Place-order reply 5xx is already treated as unknown
-  outcome (`executor.py:672`); working-status sets include `open` (`executor.py:23`, `tracker.py:467`).
-- Headless scheduler login writes through `upsert_auth` (still compatible) and bypasses the new
-  login fence; not exercised against a live broker.
+## Commits after the merge
+- 49fe5ff9f migration order; ee0f9a99d first version of this record.
+- d30534309 code fixes from the independent review:
+  - `services/orderstatus_service.py`: /orderstatus average_price is the quantity-weighted average of ALL
+    tradebook rows of the order (was the first row, which since #2464 is one fill's price: 5@105 + 20@100
+    gave 105.0, true 101.0). It feeds signal_engine fill price and the bad-fill guard.
+  - `signal_engine/analysis/__main__.py` `_merge_fills`: counts repeats of the no-trade-id key, so two
+    same-second equal fills are not collapsed; trade-id dedupe kept.
+  - New tests, failing before the fix: `test/test_orderstatus_multifill_avg.py`,
+    `signal_engine/tests/test_merge_fills_repeats.py`.
+- 5a51132a4 tests updated for upstream per-fill semantics: 6 Flattrade tradebook tests (order
+  261117000004 is rows of 23 and 2; raw mapper 5 @ 101.25) and 2 Navbar More-menu expectations.
+- d6d701406 retired `test/test_ws_exec_async_unsubscribe.py` (pinned the removed fork unsubscribe worker;
+  no other references; replacement covered by `test_gthread_sandbox_lifecycle.py`).
 
-## Tests (explicit files, scratch env)
-- 38 `test/` files (auth cross-process, cache invalidation, broker keys, Flattrade, sandbox, cancel-all,
-  migrations): 620 passed, 15 failed, 1 skipped, 13 errors.
-- Failures: 6 Flattrade tradebook tests pin the old per-order quantity that upstream #2464 changed
-  (pass at 207064cec); 9 failures and 13 errors in `test_ws_exec_async_unsubscribe.py` pin the removed
-  fork unsubscribe worker. Tests were not edited.
-- 8 `signal_engine/tests` files: 270 passed. `test_openalgoscheduler.py`: 96 passed (a generated
-  `.env` in the worktree breaks one test; none present for the final run).
-- App boots on a throwaway port set (5055, 18765, 15555): `/` 200, `/health` 200, `/login` 200.
-- Not run: full suite, gthread suite (left to the orchestrator).
+## Operational notes
+- Flattrade login: a code that did not start in OpenAlgo is refused (LOGIN_NOT_STARTED). A browser still
+  logged in with a stale token goes to /dashboard and starts no login. Recovery: Logout, Select Broker,
+  log in.
+- Scheduler login (`openalgoscheduler.py`, writes via `upsert_auth`, bypasses the login fence): if
+  `register_session` fails (only logged), a stale logged-in browser can revoke the fresh token and the
+  08:00 master-contract refresh is skipped; no LoginAttempt row is written (strategy_module broker binding
+  cannot attribute its orders); an intraday restart with a stale master contract downloads during
+  market hours. Flattrade keys must stay in `.env` for the headless login.
+- Do not upgrade mid-day after an EOD snapshot: pre-upgrade order-level rows would double count.
 
-## Known limitations
-- Tests listed above need an owner decision (replace or retire).
-- Navbar e2e (`navbar-fit.spec.ts`) not run; More is now always visible.
+## Open owner decisions
+- CLAUDE.md merge: proposal at `~/.hermes/cache/scratch/upgrade/CLAUDE.merged.proposed.md`, not applied
+  (CLAUDE.md is at the INT version).
+- `docs/CHANGELOG.md` not touched.
+- Sandbox charges shift paper P&L; performance pages are not comparable across the upgrade.
+- Flattrade SL-M modify still sends SL-MKT (pre-existing; Noren refuses it).
+- Let start_broker_login restart when the stored token fails a broker check, or keep the rule above.
+- Not verified: Playwright `navbar-fit.spec.ts`, WS reconnect after login, shadow recorder reconnect.
+
+## Final test results (explicit files, scratch env; full suite not run)
+- New tests + `test_tradebook_snapshot.py`: 35 passed (5 of 9 new tests failed before the fix).
+- 5 Flattrade tradebook files: 52 passed.
+- 8 orderstatus-referencing `test/` files: 147 passed, 3 skipped. 30 signal_engine files using
+  `fetch_order_fill_price`: 708 passed.
+- vitest Navbar, Positions, OrderBook: 25 passed.
+- Earlier review batches (auth 54, sandbox lifecycle 84, scheduler) passed. `test/test_auto_login.py` has
+  16 env-dependent failures, untouched by the merge.
