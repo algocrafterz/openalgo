@@ -19,7 +19,7 @@ import asyncio
 import glob
 import json
 import os
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date, datetime
 
 from signal_engine.analysis.ledger import (
@@ -155,12 +155,22 @@ def _fill_key(fill: dict) -> tuple:
 
 
 def _merge_fills(saved: list[dict], fetched: list[dict]) -> list[dict]:
+    """Add the fetched fills not already saved. A trade id is a fill's identity, so it is
+    kept once. Without one, two real fills can share every field (one order, same second,
+    same quantity and price; Flattrade rows since #2464), so those keys are counted: a fetch
+    adds only the copies beyond those already saved."""
     merged = list(saved)
-    seen = {_fill_key(f) for f in saved}
+    have = Counter(_fill_key(f) for f in saved)
     for fill in fetched:
         key = _fill_key(fill)
-        if key not in seen:
-            seen.add(key)
+        if len(key) == 2 and key[0] == "tradeid":
+            if have[key]:
+                continue
+            have[key] = 1
+            merged.append(fill)
+        elif have[key] > 0:
+            have[key] -= 1
+        else:
             merged.append(fill)
     return merged
 

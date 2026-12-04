@@ -217,21 +217,31 @@ def get_order_status_with_auth(
                 logger.info(
                     f"[OrderStatus] Searching for OrderID {orderid} in {len(trades_list)} trades"
                 )
-                for trade_idx, trade in enumerate(trades_list):
-                    trade_orderid = str(trade.get("orderid"))
-                    # Log all trades for better debugging
-                    logger.debug(
-                        f"[OrderStatus] Trade {trade_idx + 1}: OrderID={trade_orderid}, Symbol={trade.get('symbol')}, AvgPrice={trade.get('average_price')}"
+                # Every fill of the order, not the first row: a trade book lists one row
+                # per fill (Flattrade since #2464), so the order's average is the
+                # quantity-weighted average of its fills.
+                matches = [t for t in trades_list if str(t.get("orderid")) == str(orderid)]
+                fill_qty = 0.0
+                fill_value = 0.0
+                for trade in matches:
+                    try:
+                        qty = float(trade.get("quantity") or 0)
+                        px = float(trade.get("average_price") or 0)
+                    except (TypeError, ValueError):
+                        continue
+                    if qty > 0 and px > 0:
+                        fill_qty += qty
+                        fill_value += qty * px
+                if fill_qty > 0:
+                    average_price = fill_value / fill_qty
+                elif matches:
+                    avg_price_raw = matches[0].get("average_price", 0.0)
+                    average_price = float(avg_price_raw) if avg_price_raw else 0.0
+                if matches:
+                    logger.info(
+                        f"[OrderStatus] Found {len(matches)} trade(s) for OrderID {orderid}, "
+                        f"average_price: {average_price}"
                     )
-
-                    if trade_orderid == str(orderid):
-                        # Extract average_price from trade data
-                        avg_price_raw = trade.get("average_price", 0.0)
-                        average_price = float(avg_price_raw) if avg_price_raw else 0.0
-                        logger.info(
-                            f"[OrderStatus] Found trade for OrderID {orderid}, average_price: {average_price} (raw: {avg_price_raw})"
-                        )
-                        break
                 else:
                     logger.warning(
                         f"[OrderStatus] No trade found for OrderID {orderid} in tradebook. Available order IDs: {[str(t.get('orderid')) for t in trades_list[:5]]}"
