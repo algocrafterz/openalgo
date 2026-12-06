@@ -30,6 +30,7 @@ from signal_engine.executor import (
     HOLD_MESSAGE,
     PositionStop,
     adopt_resting_stop,
+    adopted_stop_level,
     build_exit_order,
     cancel_live_protective_orders,
     escalations,
@@ -1400,9 +1401,11 @@ class PositionTracker:
                     product=pos.product,
                     strategy_tag=pos.strategy,
                     owner=getattr(pos, "entry_order_id", ""),
+                    reconcile=True,  # BUG-059 quantity guard (sandbox only)
                 )
                 if result.status == OrderStatus.SUCCESS:
                     pos.sl_order_id = result.order_id
+                    self._track_kept_level(pos, result.order_id)
                     logger.info(f"SL re-placed for {key}: id={result.order_id}")
                 elif result.message == HOLD_MESSAGE:
                     # Nothing was sent: an earlier submission is still unresolved. That is not a
@@ -1435,6 +1438,7 @@ class PositionTracker:
                 strategy_tag=pos.strategy,
                 fetch_book=fetch_orderbook,
                 owner=getattr(pos, "entry_order_id", ""),
+                reconcile=True,  # BUG-059 quantity guard (sandbox only)
             )
         except Exception:  # noqa: BLE001 - recovery must never break the poll
             logger.exception(f"{key}: reconcile-only stop adoption failed")
@@ -1442,8 +1446,20 @@ class PositionTracker:
         if found is None:
             return False
         pos.sl_order_id = found.order_id
+        self._track_kept_level(pos, found.order_id)
         logger.info(f"SL adopted for {key}: id={found.order_id}")
         return True
+
+    @staticmethod
+    def _track_kept_level(pos, order_id: str) -> None:
+        """BUG-059 (sandbox only): the executor kept a stop already working at another level
+        instead of sending one at pos.sl. pos.sl follows the stop that actually protects."""
+        level = adopted_stop_level(order_id)
+        if level is not None:
+            logger.warning(
+                f"{pos.symbol} [{pos.strategy}]: protected by the working stop at {level:.2f}"
+            )
+            pos.sl = level
 
     async def _check_one_position(self, key: str, pos, book_data: dict, _settings) -> bool:
         """Evaluate one tracked position. True if its tracker entry should be removed."""
@@ -2462,6 +2478,7 @@ class PositionTracker:
             product=pos.product,
             strategy_tag=pos.strategy,
             owner=getattr(pos, "entry_order_id", ""),
+            reconcile=True,  # BUG-059 quantity guard (sandbox only)
         )
         if sl_result.status != OrderStatus.SUCCESS:
             logger.critical(
@@ -2470,11 +2487,14 @@ class PositionTracker:
             )
             return False
         pos.sl_order_id = sl_result.order_id
+        self._track_kept_level(pos, sl_result.order_id)
         logger.warning(f"No-progress [{pos.symbol}]: exit failed, stop restored at {pos.sl:.2f}")
         return True
 
     async def _no_progress_break_even(self, pos, age, ltp, base_entry, be_price, progress) -> None:
         """Move the stop to break-even (or the profit-lock price) on a stalled position."""
+        # Not given the BUG-059 rules (reconcile, ambiguous-outcome level): an unknown outcome here
+        # leaves pos.sl at the old level, the same defect on another path. Tracked as BUG-061.
         sl_result = await place_sl_order(
             symbol=pos.symbol,
             exchange=pos.exchange,
@@ -2981,6 +3001,7 @@ class PositionTracker:
                     symbol=pos.symbol, exchange=pos.exchange, direction=pos.direction,
                     quantity=qty, sl_price=pos.sl, product=pos.product, strategy_tag=pos.strategy,
                     owner=getattr(pos, "entry_order_id", ""),
+                    reconcile=True,  # BUG-059 quantity guard (sandbox only)
                 ),
                 timeout=None if left is None else max(1.0, left),
             )
@@ -3002,6 +3023,7 @@ class PositionTracker:
             pos.time_exit_left_open = True
             return unconfirmed
         pos.sl_order_id = result.order_id
+        self._track_kept_level(pos, result.order_id)
         pos.sl_retry_count = 0
         pos.last_sl_retry_at = None
         book = None

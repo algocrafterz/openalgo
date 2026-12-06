@@ -47,12 +47,15 @@ from signal_engine.db import (
     update_entry_fill,
 )
 from signal_engine.executor import (
+    adopted_stop_level,
     build_exit_order,
     build_order,
     cancel_live_protective_orders,
     place_sl_order,
+    sandbox_stop_rules,
     send_bracket_legs,
     send_order,
+    stop_outcome_unknown,
 )
 from signal_engine.logger_setup import setup_logger
 from signal_engine.models import Direction, OrderStatus, Signal, TradeResult, ValidationStatus
@@ -1822,15 +1825,37 @@ async def _place_runner_sl(
         product=pos.product,
         strategy_tag=pos.strategy,
         owner=getattr(pos, "entry_order_id", "") or "",
+        reconcile=True,  # BUG-059 quantity guard; the executor applies it in the sandbox only
     )
     if sl_result.status == OrderStatus.SUCCESS:
         pos.sl = new_sl_price  # update tracked SL so time_exit and check_positions stay consistent
         pos.sl_order_id = sl_result.order_id
+        kept_level = adopted_stop_level(sl_result.order_id)
+        if kept_level is not None:
+            # Sandbox (BUG-059): a stop of this quantity was already working and was kept at its
+            # own level instead of sending a second one. Track the level that actually protects.
+            pos.sl = kept_level
+            logger.warning(
+                f"Runner SL for {pos.symbol}: kept the working stop at {kept_level:.2f} instead of "
+                f"moving it to {new_sl_price:.2f} [{pos.strategy}]"
+            )
         logger.info(
             f"SL moved to {anchor_level}-buffer {new_sl_price:.2f} (tp={pos.tp}, buf={settings.tp1_runner_sl_buffer}R) "
             f"for {pos.symbol} remaining {remaining} qty: id={sl_result.order_id}"
         )
     else:
+        # BUG-059 (sandbox only): checked straight after the await, nothing awaited in between.
+        if sandbox_stop_rules() and stop_outcome_unknown(
+            pos.strategy, pos.symbol, pos.direction, remaining, new_sl_price
+        ):
+            # The new stop may still land at new_sl_price. Track that level so the tracker's
+            # retry looks for it, and never sends a stop at the old level beside it. A clear
+            # refusal (nothing of this shape is outstanding) keeps the old level, as before.
+            pos.sl = new_sl_price
+            logger.error(
+                f"Runner SL for {pos.symbol}: the broker has not confirmed the new stop at "
+                f"{new_sl_price:.2f} yet; watching for it at that level [{pos.strategy}]"
+            )
         logger.error(
             f"SL re-placement failed for {pos.symbol} remaining {remaining} qty — "
             f"position unprotected until TP1.5/time-exit [{pos.strategy}]: {sl_result.message}"
