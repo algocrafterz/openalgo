@@ -97,9 +97,15 @@
   signal_engine reads an unreadable book, not an empty one. A JSON `Not_Ok` "no data" is still an empty success. New file
   `test/test_flattrade_failed_read.py` (15 tests; 10 failed before the fix); `test_flattrade_issue_2386.py` follows the new shape.
 - SL-M zero trigger: cannot reach the Flattrade adapter by design. Validator (`sl > 0`), parser (finite) and `round_to_tick`
-  (raises on 0, negative, NaN) stop it before send. Only a SHORT stop under 0.005 would round to 0, which no NSE price does. If it did,
-  the adapter refuses (SLMOrderRefused, 400), signal_engine retries and the position stays unprotected under the missing-stop alerts.
-  `test_sl_m_with_zero_trigger_price` now expects the refusal.
+  (raises on 0, negative, NaN) stop it before send. Only a SHORT stop under 0.01 would round down to 0, which no NSE price does. If it did,
+  the adapter refuses (SLMOrderRefused, 400). `test_sl_m_with_zero_trigger_price` now expects the refusal.
+- Unprotected position with sl=0 (NOT fixed by this upgrade; pre-existing; tracked separately as proposed BUG-065, entry awaiting
+  owner approval in `~/.hermes/trackers/sl0-guard-bug-entry.md`): a recovered position with sl=0 makes `round_to_tick` raise ValueError
+  inside `tracker._retry_missing_sl`, not caught per position. The exception reaches the poll loop, which survives and logs
+  'Position tracker poll failed' with a rate-limited poll-failed alert. The 'SL FAILED / STILL UNPROTECTED' alert is NOT reached,
+  that position never gets a stop, and other positions' stop retries are skipped for that cycle.
 - `test_the_real_tracker_copy_still_loads_and_lists` no longer hardcodes 24 bugs (the register has 41); it compares with the file.
 - Final status of the two earlier failures: both fixed, test-only. `test/test_position_read_failure.py` fails to collect
   (`KeyError: 'sahi'`) on the unchanged tip too; upstream, not touched.
+- Re-merge of INT `0c0a47e5c` (lifecycle incident classifier and reconciler, `signal_engine/ops/lifecycle.py` + test): not wired
+  (no importer outside its own test and `__main__`), no import-time I/O; no conflicts; 790 ops tests and 180 regression tests passed.
