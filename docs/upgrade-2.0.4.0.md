@@ -90,3 +90,16 @@
   signal_engine executor/tracker/main/stop files 724 passed.
 - `test/test_device_auth_api_gate.py` fails to collect here: stdlib `test` package shadows `test/` (no `__init__.py`).
   New upstream file, not caused by this merge. gunicorn and eventlet are not installed in this venv.
+
+## Post-merge fixes (Flattrade failed read, SL-M zero trigger, tracker test)
+- Flattrade `get_api_response` (`broker/flattrade/api/order_api.py`): a reply that is not JSON (HTML gateway page, 502 body) now returns
+  `{"status":"error",...}` instead of `{"stat":"Not_Ok",...}`. The order, position and trade book services answer 500 for it, so
+  signal_engine reads an unreadable book, not an empty one. A JSON `Not_Ok` "no data" is still an empty success. New file
+  `test/test_flattrade_failed_read.py` (15 tests; 10 failed before the fix); `test_flattrade_issue_2386.py` follows the new shape.
+- SL-M zero trigger: cannot reach the Flattrade adapter by design. Validator (`sl > 0`), parser (finite) and `round_to_tick`
+  (raises on 0, negative, NaN) stop it before send. Only a SHORT stop under 0.005 would round to 0, which no NSE price does. If it did,
+  the adapter refuses (SLMOrderRefused, 400), signal_engine retries and the position stays unprotected under the missing-stop alerts.
+  `test_sl_m_with_zero_trigger_price` now expects the refusal.
+- `test_the_real_tracker_copy_still_loads_and_lists` no longer hardcodes 24 bugs (the register has 41); it compares with the file.
+- Final status of the two earlier failures: both fixed, test-only. `test/test_position_read_failure.py` fails to collect
+  (`KeyError: 'sahi'`) on the unchanged tip too; upstream, not touched.
