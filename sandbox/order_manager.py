@@ -52,6 +52,14 @@ INFLIGHT_MAX_AGE_SECONDS = 300.0
 #: its last tick is at most this old. Same bound the feed price helper documents.
 REDUCE_ONLY_FEED_MAX_AGE_SECONDS = 10.0
 
+#: BUG-007. A strategy-tagged SL/SL-M order checks its trigger against the live feed instead
+#: of a REST quote when this process received any feed tick in the last
+#: STOP_TRIGGER_FEED_ALIVE_SECONDS (the WebSocket engine's own stale threshold), and then uses
+#: the symbol's tick only when it is at most STOP_TRIGGER_FEED_MAX_AGE_SECONDS old. Otherwise
+#: the order rests "trigger pending" and the execution engines fire it on a later tick.
+STOP_TRIGGER_FEED_ALIVE_SECONDS = 30.0
+STOP_TRIGGER_FEED_MAX_AGE_SECONDS = 5.0
+
 #: Prefix of the rejection message; the signal engine matches on it (signal_engine/main.py).
 INFLIGHT_REJECTION_PREFIX = "Duplicate order in flight"
 
@@ -162,6 +170,10 @@ class _StageTimer:
         self.stages = []
         self.quote_ms = []
         self.claim = None
+        # BUG-007: where an SL/SL-M trigger check got its price ("feed" or "rest"), and the
+        # feed tick's age. None for other orders, so their summary line is unchanged.
+        self.quote_source = None
+        self.quote_age_ms = None
 
     def mark(self, stage):
         now = time.perf_counter()
@@ -177,7 +189,12 @@ class _StageTimer:
     def summary(self):
         parts = " ".join(f"{name}={ms:.0f}ms" for name, ms in self.stages)
         quotes = ",".join(f"{ms:.0f}" for ms in self.quote_ms) or "none"
-        return f"{parts} quote_calls_ms=[{quotes}]"
+        line = f"{parts} quote_calls_ms=[{quotes}]"
+        if self.quote_source:
+            line += f" quote_source={self.quote_source}"
+            if self.quote_age_ms is not None:
+                line += f" age_ms={self.quote_age_ms:.0f}"
+        return line
 
 
 #: Statuses an order can still be modified or cancelled from. Both are
@@ -697,6 +714,68 @@ class OrderManager:
                             trigger_checked = True
                     except Exception as e:
                         logger.debug(f"Pre-fetched SL trigger check failed: {e}")
+
+                # BUG-007: a strategy-tagged stop (not a GTT leg; the same gate as the BUG-019
+                # reduce-only ladder) never waits on a REST quote while this process's feed is
+                # alive. Its trigger is checked against the symbol's own tick when that tick is
+                # at most STOP_TRIGGER_FEED_MAX_AGE_SECONDS old; with no usable tick the order
+                # rests "trigger pending" and the execution engines fire it on a later tick.
+                # With no live feed in this process (gunicorn and Docker run the websocket
+                # proxy in another process) the REST quote check below runs as before.
+                if (
+                    not trigger_checked
+                    and order_data.get("strategy")
+                    and not order_data.get("gtt_leg_id")
+                    and trigger_price is not None
+                    and (price_type == "SL-M" or price is not None)
+                ):
+                    from sandbox.feed_price import process_feed_alive, stop_trigger_tick
+
+                    if process_feed_alive(STOP_TRIGGER_FEED_ALIVE_SECONDS):
+                        trigger_checked = True
+                        tick_ltp, tick_age, reason = stop_trigger_tick(
+                            symbol, exchange, STOP_TRIGGER_FEED_MAX_AGE_SECONDS
+                        )
+                        decision = "rest"
+                        if tick_ltp is not None:
+                            current_ltp = Decimal(str(tick_ltp))
+                            reason = "not-crossed"
+                            if (action == "BUY" and current_ltp >= trigger_price) or (
+                                action == "SELL" and current_ltp <= trigger_price
+                            ):
+                                trigger_price_met = True
+                                reason = "crossed"
+                                feed_tick = {
+                                    "ltp": tick_ltp,
+                                    "bid": 0,
+                                    "ask": 0,
+                                    "source": "feed",
+                                    "age": tick_age,
+                                }
+                                if price_type == "SL-M":
+                                    cached_quote = feed_tick
+                                    decision = "fill"
+                                elif (action == "BUY" and current_ltp <= price) or (
+                                    action == "SELL" and current_ltp >= price
+                                ):
+                                    cached_quote = feed_tick
+                                    decision = "fill"
+                                else:
+                                    # Trigger crossed, limit not met: starts "open", unfilled.
+                                    decision = "open"
+                                    reason = "crossed-limit-not-met"
+                        timer.quote_source = "feed"
+                        timer.quote_age_ms = None if tick_age is None else tick_age * 1000
+                        age_text = "na" if tick_age is None else f"{tick_age * 1000:.0f}"
+                        logger.info(
+                            f"Stop trigger check {price_type} {action} {quantity} {symbol} "
+                            f"[{order_data.get('strategy')}]: quote_source=feed age_ms={age_text} "
+                            f"ltp={'na' if tick_ltp is None else tick_ltp} "
+                            f"trigger={trigger_price} decision={decision} reason={reason}"
+                        )
+
+                if not trigger_checked:
+                    timer.quote_source = "rest"
 
                 if not trigger_checked:
                     for attempt in range(3):
