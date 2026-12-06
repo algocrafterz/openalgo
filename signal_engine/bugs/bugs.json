@@ -6,7 +6,7 @@
       "title": "Timed-out exit that later fills is booked under the cancelled stop id and labelled SL",
       "kind": "BUG",
       "severity": "HIGH",
-      "status": "open",
+      "status": "verified",
       "area": "signal_engine",
       "strategies": [
         "EVWAP-EARLY-PY"
@@ -34,9 +34,9 @@
         "2026-11-26 AFTER merge 2e47cb3a5 (fix 6bdd3db32, single __main__ module, engine restarts 01:57:49 and 08:31:39): 10 of 53 exits booked in trades.db under a cancelled SL-M order id (ids 5163 TATAPOWER, 5164 LAURUSLABS, 5165 LICI, 5166 INFY, 5167 TCS, 5168 PFC, 5170 CHOLAFIN, 5210 HAL, 5214 KOTAKBANK, 5215 LT); real exit orders were complete in sandbox_orders. Cause seen in the log: the tracker poll booked the close at 11:02:57 under the stop id (and then tried to cancel it: HTTP 400 already cancelled) BEFORE the sweep logged 'completed at the broker; the tracker poll books the close' at 11:03:31, so the sweep's pos.sl_order_id update came too late. 2026-11-27 (engine 08:31:46): 3 of 3 uncertain exits (HCLTECH 26112737225227, BEL 26112742018639, INDUSINDBK 26112742018981) booked under the real exit id because fills came within 3 s and the sweep ran first; 0 of 30 exits under a cancelled stop."
       ],
       "root_cause": "The FILLED branch of sweep_unresolved_orders (main.py) never gave the filled exit id to the tracked position; book_close() then wrote pos.sl_order_id (the cancelled stop), and _poll_close_exit_types() defaulted the label to SL.",
-      "fix": "Sweep sets pos.sl_order_id to the filled exit; a full exit records its label in TrackedPosition.claimed_exit before sending, and the poll books the close under it (adae1b78a).",
-      "fix_commit": "adae1b78a",
-      "verification": "",
+      "fix": "PositionTracker._adopt_held_exit_id (signal_engine/tracker.py) reads the order book and writes TrackedPosition.exit_order_id so a close held by an exit is booked under that exit order and not the cancelled stop; fix commit b39eea452 (2026-11-27 16:01), merged 99cb2ca19; first gap (second module copy) fixed by 6bdd3db32 / merge 2e47cb3a5 under BUG-040.",
+      "fix_commit": "b39eea452",
+      "verification": "2026-12-01 (fix b39eea452, merged 99cb2ca19, on branch; engine on merged code since the 11-27 commit, restarted 12-01 08:31): EVWAP-EARLY-PY EXIT rows joined to sandbox_orders: exits booked under a cancelled stop id were 10 of 45 on 11-25 and 10 of 46 on 11-26 (before the fix) and 0 of 34 on 11-27, 0 of 38 on 11-30, 0 of 42 on 12-01 (after); re-computed independently on 2026-12-01 from signal_engine/data/trades.db and db/sandbox.db. Production path exercised: signal_engine_analyze_2026-12-01.log line 703, 11:28:45: 'CHOLAFIN ... closed at the broker by its held exit 26120139918195; booking the close under that order, not the cancelled stop'. The 11-27 15:27 'not committed' note is superseded. BUG-041 (SL label on sweep-booked holds) is a separate defect and stays open.",
       "sources": [
         "signal_engine/reports/eod-2026-10-27-claude-review.md",
         "signal_engine/reports/eod-2026-10-30-claude-review.md",
@@ -195,10 +195,35 @@
           "at": "2026-11-27T15:27:10+05:30",
           "status": "open",
           "note": "2026-11-27: second gap found. The tracker poll (every cycle) books a leg that closed at the broker while its exit was held unconfirmed, before the sweep (every ~30 s) settles the hold, so the EXIT row carries the cancelled stop's id (2026-11-26: trades.db rows 5163-5168, 5170, 5210, 5214, 5215, 10 of 53 exits; 2026-11-25: 5032, 5076, 5098, 5100-5104, 5107, 5109, 10 of 56; 2026-11-27: 0 of 31). Fill price, quantity and P&L were right. Branch fix/bug001-exit-orderid (not committed, not running): PositionTracker._adopt_held_exit_id reads the order book for a held full exit and books the close under that order's id (TrackedPosition.exit_order_id, used only for the EXIT row's order_id; sl_order_id still names the stop, so the close label TIME, SQUAREOFF or SL is what it was before); record-only, no order sent, cancelled or skipped differently. Tests: signal_engine/tests/test_exit_orderid_poll_vs_sweep.py. Production verification PENDING: needs a day with a held exit that fills after the poll sees the position flat; the EXIT row must carry the exit order id, not the stop's. Status stays open."
+        },
+        {
+          "at": "2026-12-01T23:30:23+05:30",
+          "status": "open",
+          "note": "2026-12-01 verification not recorded: status is open (not fixed), and the lifecycle refuses open to verified. Owner-approved verification text was NOT written. Independent recheck passed: EVWAP-EARLY-PY EXIT rows booked under a cancelled sandbox_orders id: 11-25 10/45, 11-26 10/46, 11-27 0/34, 11-30 0/38, 12-01 0/42; b39eea452 and 99cb2ca19 are ancestors of HEAD; log line 703 confirmed. Needs a decision on moving it through in_progress and fixed."
+        },
+        {
+          "at": "2026-12-01T23:47:23+05:30",
+          "status": "in_progress",
+          "note": "open -> in_progress: 2026-12-01 triage: fix b39eea452 (merged 99cb2ca19) is already committed on feature/optimize-signal-engine-v2.0.2.1; moving through the lifecycle explicitly with owner approval to record the fix and its verification."
+        },
+        {
+          "at": "2026-12-01T23:47:23+05:30",
+          "status": "fixed",
+          "note": "in_progress -> fixed; fix changed; fix_commit changed"
+        },
+        {
+          "at": "2026-12-01T23:47:23+05:30",
+          "status": "verified",
+          "note": "fixed -> verified; verification changed"
+        },
+        {
+          "at": "2026-12-02T20:16:25+05:30",
+          "status": "verified",
+          "note": "2026-12-02 low-value observation (CONFIRMED path, status unchanged): EXIT rows 5594/5595 (KALYANKJIL, both tags) cite the cancelled stop ids 26120241911812 and 26120241913469 instead of the real fill order 26120254910104 (tracker.py:765); same symptom as this entry through a different path (late square-off fill). See BUG-049 and BUG-052."
         }
       ],
       "created_at": "2026-10-31T14:15:18+05:30",
-      "updated_at": "2026-11-27T12:48:22+05:30",
+      "updated_at": "2026-12-02T20:16:25+05:30",
       "plain": "When the broker was slow to confirm a sale, the system wrote the wrong order number on the trade and called it a stop-loss exit. The money was right; the record was wrong."
     },
     {
@@ -303,7 +328,7 @@
       ],
       "root_cause": "RiskEngine symbol counts are in memory only; startup restore registered positions without counting them, so can_trade_symbol passed EVWAP's 11:55 BEL entry; tracker.register overwrote the first leg and the duplicate-stop cleanup cancelled its stop 26102842746844.",
       "fix": "Startup seeds the symbol counts from restored positions (RiskEngine.seed_concentration); entry gate declines a symbol the strategy already tracks. Tests: test_restart_position_guards.py.",
-      "fix_commit": "",
+      "fix_commit": "adae1b78a",
       "verification": "",
       "sources": [
         "signal_engine/reports/eod-2026-10-28-claude-review.md"
@@ -408,10 +433,40 @@
           "at": "2026-11-30T15:44:48+05:30",
           "status": "fixed",
           "note": "[eod-cron-2026-11-30] 2026-11-30: not exercised. Engine started once at 08:31 and the risk state was 'restored from DB'. No restart happened with positions open."
+        },
+        {
+          "at": "2026-12-01T15:45:33+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-01] 2026-12-01: not exercised. Only the 03:03 and 08:31 pre-market starts are in the log; I saw no mid-session restart."
+        },
+        {
+          "at": "2026-12-01T23:05:52+05:30",
+          "status": "fixed",
+          "note": "fix_commit changed"
+        },
+        {
+          "at": "2026-12-01T23:05:52+05:30",
+          "status": "fixed",
+          "note": "NOT-EXERCISED as of 2026-12-01; would be proven by an in-session restart while a strategy holds a position (BUG-003: new entry on that symbol declined with symbol already held by this strategy; BUG-004: restart after one strategy's stop fills while another holds the same symbol, then Reconciled at startup ... closed by this strategy own order with an EXIT row)"
+        },
+        {
+          "at": "2026-12-02T15:44:24+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-02] 2026-12-02: not confirmed exercised. signal_engine_analyze log shows only 'not in tracker ... engine restart fallback' for ORB RECLTD (12:20) and APOLLOTYRE (13:05, 13:50); I did not confirm a restart or the symbol-cap state."
+        },
+        {
+          "at": "2026-12-03T15:47:11+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-03] 2026-12-03: not exercised. The analyze log has one startup ('Risk State (restored from DB)' once, 08:31:38) and I found no mid-session restart."
+        },
+        {
+          "at": "2026-12-04T16:02:18+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-04] 2026-12-04: not confirmed exercised. Warm-up ran 08:31 (40 ok, 0 failed) and I saw no restart. The 'engine restart fallback' warnings at 10:20, 10:50, 11:25 and 11:40 (FEDERALBNK, BANKBARODA, KOTAKBANK on ORB) are BUG-057. I did not check the one-position-per-symbol cap."
         }
       ],
       "created_at": "2026-10-31T14:15:20+05:30",
-      "updated_at": "2026-11-30T15:44:48+05:30",
+      "updated_at": "2026-12-04T16:02:18+05:30",
       "plain": "After a restart, a strategy could buy a stock it already held. The new trade replaced the old one in the system, and the old trade lost its safety stop."
     },
     {
@@ -435,7 +490,7 @@
       ],
       "root_cause": "The closed-while-down check only looks at symbols the broker shows flat; the restore adopts only legs on the broker's net side. EVWAP's short sat behind BREAKINGTRADE's long.",
       "fix": "_book_legs_hidden_by_another_strategy books such a leg from its own completed closing order (same strategy tag, opposite side, full size) with the real order id, or alerts. Tests: test_restart_position_guards.py.",
-      "fix_commit": "",
+      "fix_commit": "adae1b78a",
       "verification": "",
       "sources": [
         "signal_engine/reports/eod-2026-10-28-claude-review.md"
@@ -540,10 +595,40 @@
           "at": "2026-11-30T15:44:48+05:30",
           "status": "fixed",
           "note": "[eod-cron-2026-11-30] 2026-11-30: not exercised as far as I checked. No startup reconcile with another strategy holding the same symbol was seen after a restart. I did not check it directly."
+        },
+        {
+          "at": "2026-12-01T15:45:33+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-01] 2026-12-01: not exercised. No mid-session restart in the log; the startup reconcile path was not triggered."
+        },
+        {
+          "at": "2026-12-01T23:05:53+05:30",
+          "status": "fixed",
+          "note": "fix_commit changed"
+        },
+        {
+          "at": "2026-12-01T23:05:53+05:30",
+          "status": "fixed",
+          "note": "NOT-EXERCISED as of 2026-12-01; would be proven by an in-session restart while a strategy holds a position (BUG-003: new entry on that symbol declined with symbol already held by this strategy; BUG-004: restart after one strategy's stop fills while another holds the same symbol, then Reconciled at startup ... closed by this strategy own order with an EXIT row)"
+        },
+        {
+          "at": "2026-12-02T15:44:24+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-02] 2026-12-02: not exercised as far as I checked. eod shows 0 positions open at close; I did not check startup reconcile logs."
+        },
+        {
+          "at": "2026-12-03T15:47:11+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-03] 2026-12-03: not exercised. Only the 08:31 startup appears in the analyze log; no leg closed during a restart was observed."
+        },
+        {
+          "at": "2026-12-04T16:02:18+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-04] 2026-12-04: not exercised. No restart seen in signal_engine logs (warm-up 08:31 only), so no startup reconcile with a shared symbol. Looked for: restart and startup reconcile lines."
         }
       ],
       "created_at": "2026-10-31T14:15:21+05:30",
-      "updated_at": "2026-11-30T15:44:48+05:30",
+      "updated_at": "2026-12-04T16:02:18+05:30",
       "plain": "After a restart, a trade closed by its stop-loss was never recorded if another strategy held the same stock. The loss (HDFCBANK, Rs 1,049) was missing from the books."
     },
     {
@@ -675,7 +760,7 @@
       "area": "openalgo-core",
       "strategies": [],
       "first_seen": "2026-10-26",
-      "last_seen": "2026-11-25",
+      "last_seen": "2026-12-04",
       "occurrences": [
         "2026-10-26",
         "2026-10-27",
@@ -687,7 +772,10 @@
         "2026-11-19",
         "2026-11-20",
         "2026-11-23",
-        "2026-11-25"
+        "2026-11-25",
+        "2026-12-02",
+        "2026-12-03",
+        "2026-12-04"
       ],
       "impact": "Order timeouts drive every bookkeeping bug above; a 20-minute positionbook outage on 10-28 left the engine blind.",
       "evidence": [
@@ -702,11 +790,14 @@
         "execution-health-2026-11-20.md: 9 slow place_order calls above 5 s, max 35.7 s, 'Timeout sending order for JSWENERGY' at 10:10:49",
         "late pipeline cycles at 10:10, 11:45, 12:35",
         "execution-health-2026-11-23.md: limiter critical-lane max wait 12.088 s, one slow place_order, APLAPOLLO signal-to-ack 16.7 s",
-        "execution-health-2026-11-25.md: 13 history_service errors, 4 slow place_order calls above 5 s (max 30326 ms), limiter critical-lane max wait 11.974 s"
+        "execution-health-2026-11-25.md: 13 history_service errors, 4 slow place_order calls above 5 s (max 30326 ms), limiter critical-lane max wait 11.974 s",
+        "ORB-PY missed the PFC SHORT that the Pine ORB took (10:20:10): runner_state shadow_events ORB-PY PFC 10:10 'cycle stale (70s after the bar closed)' and 10:15 'stale before submit (60s after the bar closed, limit 60s)'; analyze log 598-610 'pipeline cycle 10:15 stale ... 65.9-70.7s'. ORB PFC fill gross +551.15 was not available to ORB-PY.",
+        "execution-health-2026-12-03.md: 4 order timeouts 12:56:16-13:36:02, 10 sandbox place_order above 5s, entry signal-to-ack p95 17.51s",
+        "CONFIRMED (sandbox rows and logs, 2026-12-04): six 'Timeout sending order' lines between 10:35:57 and 10:52:04 (none 09:00-10:30, none 11:00-11:04). Engine order timeout 20 s (api.order_timeout 20.0). Each sandbox place_order spent 31-120 s (31,887 to 119,977 ms) in the Flattrade quote stage (quote_calls_ms 31,455 to 119,922 ms); the execute step took under 70 ms; no lock wait; Flattrade limiter showed no refusals, timeouts=0, critical-lane wait 0. Flattrade slow calls: 74 between 10:30 and 10:55, 50 over 20 s, maximum 130.69 s at 10:55:03; none after 10:55:03. The sandbox accepted every timed-out request late and created it as a working order (no rejects, no duplicates). Four positions had no working stop for 49 s to 2 min 02 s: BHARTIARTL CAP4 2m02s (10:35:37 to 10:37:39), KOTAKBANK ORB-PY runner 52 sh 77 s (10:40:29 to 10:41:46), ADANIENT 49 s (10:45:40 to 10:46:29), KALYANKJIL 92 s (10:51:18 to 10:52:50). Recovery adopted three late stops (BHARTIARTL CAP4, ADANIENT, KALYANKJIL) and two late entries (SBIN ORB-PY, KALYANKJIL); the KOTAKBANK runner stop was not adopted (see the new runner-stop bug) but filled at 10:42:39 (+153.40 booked). The 4 'Duplicate order in flight' refusals fired the BUG-042 hold correctly; the BUG-053 messages did not appear. All positions protected at 11:04:52. UNPROVEN HYPOTHESIS (correlation only): a stalled shared HTTP/2 connection to Flattrade: HTTP/2 protocol errors in errors.jsonl at 09:50 (StreamInputs.SEND_DATA, SSL EOF), 10:00:29 (ConnectionTerminated) and 10:30:36 (pseudo-header in trailer) preceded the stall, and many slow calls ended at the same instant (10:37:39, 10:41:46, 10:46:29, 10:52:50) in about 30 s multiples; not verified against the transport. Cause class: BUG-007 cause (B) again: a quote stall of up to 130 s cannot be covered by a 20 s order timeout."
       ],
       "root_cause": "Two separate causes. (A) 2026-10-30: sandbox fills serialised under ExecutionEngine._position_lock (fixed by the 20 s order_timeout; verified 11-02, 11-03). (B) 2026-11-04: the Flattrade GetQuotes call inside sandbox place_order hangs. Of 61 slow place_order calls the price stage was 99% of the time in every one (max 353,913 of 354,210 ms), execute under 600 ms. The shared HTTP client waits up to 120 s per call (utils/httpx_client.py REQUEST_TIMEOUT_SECONDS) and broker/flattrade/api/data.py:167 retries once, which fits 354 s. The Flattrade limiter's own latency_max reached 744 s from about 12:00 and 120 of 372 summaries show max over 20 s; the critical lane waited at most 32.5 s, so it is not our limiter queue. 20 s order_timeout cannot cover this. Mitigation options that change execution semantics and need owner approval: a short timeout with no retry for quote reads made inside place_order, or pricing a sandbox MARKET exit from the engine's own last tick.",
       "fix": "signal_engine: placeorder uses api.order_timeout 20 s (other calls stay 5 s), covering the measured burst; genuine timeouts still reconcile and watch for late fills. Test: test_order_timeout.py. The sandbox lock itself is not changed: b6887f319 logs the time inside the lock per fill, needed before narrowing it.",
-      "fix_commit": "825caca1c",
+      "fix_commit": "a9c1278a7ed3ab63cb82f68a76f122c4bdbd750f",
       "verification": "2026-11-02 and 2026-11-03 (Phase B review): the same metric before and after. 10-30: 10 sandbox place_order calls over 5 s and 12 'Timeout sending order'. 11-02: 10 calls over 5 s (max 12.5 s) and 0 timeouts; 11-03: 2 calls over 5 s (max 11.7 s) and 0 timeouts. All 12 were traced in the engine log: each got an order id and a fill, none EXIT UNCERTAIN, none >20 s. Bursts: 11-02 10:20:50-52 three exits at 5.7/6.4/7.6 s all booked; cycles with 4+ submitted: 11-02 09:50 (5), 11-03 09:45 (5), 09:50 (5), 09:55 (4). Fix commit 825caca1c (10-31 22:53) predates both engine starts (11-02 08:52, 11-03 08:51).",
       "sources": [
         "signal_engine/reports/execution-health-2026-10-29.md",
@@ -716,7 +807,9 @@
         "signal_engine/reports/execution-health-2026-11-19.md",
         "signal_engine/reports/execution-health-2026-11-20.md",
         "signal_engine/reports/execution-health-2026-11-23.md",
-        "signal_engine/reports/execution-health-2026-11-25.md"
+        "signal_engine/reports/execution-health-2026-11-25.md",
+        "signal_engine/data/runner_state.db",
+        "signal_engine/reports/execution-health-2026-12-03.md"
       ],
       "history": [
         {
@@ -813,10 +906,40 @@
           "at": "2026-11-25T15:47:49+05:30",
           "status": "open",
           "note": "seen on 2026-11-25"
+        },
+        {
+          "at": "2026-12-02T20:41:42+05:30",
+          "status": "open",
+          "note": "seen on 2026-12-02"
+        },
+        {
+          "at": "2026-12-03T11:59:56+05:30",
+          "status": "open",
+          "note": "2026-12-03 EXIT UNCERTAIN trace (read-only): 7 alerts (11 CRITICAL lines: 7 EXIT UNCERTAIN plus 4 'completed at the broker' follow-ups) at 10:01-10:01:20 and 10:06:01-02 were ordinary sandbox fill and status timing at the 10:00 and 10:05 candle boundaries (pipeline cycles 62-78 s, fills waiting up to 4.7 s on the sandbox lock, exit send-to-fill 6-11 s). Every exit filled 1-9 s before the alert, every position closed at its own fill, every stop was cancelled before the exit was sent (designed sequence), no duplicate, late or unintended order. Positions had no working stop for about 9-18 s while the exit order was working. Alert frequency is normal (7 on 12-03; 16 and 23 on 11-26 and 12-02). The CRITICAL level is a false alarm when the status is read before the fill lands on a shared symbol; behaviour left unchanged by owner decision. Related: BUG-053 (engine P&L booked from the portfolio delta on the same legs)."
+        },
+        {
+          "at": "2026-12-03T15:47:11+05:30",
+          "status": "open",
+          "note": "seen on 2026-12-03"
+        },
+        {
+          "at": "2026-12-04T11:19:43+05:30",
+          "status": "open",
+          "note": "seen on 2026-12-04"
+        },
+        {
+          "at": "2026-12-06T11:30:54+05:30",
+          "status": "open",
+          "note": "fix_commit changed"
+        },
+        {
+          "at": "2026-12-06T11:30:54+05:30",
+          "status": "open",
+          "note": "Partial fix committed as a9c1278a7ed3ab63cb82f68a76f122c4bdbd750f (2026-12-04): sandbox SL/SL-M orders with a strategy tag check their trigger on the live feed tick (at most 5 s old) instead of a REST quote under the position lock, when this process's feed is alive. Stays open: remaining limitations: effective only on the dev server (gunicorn/Docker keep the REST path: see BUG-062); lost-subscription gap; quiet-symbol crossed stop rests; the MARKET entry stalls are not addressed (2 of the 6 timeouts on 2026-12-04). Not verified: verify when a tagged stop is placed with no REST quote and no protection gap over 30 s while the feed is alive."
         }
       ],
       "created_at": "2026-10-31T14:15:22+05:30",
-      "updated_at": "2026-11-25T15:47:49+05:30",
+      "updated_at": "2026-12-06T11:30:54+05:30",
       "plain": "When several orders went out together after a 5-minute candle, the sandbox filled them one at a time. Orders that took over 5 seconds looked failed to the engine, which caused the record-keeping problems above."
     },
     {
@@ -876,10 +999,15 @@
           "at": "2026-11-23T15:45:59+05:30",
           "status": "open",
           "note": "seen on 2026-11-23"
+        },
+        {
+          "at": "2026-12-01T23:05:54+05:30",
+          "status": "open",
+          "note": "Unchanged: frozen strategy, TUNING-IDEA; wontfix is an owner decision."
         }
       ],
       "created_at": "2026-10-31T14:15:24+05:30",
-      "updated_at": "2026-11-23T15:45:59+05:30",
+      "updated_at": "2026-12-01T23:05:54+05:30",
       "plain": "EVWAP-EARLY-PY trades so often that brokerage and taxes cost more than it earns before costs. It is frozen for observation, so this is noted, not changed."
     },
     {
@@ -1307,10 +1435,35 @@
           "at": "2026-11-30T15:44:48+05:30",
           "status": "fixed",
           "note": "[eod-cron-2026-11-30] 2026-11-30: not exercised. open-day and liveness phases exited 0 (jobs-2026-11-30.md). I did not check for a health status of warn."
+        },
+        {
+          "at": "2026-12-01T15:45:33+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-01] 2026-12-01: not checked. I read no open-day or liveness report content."
+        },
+        {
+          "at": "2026-12-01T23:05:54+05:30",
+          "status": "fixed",
+          "note": "NOT-EXERCISED: open-day reports show OpenAlgo health pass every day, but health.db has warn samples daily; the warn branch was never reached at 09:12/09:27. Needs a readiness run while health is warn; expected AMBER not FAIL."
+        },
+        {
+          "at": "2026-12-02T15:44:24+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-02] 2026-12-02: not exercised. open-day ran 09:12:01-09:12:08 exit 0 and liveness 09:27 exit 0 (open-day and liveness status files)."
+        },
+        {
+          "at": "2026-12-03T15:47:11+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-03] 2026-12-03: not exercised. open-day reported OpenAlgo health status=pass, so the warn path did not occur."
+        },
+        {
+          "at": "2026-12-04T16:02:18+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-04] 2026-12-04: not exercised. The open-day readiness check ran at 09:12:01-09:12:08 with exit 0 and the jobs report is GREEN; I did not see the OpenAlgo health status. I did not check whether it was warn."
         }
       ],
       "created_at": "2026-11-04T13:52:33+05:30",
-      "updated_at": "2026-11-30T15:44:48+05:30"
+      "updated_at": "2026-12-04T16:02:18+05:30"
     },
     {
       "id": "BUG-015",
@@ -1318,7 +1471,7 @@
       "plain": "Every automatic morning login logs two false errors after the symbols load correctly. They make the end-of-day report show a FAIL for application errors every day, and they hide any real error. No trade was affected.",
       "kind": "BUG",
       "severity": "LOW",
-      "status": "fixed",
+      "status": "verified",
       "area": "openalgo-core",
       "strategies": [],
       "first_seen": "2026-11-03",
@@ -1335,7 +1488,7 @@
       "root_cause": "The scheduler 'startup' is a short-lived CLI process. It imports extensions.socketio, a SerializedSocketIO that was never bound to a Flask app (socketio.init_app is only called in app.py:180), so socketio.server is None and emit() raises AttributeError. database/master_contract_cache_hook.py:55 emits unguarded after the cache load has succeeded; the except block at line 86 emits again unguarded, so the second exception escapes load_symbols_to_cache, is caught at hook_into_master_contract_download line 119, and skips the Python strategy restore that follows (lines 106-114). Not an init race or shutdown race: deterministic for every download run from the scheduler process. Same defect class as the 2026-09-29 Flattrade failure, fixed in signal_engine/scripts/openalgoscheduler.py _detach_serverless_socketio (commit 1507b167a) for broker.<name>.database.master_contract_db only, which guards with 'if socketio'. The cache hook imports the same object and was missed. Note the hook has no 'if socketio' guard, so setting its module attribute to None would raise the same error. The fix lives in OpenAlgo core (needs owner approval and a line in docs/strategy-pnl-fork-modification.md) or in a scheduler-side stub with a no-op emit().",
       "fix": "database/master_contract_cache_hook.py (core, uncommitted): _notify_browser skips the cache_loaded emit when socketio.server is None and swallows any other emit failure with logger.exception, at all three emit sites; hook_into_master_contract_download no longer starts the Python strategy restore from a process with no Socket.IO server. Why that last part: with the false error gone the restore would now import blueprints.python_strategy inside the short-lived scheduler CLI, which starts a second APScheduler and could launch strategy processes there; before the fix the restore never ran there, so this keeps that behaviour and the question stays a separate decision. In the app (server bound) browser notifications are unchanged and a failed emit cannot block the restore. Tests: test/test_master_contract_cache_hook_socketio.py 7, test_gthread_core_mode_and_cache_routes + test_gthread_integration 20, session/cache tests 12. Line added to docs/strategy-pnl-fork-modification.md. Full gthread suite run (see report).",
       "fix_commit": "5cf355a28",
-      "verification": "",
+      "verification": "Commit 5cf355a28 of 2026-11-04 22:06 is on the branch (the 'uncommitted' wording in the fix text is stale). The 2026-12-01 08:30 auto-login (log/openalgo_2026-12-01.log:613-620) loaded 168451 symbols, logged 'Python strategy restore skipped: no Socket.IO server in this process' and 'Auto-login successful'. Zero 'Error loading symbols to cache' or 'has no attribute emit' errors in log/openalgo_* from 11-20 to 12-01, against 36 of 57 loads in the old window.",
       "sources": [
         "signal_engine/reports/eod-2026-11-03.md",
         "signal_engine/reports/open-day-2026-11-04.md",
@@ -1426,10 +1579,20 @@
           "at": "2026-11-30T15:44:48+05:30",
           "status": "fixed",
           "note": "[eod-cron-2026-11-30] 2026-11-30: not exercised or not checked. I did not look for the scheduler auto-login cache-notification error. jobs-2026-11-30.md is all green."
+        },
+        {
+          "at": "2026-12-01T15:45:33+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-01] 2026-12-01: not checked. I looked for no master-contract download error; the errors report lists no such cache-notification signature."
+        },
+        {
+          "at": "2026-12-01T23:05:50+05:30",
+          "status": "verified",
+          "note": "fixed -> verified; verification changed"
         }
       ],
       "created_at": "2026-11-04T13:54:30+05:30",
-      "updated_at": "2026-11-30T15:44:48+05:30"
+      "updated_at": "2026-12-01T23:05:50+05:30"
     },
     {
       "id": "BUG-016",
@@ -1437,7 +1600,7 @@
       "plain": "The automatic end-of-day review leaves out parts of the report it is meant to include, and does not record whether the fixed bugs held. It ends within a minute when it has about fourteen.",
       "kind": "BUG",
       "severity": "LOW",
-      "status": "fixed",
+      "status": "verified",
       "area": "ops",
       "strategies": [],
       "first_seen": "2026-11-03",
@@ -1452,7 +1615,7 @@
       "root_cause": "Four causes, none of them data: (1) The prompt in eod_claude_review.sh names bug-tracker/SKILL.md only for the output block format, and the one-note-per-fixed-bug rule lives only in that skill's unattended section, so a run that does not open it never sees the rule; the close-day skill refers to it only indirectly. (2) Sections 4 (week to date) and 9 (tomorrow) are written as optional under 'if short, finish sections 1-3 first'. (3) 'Hard time budget' gives no clock time or remaining time, so the model stops early on its own judgment. (4) The claude call has no --model, so the model followed whatever the CLI resolved: Haiku on 10-31 17:36, 11-02 and 11-03 although ~/.claude/settings.json says sonnet; why is not established. The data for sections 4 and 9 exists (EOD reports per day, market_holidays).",
       "fix": "signal_engine/analysis/eod_claude_review.sh (uncommitted): P1 --model sonnet; P2 prompt now (1) runs 'bugs list --all', reads the bug-tracker 'Unattended runs' section and runs date first, (2) makes every skill section required (an unavailable section must be kept with what is missing), (3) requires one note per fixed bug, (4) gives clock times: stop investigating at 15:55, hard end 15:58 (a re-run of an earlier day gets 20 minutes, matching close_day.sh). Telegram, tracker application and report format unchanged. Scratch test (copy, output to ~/.hermes/cache/scratch/p1p2, apply replaced by inspection) on 2026-11-03: Sonnet, 15 tool calls, 12 min 21 s, finished before its stop time, notes for all 4 fixed bugs, sections 4 and 9 present. Live 15:36 cron run on 2026-11-04 used the new script: 97 s, notes for BUG-001/003/004/013, two new entries (BUG-017, BUG-018).",
       "fix_commit": "023f665ac",
-      "verification": "",
+      "verification": "The 2026-12-01 15:44 cron review (signal_engine/reports/eod-2026-12-01-claude-review.md lines 103-114) wrote 12 note actions for the 12 fixed bugs and included sections 4 and 9, exit 0 at 15:45 (eod_claude_cron.log:96); 11-27 and 11-30 reviews are the same. Sections 6, 8 and 9 are still partly cut short by the time limit, which is a separate matter.",
       "sources": [
         "signal_engine/analysis/eod_claude_review.sh",
         "signal_engine/reports/eod-2026-11-03-claude-review.md"
@@ -1542,10 +1705,20 @@
           "at": "2026-11-30T15:44:48+05:30",
           "status": "fixed",
           "note": "[eod-cron-2026-11-30] 2026-11-30: this unattended review wrote notes for the fixed bugs. Sections 4, 6, 8 and 9 are partly missing because of time and are marked unavailable. Held for the fixed-bug notes, not for the missing section content."
+        },
+        {
+          "at": "2026-12-01T15:45:33+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-01] 2026-12-01: this run follows the fixed-bug note, week-to-date and tomorrow sections. Section 9 and the risk section are partly incomplete because of the time limit."
+        },
+        {
+          "at": "2026-12-01T23:05:51+05:30",
+          "status": "verified",
+          "note": "fixed -> verified; verification changed"
         }
       ],
       "created_at": "2026-11-04T15:27:26+05:30",
-      "updated_at": "2026-11-30T15:44:48+05:30"
+      "updated_at": "2026-12-01T23:05:51+05:30"
     },
     {
       "id": "BUG-017",
@@ -1874,10 +2047,15 @@
           "at": "2026-11-16T17:56:10+05:30",
           "status": "open",
           "note": "2026-11-16: the claude CLI sign-in is warned to end between 2026-11-17 and 2026-11-20 (reports/review-attempts/2026-11-16-154341.err: 'this sign-in ends between 2026-11-17 and 2026-11-20'), so the unattended close-day review will fail unless the owner runs 'claude auth login' or 'claude setup-token'."
+        },
+        {
+          "at": "2026-12-01T23:05:54+05:30",
+          "status": "open",
+          "note": "Recurrences not recorded: close-day backfill and jobs exit 1 on 2026-11-17, review exit 1 on 2026-11-19 (eod_claude_cron.log: 'EOD Claude review 2026-11-19 (exit 1)'); clean on every close-day from 11-20 to 12-01; claude CLI sign-in expiry cause not evidenced."
         }
       ],
       "created_at": "2026-11-12T15:43:40+05:30",
-      "updated_at": "2026-11-16T17:56:10+05:30"
+      "updated_at": "2026-12-01T23:05:54+05:30"
     },
     {
       "id": "BUG-021",
@@ -1885,7 +2063,7 @@
       "plain": "The scanner's first scan failed or is missing.",
       "kind": "EXECUTION",
       "severity": "MEDIUM",
-      "status": "open",
+      "status": "verified",
       "area": "ops",
       "strategies": [],
       "first_seen": "2026-11-12",
@@ -1902,9 +2080,9 @@
         "Recorded automatically: After the open checkpoint on 2026-11-18 at 09:34:37; BreakingTrade first scan: no 09:2x poll logged"
       ],
       "root_cause": "The market_profile TPO Pos field shows relative-to-open text (for example 'N TPO above open , up', 'N TPO below open , down', 'N TPO above open And M TPO below open') from about 09:15 to 09:45, and value-area wording from about 09:46. This is expected intraday behaviour of the same field, seen daily since at least 2026-09-07. It is not a new vendor format break. The canary added on 2026-11-11 (check_populated on tpo_pos) turned it into a rejection of the early polls. None of 40 sampled early rows in data/breakingtrade_debug/format_market_profile_api.json match a value-area class, so tpo_pos parsed empty and SnapshotFormatError ['tpo_pos'] was raised. The vendor legend is not documented publicly. It is to be read at the next permitted sign-in. Questions: is the relative-to-open wording shown only before a value area exists; when exactly does it switch; did the meanings of In VA / Near VA Hi/Lo / Above-Below VA / N TPO up High change since 2026-11-10; what does 'N TPO above open And M TPO below open' count.",
-      "fix": "Commit eb9629934 (breakingtrade: accept early polls without tpo_pos and disable only the scans that need it), in HEAD of feature/optimize-signal-engine-v2.0.2.1; first live session 2026-11-16 showed '9 scans re-enabled' at 09:50 and no SnapshotFormatError",
+      "fix": "eb9629934 canary/early-session text fix, already on branch",
       "fix_commit": "eb9629934",
-      "verification": "",
+      "verification": "Commit eb9629934 is in HEAD (merge-base --is-ancestor). BreakingTrade first poll logged 'poll 09:20 ok' on every session 2026-11-19, 11-20, 11-23, 11-25, 11-26, 11-27, 11-30 and 12-01 (8 sessions; 11-24 also ok), after the 11-18 failure (early-session market_profile text rejected by the canary check). Quoted: signal_engine/logs/breakingtrade_poller.log:30: '2026-12-01 09:20:43 | INFO    | poll 09:20 ok in 30s (volume=False, source={'market_profile': 'browser'})'; signal_engine/logs/breakingtrade_poller.2026-11-23_10-00-20_713728.log:264: '2026-11-30 09:20:34 | INFO    | poll 09:20 ok in 30s (volume=False, source={'market_profile': 'browser'})'; same file:169 (11-26 09:20:36) and :217 (11-27 09:20:41).",
       "sources": [
         "workflow-finding:liveness:liveness:breakingtrade first scan",
         "signal_engine/reports/liveness-2026-11-12.md",
@@ -1956,10 +2134,25 @@
           "at": "2026-11-18T09:34:43+05:30",
           "status": "open",
           "note": "seen on 2026-11-18: recurrence after being fixed, reopened automatically"
+        },
+        {
+          "at": "2026-12-01T23:05:51+05:30",
+          "status": "in_progress",
+          "note": "open -> in_progress: Fix eb9629934 (canary/early-session text fix) is already on the branch; recording lifecycle before fixed/verified."
+        },
+        {
+          "at": "2026-12-01T23:05:51+05:30",
+          "status": "fixed",
+          "note": "in_progress -> fixed; fix changed"
+        },
+        {
+          "at": "2026-12-01T23:05:51+05:30",
+          "status": "verified",
+          "note": "fixed -> verified; verification changed"
         }
       ],
       "created_at": "2026-11-12T15:43:40+05:30",
-      "updated_at": "2026-11-18T09:34:43+05:30"
+      "updated_at": "2026-12-01T23:05:51+05:30"
     },
     {
       "id": "BUG-022",
@@ -2019,7 +2212,7 @@
       "plain": "The engine's first check after the open was late or missing.",
       "kind": "EXECUTION",
       "severity": "MEDIUM",
-      "status": "open",
+      "status": "in_progress",
       "area": "ops",
       "strategies": [],
       "first_seen": "2026-11-13",
@@ -2033,8 +2226,8 @@
         "Recorded automatically: After the open checkpoint on 2026-11-13 at 09:27:01; first runner cycle: pipeline cycle 09:25: evaluated 0, fires 0, submitted 0, skipped 40, late 0 in 7.79s",
         "Recorded automatically: After the open checkpoint on 2026-11-18 at 09:34:37; first runner cycle: no 'pipeline cycle' line 09:20-09:40"
       ],
-      "root_cause": "",
-      "fix": "",
+      "root_cause": "_first_cycle in signal_engine/ops/readiness.py warned on any non-zero 'skipped' count. The cycle summary's skipped also holds normal rule refusals of a fire (SL distance below minimum, entry window, price band) that happen after the symbol was evaluated. On 2026-11-27 and 11-30 evaluated 40, fires 1-2, skipped 1 (rule skip) gave a false WARN. Real faults (11-13 evaluated 0 skipped 40; 11-18 no cycle line) were already FAIL.",
+      "fix": "Warn on late>0, skipped>fires, or a fault line (warm-up failed, bar late, evaluate/submit error) in the window; skipped<=fires with no fault line is OK. Ambiguous cases stay WARN. Uncommitted in worktree.",
       "fix_commit": "",
       "verification": "",
       "sources": [
@@ -2052,10 +2245,20 @@
           "at": "2026-11-18T09:34:43+05:30",
           "status": "open",
           "note": "seen on 2026-11-18"
+        },
+        {
+          "at": "2026-12-01T23:05:45+05:30",
+          "status": "open",
+          "note": "fix changed"
+        },
+        {
+          "at": "2026-12-01T23:05:45+05:30",
+          "status": "in_progress",
+          "note": "open -> in_progress: fix in worktree /home/anand/github/openalgo-triage-BUG-023 branch triage/BUG-023 (uncommitted), patch ~/.hermes/skills/bug-triage-and-resolution/state/patches/2026-12-01/BUG-023.patch; tests: test_ops_phases + readiness/ops neighbours 160 passed, ruff check clean"
         }
       ],
       "created_at": "2026-11-13T15:45:36+05:30",
-      "updated_at": "2026-11-18T09:34:43+05:30"
+      "updated_at": "2026-12-01T23:05:45+05:30"
     },
     {
       "id": "BUG-024",
@@ -2266,10 +2469,35 @@
           "at": "2026-11-30T15:44:48+05:30",
           "status": "fixed",
           "note": "[eod-cron-2026-11-30] 2026-11-30: warm-up ran at 08:31 and finished 40 ok, 0 failed and 24 ok, 0 failed (signal_engine_analyze_2026-11-30.log). Stale-session retry path not exercised. Held."
+        },
+        {
+          "at": "2026-12-01T15:45:33+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-01] 2026-12-01: not exercised. EVWAP-EARLY-PY dispatched entries from 09:35 (e.g. HDFCBANK 09:45), so runners were up; I saw no warm-up failure in the reviewed reports."
+        },
+        {
+          "at": "2026-12-01T23:05:53+05:30",
+          "status": "fixed",
+          "note": "NOT-EXERCISED (warm-up clean 11-26, 11-27, 11-30); would be proven by 'NOT started ... retrying every 300 s' followed by a late runner start."
+        },
+        {
+          "at": "2026-12-02T15:44:24+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-02] 2026-12-02: not exercised. Runner warm-up at 08:31 finished 40 ok, 0 failed and 24 ok, 0 failed (signal_engine_analyze log), so no stale-session retry was needed."
+        },
+        {
+          "at": "2026-12-03T15:47:11+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-03] 2026-12-03: not exercised. Warm-up at 08:31 finished 40 ok, 0 failed and 24 ok, 0 failed (analyze log lines 11, 28-30)."
+        },
+        {
+          "at": "2026-12-04T16:02:18+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-04] 2026-12-04: not exercised. Runner warm-up finished at 08:31:44-50 with 0 failed on all four runners; no stale-session warm-up failure, so no intraday retry needed."
         }
       ],
       "created_at": "2026-11-15T23:27:44+05:30",
-      "updated_at": "2026-11-30T15:44:48+05:30"
+      "updated_at": "2026-12-04T16:02:18+05:30"
     },
     {
       "id": "BUG-026",
@@ -2416,10 +2644,35 @@
           "at": "2026-11-30T15:44:48+05:30",
           "status": "fixed",
           "note": "[eod-cron-2026-11-30] 2026-11-30: BreakingTrade scanner emitted 7 signals (eod report), so sign-in worked. I did not check for an 'Already signed in' lockout. No lockout seen."
+        },
+        {
+          "at": "2026-12-01T15:45:33+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-01] 2026-12-01: not exercised. eod.md shows 25/25 BreakingTrade alerts delivered and scanner signals from 11:01; I saw no sign-in lockout."
+        },
+        {
+          "at": "2026-12-01T23:05:53+05:30",
+          "status": "fixed",
+          "note": "NOT-EXERCISED: would be proven by a 3rd sign-in, a signed_out observation >=30 min later, then a 4th sign-in with the session-state line. The poller log for 12-01 was not read."
+        },
+        {
+          "at": "2026-12-02T15:44:24+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-02] 2026-12-02: not checked. The scanner posted one signal (PNBHOUSING, delivered 2 of 2); I did not look for a sign-in lockout."
+        },
+        {
+          "at": "2026-12-03T15:47:11+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-03] 2026-12-03: no lockout seen. breakingtrade_poller.log has no 'Already signed in' line dated 2026-12-03; it does have 'stale data' poll skips (09:45, 10:05, 12:01)."
+        },
+        {
+          "at": "2026-12-04T16:02:18+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-04] 2026-12-04: not exercised as far as seen. BreakingTrade alerts delivered 25/25 and the Telegram session was authorized; no sign-in lockout seen. I did not grep the poller log for 'Already signed in'."
         }
       ],
       "created_at": "2026-11-15T23:27:44+05:30",
-      "updated_at": "2026-11-30T15:44:48+05:30"
+      "updated_at": "2026-12-04T16:02:18+05:30"
     },
     {
       "id": "BUG-028",
@@ -2427,7 +2680,7 @@
       "plain": "After a restart the strategy could not read its history for one cycle because another process held the database, then recovered by itself.",
       "kind": "BUG",
       "severity": "LOW",
-      "status": "fixed",
+      "status": "verified",
       "owner": "",
       "area": "signal_engine",
       "strategies": [
@@ -2446,7 +2699,7 @@
       "fix": "Retry on 'Could not set lock' in backtest/data.py _connect_ro (5 tries, 1-4 s), merged as 6ad1b462bf on feature/optimize-signal-engine-v2.0.2.1; takes effect after the next engine restart",
       "fix_commit": "6ad1b462bf",
       "fix_explanation": "historify.duckdb allows one writer or several readers, not both. OpenAlgo opens it read-write and the engine read-only with no retry, so a read at the wrong moment failed with Could not set lock (EVWAP-EARLY-PY warm-up, 2026-11-13 10:15:22). The engine read-only connect now retries 5 times (1, 2, 3, 4 s) on that error only; other errors raise at once. Tests: test_backtest_data_lock.py 4 passed (3 fail on the old code with the real lock error); with neighbours 26 passed. Merged as 6ad1b462b. Pre-restart evidence only; production proof = a retry log line followed by a successful read.",
-      "verification": "Test evidence only, NOT production-verified: test_backtest_data_lock.py 4 passed (3 fail on old code); with neighbours 26 passed. Production proof pending: a retry log line followed by a successful read.",
+      "verification": "2026-12-01 15:43:56-57 (signal_engine/logs/ops_cron.log:572-573) historify.duckdb locked by another process; retry 1/4 in 1s and retry 2/4 in 2s; the value-areas job then completed GREEN with 212 rows (value-areas-2026-12-01.md). Code committed 2026-11-16 18:28 (6ad1b462bf). No explicit success line after retry 2/4; success inferred from the job completing.",
       "sources": [
         "signal_engine_analyze_2026-11-13.log"
       ],
@@ -2530,10 +2783,20 @@
           "at": "2026-11-30T15:44:48+05:30",
           "status": "fixed",
           "note": "[eod-cron-2026-11-30] 2026-11-30: not exercised. No DuckDB lock or restart at warm-up. The 08:31 warm-up finished with 0 failed."
+        },
+        {
+          "at": "2026-12-01T15:45:33+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-01] 2026-12-01: not exercised. No DuckDB lock or warm-up failure appears in the errors report, and the engine had no 10:15-style restart."
+        },
+        {
+          "at": "2026-12-01T23:05:50+05:30",
+          "status": "verified",
+          "note": "fixed -> verified; verification changed"
         }
       ],
       "created_at": "2026-11-15T23:27:44+05:30",
-      "updated_at": "2026-11-30T15:44:48+05:30"
+      "updated_at": "2026-12-01T23:05:50+05:30"
     },
     {
       "id": "BUG-029",
@@ -2541,9 +2804,9 @@
       "plain": "When the broker rejects the morning login because this PC is on a different network, nobody is told until the 09:12 check; an alert at the moment of the first rejection would let you fix the allow-list before the market opens.",
       "kind": "EXECUTION",
       "severity": "LOW",
-      "status": "in_progress",
+      "status": "open",
       "owner": "",
-      "area": "openalgo-core",
+      "area": "signal_engine",
       "strategies": [],
       "first_seen": "2026-11-16",
       "last_seen": "2026-11-16",
@@ -2554,9 +2817,9 @@
       "evidence": [
         "related: BUG-024. log/openalgo_2026-11-06.log 09:44:38 and log/openalgo_2026-11-09.log 09:53:08 INVALID_IP from the Flattrade token exchange; BUG-024 root cause; the signal_engine side alert merged as 41877ef42 covers only the engine broker-auth check"
       ],
-      "root_cause": "The INVALID_IP error is raised in OpenAlgo openalgoscheduler auto-login / Flattrade auth_api, outside signal_engine; no hook calls signal_engine/ops/ipalert.py. Needs owner approval for a core change and a line in docs/strategy-pnl-fork-modification.md.",
-      "fix": "",
-      "fix_commit": "",
+      "root_cause": "The INVALID_IP error comes from the Flattrade token exchange (core broker/flattrade auth_api), but the only login code signal_engine controls is signal_engine/scripts/openalgoscheduler.py::_totp_session_token. Nothing alerts at the first rejection after 2603f9c77; the 09:12 check logs it (ops/ipalert.py).",
+      "fix": "Commit d22754e3b (already on branch, ancestor of HEAD; the 4 files). Patch 2026-11-17/BUG-029.patch is superseded.",
+      "fix_commit": "d22754e3b",
       "fix_explanation": "",
       "verification": "",
       "sources": [],
@@ -2575,10 +2838,30 @@
           "at": "2026-11-17T01:10:56+05:30",
           "status": "in_progress",
           "note": "Independent security review: APPROVE WITH FIXES, no must-fix; doc category, dedupe wording and test name corrected in the amended commit 75b0ce795 on triage/BUG-029; signal_engine-only change (no OpenAlgo core package touched); awaiting owner merge approval"
+        },
+        {
+          "at": "2026-12-01T23:05:52+05:30",
+          "status": "fixed",
+          "note": "in_progress -> fixed; fix changed; fix_commit changed"
+        },
+        {
+          "at": "2026-12-01T23:05:52+05:30",
+          "status": "fixed",
+          "note": "NOT VERIFIED: the INVALID_IP alert path has not been exercised. A Flattrade INVALID_IP at auto-login producing the alert would prove it."
+        },
+        {
+          "at": "2026-12-01T23:05:52+05:30",
+          "status": "fixed",
+          "note": "Scope: the tracker calls this OpenAlgo core, but the already-merged commit d22754e3b touched signal_engine files plus one doc per discovery. Owner should confirm the scope."
+        },
+        {
+          "at": "2026-12-01T23:30:24+05:30",
+          "status": "open",
+          "note": "fixed -> open: Reopened 2026-12-01: d22754e3b (2026-11-17) added a Telegram INVALID_IP alert at the scheduler login (signal_engine only, no core file; matches BUG-029.patch). Commit 2603f9c77 (2026-11-25) deliberately removed outgoing Telegram, deleting signal_engine/ops/loginalert.py, its call in openalgoscheduler.py and test/test_login_invalid_ip_alert.py. At HEAD no alert exists at the first rejection; only the 09:12 readiness check logs INVALID_IP (ops/ipalert.py). Telegram is NOT to be restored. Replacement requirement to evaluate: a log-only INVALID_IP alert (ERROR line plus a /logs/workflow finding) at signal_engine/scripts/openalgoscheduler.py::_totp_session_token. docs/strategy-pnl-fork-modification.md:504-513 is stale. Verify by: INVALID_IP at the scheduler login producing the log-only alert, with a test feeding INVALID_IP into _totp_session_token."
         }
       ],
       "created_at": "2026-11-16T23:35:15+05:30",
-      "updated_at": "2026-11-17T01:10:56+05:30"
+      "updated_at": "2026-12-01T23:30:24+05:30"
     },
     {
       "id": "BUG-030",
@@ -2586,7 +2869,7 @@
       "plain": "The backfill step did not finish cleanly.",
       "kind": "EXECUTION",
       "severity": "MEDIUM",
-      "status": "in_progress",
+      "status": "verified",
       "owner": "",
       "area": "ops",
       "strategies": [],
@@ -2600,10 +2883,10 @@
         "Recorded automatically: Close checkpoint on 2026-11-17 at 15:36:05; backfill: step backfill exited with 1 at 15:36:05"
       ],
       "root_cause": "",
-      "fix": "",
-      "fix_commit": "",
+      "fix": "Commit 6d4ea21bd and merge 75901f92e (both ancestors of HEAD). Tracker worktree/branch/patch notes are stale because the changes are merged.",
+      "fix_commit": "6d4ea21bd",
       "fix_explanation": "",
-      "verification": "",
+      "verification": "2026-12-01 close-day: signal_engine/logs/backfill_cron.log:16664 '[2026-12-01 15:38:35,021] WARNING in backfill: historify.duckdb write locked for PNB (attempt 1/5); retrying in 2s'; the backfill run then finished (PNB present in the coverage table at lines 16825 and 17044) and signal_engine/reports/close-day-2026-12-01-run.json records step backfill started 15:36:03, ended 15:43:46, exit 0. No explicit 'retry succeeded' line was found; success rests on the exit code and PNB data. Tracker worktree/branch/patch notes are stale because the changes are merged.",
       "sources": [
         "workflow-finding:close-day:step:backfill"
       ],
@@ -2622,10 +2905,20 @@
           "at": "2026-11-18T19:51:04+05:30",
           "status": "in_progress",
           "note": "open -> in_progress: Fix uncommitted in worktree /home/anand/github/openalgo-triage-backfill-lock (branch triage/backfill-lock), patch ~/.hermes/skills/bug-triage-and-resolution/state/patches/2026-11-18/backfill-lock.patch: bounded retry (5 attempts, sleeps 2/4/8/16 s) on 'Could not set lock' in backtest/backfill.py only; 5 new tests plus 78 neighbouring tests pass; lock holder still unproven; awaiting owner commit and merge; takes effect at the next close-day backfill"
+        },
+        {
+          "at": "2026-12-01T23:05:51+05:30",
+          "status": "fixed",
+          "note": "in_progress -> fixed; fix changed; fix_commit changed"
+        },
+        {
+          "at": "2026-12-01T23:05:51+05:30",
+          "status": "verified",
+          "note": "fixed -> verified; verification changed"
         }
       ],
       "created_at": "2026-11-17T15:46:45+05:30",
-      "updated_at": "2026-11-18T19:51:04+05:30"
+      "updated_at": "2026-12-01T23:05:51+05:30"
     },
     {
       "id": "BUG-031",
@@ -2660,10 +2953,20 @@
           "at": "2026-11-18T09:12:26+05:30",
           "status": "open",
           "note": "recorded"
+        },
+        {
+          "at": "2026-12-01T23:05:54+05:30",
+          "status": "open",
+          "note": "Single occurrence 11-18 (only app.py up at 09:12; engine restarted 09:42:04); 8 clean sessions at 09:12 since 11-19; no code fix; cause of the 08:30-09:42 gap not found; owner to decide wontfix or verify."
+        },
+        {
+          "at": "2026-12-01T23:30:31+05:30",
+          "status": "open",
+          "note": "2026-12-01 evidence review: the '08:30-09:42 gap' premise is wrong. 11-18 engine log: 08:30:04 scheduled stop, 08:31:39 start, ingest 09:01, last line 09:10:05, silence to 09:35:57 (start with no preceding shutdown line), 09:40:00 graceful shutdown, 09:42:04 final start; openalgoctl status at 09:12:04 'app.py running, signal_engine not running' so the engine died between 09:10 and 09:12 (inferred). Windows task openAlgoAutoStart on 11-18 last result -1073741510 (0xC000013A, Ctrl-C/console close); every other day 11-17 to 12-01 shows 267009 (still running). No supervisor log for 11-18 survives; no startup or supervisor code changed between 11-18 and 11-19. The 8 clean sessions since do NOT narrow the cause and are not verification. Verification criterion: a session where the openAlgoAutoStart task ends with a non-267009 result, or the engine/supervisor dies between 08:30 and 09:12, followed by an observed automatic recovery with the 09:12 check passing. N clean sessions alone do not qualify. Recommended instrumentation: keep the supervisor log per day and log each engine exit with its cause."
         }
       ],
       "created_at": "2026-11-18T09:12:26+05:30",
-      "updated_at": "2026-11-18T09:12:26+05:30"
+      "updated_at": "2026-12-01T23:30:31+05:30"
     },
     {
       "id": "BUG-032",
@@ -2671,7 +2974,7 @@
       "plain": "The engine writes a false warning thousands of times a day when it checks a stop that has not triggered, which hides real warnings.",
       "kind": "BUG",
       "severity": "LOW",
-      "status": "in_progress",
+      "status": "verified",
       "owner": "",
       "area": "signal_engine",
       "strategies": [],
@@ -2685,10 +2988,10 @@
         "2026-11-17 10:15:31 WARNING INDUSINDBK api_client Could not read the fill price for order 26111736914002 after 1 attempts (order never reported complete). Falling back to the signal entry price; 5,154 of 5,187 lines are max_attempts=1 polls (tracker.py _SHARED_STOP_CHECK_S 20 s)"
       ],
       "root_cause": "api_client.py:~437-444 logs WARNING for a pending max_attempts=1 poll and claims a fallback that the poll does not use. A fix is in progress on branch triage/log-noise (worktree /home/anand/github/openalgo-triage-log-noise).",
-      "fix": "",
-      "fix_commit": "",
+      "fix": "Commit 7fb4b3acb (ancestor of HEAD). Tracker worktree/branch/patch notes (triage/log-noise, log-noise.patch) are stale because the change is merged.",
+      "fix_commit": "7fb4b3acb",
       "fix_explanation": "",
-      "verification": "",
+      "verification": "Warning 'Could not read the fill price for order ... ' count: 5187 on 2026-11-17 (5154 were 'after 1 attempts' resting-stop polls). After the fix: 8 lines on 2026-11-30 (signal_engine_analyze_2026-11-30.log) and 14 on 2026-12-01 (signal_engine_analyze_2026-12-01.log); every one reads 'after 3 attempts (order never reported complete)', i.e. a real timeout, and none reads 'after 1 attempts'. Tracker worktree/branch/patch notes are stale because the change is merged.",
       "sources": [],
       "history": [
         {
@@ -2700,10 +3003,20 @@
           "at": "2026-11-18T19:51:04+05:30",
           "status": "in_progress",
           "note": "open -> in_progress: Fix uncommitted in worktree /home/anand/github/openalgo-triage-log-noise (branch triage/log-noise), patch ~/.hermes/skills/bug-triage-and-resolution/state/patches/2026-11-18/log-noise.patch: a pending max_attempts=1 poll logs at DEBUG and returns None as before; any exception or max_attempts>1 timeout still WARNs; 6 new tests plus 50 neighbouring tests pass; awaiting independent review and owner commit; engine restart needed"
+        },
+        {
+          "at": "2026-12-01T23:05:51+05:30",
+          "status": "fixed",
+          "note": "in_progress -> fixed; fix changed; fix_commit changed"
+        },
+        {
+          "at": "2026-12-01T23:05:51+05:30",
+          "status": "verified",
+          "note": "fixed -> verified; verification changed"
         }
       ],
       "created_at": "2026-11-18T19:48:54+05:30",
-      "updated_at": "2026-11-18T19:51:04+05:30"
+      "updated_at": "2026-12-01T23:05:51+05:30"
     },
     {
       "id": "BUG-033",
@@ -2870,10 +3183,35 @@
           "at": "2026-11-30T15:44:48+05:30",
           "status": "fixed",
           "note": "[eod-cron-2026-11-30] 2026-11-30: not exercised. The 14:45 time exit logged closes for ORB and ORB-PY with no missing-quote or late-close lines. I grepped for 'no quote' and 'late close'."
+        },
+        {
+          "at": "2026-12-01T15:45:33+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-01] 2026-12-01: partly exercised. The sandbox auto-cancelled 2 stale ICICIGI MARKET orders ('no valid quote', 13:45:49), and at 14:45:16 the LICI time exit logged 'broker position leaves nothing for this leg to close; no order sent'. The ICICIGI exits were booked TIME (and NO-PROGRESS+TIME). LICI's TIME row exists at 411.65. I did not trace how LICI's exit was filled."
+        },
+        {
+          "at": "2026-12-01T23:05:53+05:30",
+          "status": "fixed",
+          "note": "NOT-EXERCISED for the missing-quote path; 2026-12-01 14:45:16 LICI CRITICAL broker position leaves nothing for this leg to close (tracked 127) is unexplained (analyze log lines 1579-1582), needs a look."
+        },
+        {
+          "at": "2026-12-02T15:44:24+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-02] 2026-12-02: unconfirmed. Stale-price warnings (27, all recovered) occurred while positions were held and all 35 closed (eod). I did not check for a late close booked as the wrong reason."
+        },
+        {
+          "at": "2026-12-03T15:47:11+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-03] 2026-12-03: the no-quote path was not seen. The 14:45 time exit confirmed 4 positions (ETERNAL, LAURUSLABS, both tags) closed on attempt 1 at 14:45:07, labelled TIME in the eod ledger. ADANIENT was missed for a different reason (untracked late fill)."
+        },
+        {
+          "at": "2026-12-04T16:02:18+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-04] 2026-12-04: not confirmed. 16 TIME exits occurred and 69 symbol-cycles were skipped late. I did not check whether any TIME exit had no quote or was labelled wrongly; the report shows TIME exits labelled TIME."
         }
       ],
       "created_at": "2026-11-18T19:48:54+05:30",
-      "updated_at": "2026-11-30T15:44:48+05:30"
+      "updated_at": "2026-12-04T16:02:18+05:30"
     },
     {
       "id": "BUG-035",
@@ -2928,7 +3266,7 @@
       "plain": "Every morning the system writes two false error lines (the token check after the nightly stop, and the first API self-test while contracts are still loading), which inflates the error counts you read.",
       "kind": "BUG",
       "severity": "LOW",
-      "status": "in_progress",
+      "status": "fixed",
       "owner": "",
       "area": "signal_engine",
       "strategies": [],
@@ -2942,8 +3280,8 @@
         "2026-11-17 08:30:01 ERROR Auth verification failed: broker returned empty funds data (expected after the 00:50 scheduled stop revoked the token; 08:30:03 Flattrade login successful); 08:30:28 ERROR OpenAlgo API smoke test FAILED (attempt 1/3) ... rejected API key or unreachable (08:30:41 passed; master contract load finished 08:30:22)"
       ],
       "root_cause": "openalgoscheduler.py verify_broker_auth (~681) and _verify_openalgo_api (~756) log ERROR for states the code then recovers from. Fix uncommitted in worktree /home/anand/github/openalgo-triage-scheduler-log-levels (branch triage/scheduler-log-levels), patch ~/.hermes/skills/bug-triage-and-resolution/state/patches/2026-11-18/scheduler-log-levels.patch: WARNING when a fresh login follows or a retry remains, ERROR for real failures; 5 new tests, 240 tests pass.",
-      "fix": "",
-      "fix_commit": "",
+      "fix": "Commit 583b64a9d 'fix(scheduler): log the expected morning auth and smoke-test failures as warnings' (signal_engine/scripts/openalgoscheduler.py, fresh_login_follows; ancestor of HEAD).",
+      "fix_commit": "583b64a9d",
       "fix_explanation": "",
       "verification": "",
       "sources": [],
@@ -2957,10 +3295,35 @@
           "at": "2026-11-18T19:51:15+05:30",
           "status": "in_progress",
           "note": "open -> in_progress: Fix uncommitted in worktree /home/anand/github/openalgo-triage-scheduler-log-levels (branch triage/scheduler-log-levels), patch ~/.hermes/skills/bug-triage-and-resolution/state/patches/2026-11-18/scheduler-log-levels.patch, awaiting owner commit; takes effect at the next scheduler start"
+        },
+        {
+          "at": "2026-12-01T23:05:52+05:30",
+          "status": "fixed",
+          "note": "in_progress -> fixed; fix changed; fix_commit changed"
+        },
+        {
+          "at": "2026-12-01T23:05:52+05:30",
+          "status": "fixed",
+          "note": "NOT VERIFIED: log/openalgo_2026-12-01.log has zero 'ERROR in openalgoscheduler' lines, but also no scheduler warning for the auth or smoke-test failure (only 'WARNING in auth_db: No valid auth token' at 03:02, 03:20, 08:30), so the changed path was not exercised on 12-01. Needs a morning where verify_broker_auth fails with fresh_login_follows and logs at WARNING."
+        },
+        {
+          "at": "2026-12-02T15:44:24+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-02] 2026-12-02: not checked. I did not review the scheduler's morning log lines."
+        },
+        {
+          "at": "2026-12-03T15:47:11+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-03] 2026-12-03: limited check. A search of openalgo_2026-12-03.log for ERROR lines from python_strategy, scheduler, historify_scheduler, apscheduler and flow_scheduler returned none; I did not identify the two original events individually."
+        },
+        {
+          "at": "2026-12-04T16:02:18+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-04] 2026-12-04: not checked. The logs report lists 36 new error kinds and the scheduler's two morning events were not looked for. I did not read the logs step's detail for them."
         }
       ],
       "created_at": "2026-11-18T19:51:11+05:30",
-      "updated_at": "2026-11-18T19:51:15+05:30"
+      "updated_at": "2026-12-04T16:02:18+05:30"
     },
     {
       "id": "BUG-037",
@@ -2968,7 +3331,7 @@
       "plain": "The NSE surveillance list (ASM/GSM) sometimes cannot be read and the screen falls back to its built-in list, but this is logged as an error, so the daily checks show a false warning.",
       "kind": "DATA",
       "severity": "LOW",
-      "status": "fixed",
+      "status": "verified",
       "owner": "",
       "area": "ops",
       "strategies": [],
@@ -2985,7 +3348,7 @@
       "fix": "ASM/GSM non-JSON reply logged as one warning; fix commit bfa9a584e, merged in 90ca771ed.",
       "fix_commit": "90ca771ed",
       "fix_explanation": "",
-      "verification": "",
+      "verification": "Merge 90ca771ed at 2026-11-23 19:22; the last ASM/GSM ERROR in errors.jsonl is 11-23 19:14:38; from 19:41 the same event logs WARNING 'NSE surveillance list (ASM/GSM) could not be read; the built-in fallback list is used' (log/openalgo_2026-11-30.log.2026-11-30:123, also 11-30 18:29 and 12-01 21:50) with no error or traceback.",
       "sources": [],
       "history": [
         {
@@ -3027,10 +3390,20 @@
           "at": "2026-11-30T15:44:48+05:30",
           "status": "fixed",
           "note": "[eod-cron-2026-11-30] 2026-11-30: not exercised or not checked. logs-2026-11-30.md lists no NSE ASM/GSM error. I did not grep for it directly."
+        },
+        {
+          "at": "2026-12-01T15:45:33+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-01] 2026-12-01: not exercised. The errors report has no NSE ASM/GSM non-JSON signature."
+        },
+        {
+          "at": "2026-12-01T23:05:50+05:30",
+          "status": "verified",
+          "note": "fixed -> verified; verification changed"
         }
       ],
       "created_at": "2026-11-23T16:03:49+05:30",
-      "updated_at": "2026-11-30T15:44:48+05:30"
+      "updated_at": "2026-12-01T23:05:50+05:30"
     },
     {
       "id": "BUG-038",
@@ -3038,7 +3411,7 @@
       "plain": "When several strategies exit together, one strategy's cancel step also removes the other strategies' exit and stop orders, so those exits do not happen on time and the books can show profit for exits that never filled.",
       "kind": "BUG",
       "severity": "HIGH",
-      "status": "fixed",
+      "status": "verified",
       "owner": "",
       "area": "signal_engine",
       "strategies": [],
@@ -3055,7 +3428,7 @@
       "fix": "Merged to feature/optimize-signal-engine-v2.0.2.1 in merge commit b09e5975e75a42719d5a05252b8ff4d497a8fe57 (fix commits bf8e61844, 8fe1d6cbb, 04f5d8320, 91eae8432, c6bb48a91, 4b9c76f4f): time exit cancels only the strategy's own orders by id, ends by 14:54:30, holds uncertain exits.",
       "fix_commit": "b09e5975e75a42719d5a05252b8ff4d497a8fe57",
       "fix_explanation": "",
-      "verification": "",
+      "verification": "2026-12-01 (engine on merged code since 11-26 00:25, restarted 08:31:35): the 14:45 time exits of BREAKINGTRADE, BREAKINGTRADE-RI and EVWAP-EARLY-PY each logged 'cancelling pending orders for strategy=<own>' (signal_engine_analyze_2026-12-01.log lines 1567-1577). openalgo.db analyzer_logs has 0 cancelallorder rows before the 14:55:07 failsafe. sandbox.db shows the only orders cancelled 14:45:02-14:45:07 are those strategies' own SL-M stops (26120149562344, 26120149562567, 26120145037973, 26120135118430). Both ICICIGI exits booked TIME with no lost exits. Cross-strategy protection (another strategy's working order surviving) not tested head-on today; shown 11-25 (ORB-PY ITC stop survived).",
       "sources": [],
       "history": [
         {
@@ -3102,10 +3475,20 @@
           "at": "2026-11-30T15:44:48+05:30",
           "status": "fixed",
           "note": "[eod-cron-2026-11-30] 2026-11-30: path exercised. The 14:45 time exit closed ORB's and ORB-PY's own INDUSINDBK positions and cleared both tracker entries. The eod report still shows INDUSINDBK open at EOD and one unmatched broker fill. I did not confirm whether this is related or what cancelled what. Needs a human check against the tradebook."
+        },
+        {
+          "at": "2026-12-01T15:45:33+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-01] 2026-12-01: exercised and held. 14:45 time exit logged 'cancelling pending orders for strategy=BREAKINGTRADE' and then closed only that strategy's own ICICIGI leg; BREAKINGTRADE-RI did the same, and both legs booked TIME exits (1728.7 / 1728.6, eod.md). I saw no lost exits."
+        },
+        {
+          "at": "2026-12-01T23:05:50+05:30",
+          "status": "verified",
+          "note": "fixed -> verified; verification changed"
         }
       ],
       "created_at": "2026-11-23T19:51:54+05:30",
-      "updated_at": "2026-11-30T15:44:48+05:30"
+      "updated_at": "2026-12-01T23:05:50+05:30"
     },
     {
       "id": "BUG-039",
@@ -3249,10 +3632,35 @@
           "at": "2026-11-30T15:44:48+05:30",
           "status": "fixed",
           "note": "[eod-cron-2026-11-30] 2026-11-30: path exercised. After the 14:35 ORB-PY INDUSINDBK partial exit completed late, the tracker re-placed a stop (log: SL re-placed for INDUSINDBK:ORB-PY id=26113052512353 at 14:35:12). A runner stop 26113052509853 had also been placed at 14:35:09 at 944.9, so two stops may exist for one leg. Not confirmed whether the first was cancelled."
+        },
+        {
+          "at": "2026-12-01T15:45:33+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-01] 2026-12-01: partly exercised. ICICIGI BREAKINGTRADE and BREAKINGTRADE-RI at 13:45:59 logged 'stop cancelled at the broker; the position has no working stop, so a new one will be placed'. I did not verify that a replacement stop was placed. CHOLAFIN had an unprotected window 11:05-11:28 (stop cancelled, exit unconfirmed). Unproven; check the ICICIGI stop in trades.db."
+        },
+        {
+          "at": "2026-12-01T23:05:53+05:30",
+          "status": "fixed",
+          "note": "Partly exercised 2026-12-01: ICICIGI 13:45:59 CRITICAL stop cancelled at broker, SL re-placed 13:46:02 ids 26120149562344 and 26120149562567 (log lines 1508-1516); unprotected about 13 s. Held. Not verified because 11-27 BEL had no re-place line and the 11-30 INDUSINDBK double stop (26113052509853, 26113052512353) is unresolved. Separate exposure: CHOLAFIN 2026-12-01 11:05:17 engine exit cancelled stop 26120134659524, exit order 26120139918195 stayed open until 11:28:43 with no working stop (23 min), not BUG-040."
+        },
+        {
+          "at": "2026-12-02T15:44:24+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-02] 2026-12-02: unconfirmed. 16 EXIT UNCERTAIN lines (10:11-10:45) occurred; the stop-restore log patterns I searched ('stop restored', 're-placing stop') returned 0 matches. I did not check each exit against the broker tradebook."
+        },
+        {
+          "at": "2026-12-03T15:47:11+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-03] 2026-12-03: not exercised as far as checked. EXIT UNCERTAIN holds seen (BHARTIARTL, LAURUSLABS, INDUSINDBK, MCX, M&M) completed or were booked as filled; a search of the analyze log found no exit proven absent or stop restore after one."
+        },
+        {
+          "at": "2026-12-04T16:02:18+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-04] 2026-12-04: possibly exercised, not verified. EXIT UNCERTAIN fired 18 times (e.g. KALYANKJIL BUY 76 CAP4) and unconfirmed-exits shows none unresolved. I did not check that each stop was restored after an exit was proven absent. 'STILL UNPROTECTED' and 'TRACKING BLIND' count 0."
         }
       ],
       "created_at": "2026-11-25T19:36:15+05:30",
-      "updated_at": "2026-11-30T15:44:48+05:30"
+      "updated_at": "2026-12-04T16:02:18+05:30"
     },
     {
       "id": "BUG-041",
@@ -3260,7 +3668,7 @@
       "plain": "When a time exit or a bad-fill close is slow to confirm, the trade record can say it was closed by the stop-loss when it was not. The money is right; only the exit reason in reports is wrong.",
       "kind": "BUG",
       "severity": "MEDIUM",
-      "status": "open",
+      "status": "fixed",
       "owner": "",
       "area": "signal_engine",
       "strategies": [
@@ -3276,8 +3684,8 @@
         "Reproduced identically on HEAD and on the BUG-001 fix by an independent reviewer's probe through the real poll and sweep: unclaimed time-exit hold and unclaimed bad-fill hold give SL when the sweep books first and TIME or SQUAREOFF when the poll books first. Production occurrence count is NOT measured yet (not counted)."
       ],
       "root_cause": "main.py ~2668 'pos.sl_order_id = result.order_id' in the sweep_unresolved_orders FILLED branch makes tracker._record_closed_trade read the exit order as the filled stop (sl_filled True), so _closing_label returns SL for holds with claimed_exit == '': the time exit's timeout hold (main.py ~858-870, documented there as a late fill labelled TIME) and the bad-fill close hold (main.py ~3131). When the tracker poll books first it labels TIME or SQUAREOFF, so the label depends on whether the poll or the sweep gets there first. Proposed fix direction, not implemented: write pos.exit_order_id (added by the BUG-001 branch fix/bug001-exit-orderid) in the sweep FILLED branch and read the fill price in _book_broker_close from 'pos.exit_order_id or pos.sl_order_id'; keep the stop-status read, the cancel and the label on sl_order_id. Needs tests: sweep-first then poll with unclaimed TIME and SQUAREOFF, a claimed TP, and the P&L source. Depends on BUG-001's branch being merged.",
-      "fix": "",
-      "fix_commit": "",
+      "fix": "f82e5dd60: a sweep-booked held exit is labelled TIME or SQUAREOFF through a dedicated sweep_booked_exit marker (record only; P&L, orders and position state unchanged); sweep writes exit_order_id; time exit reads the leg's own exit order status once before a CRITICAL (LICI). Tests: test_exit_orderid_poll_vs_sweep 34 passed, test_time_exit_own_legs 25 passed, 27 new tests failing on the old code; commit-2 focused list 470 passed; exact tip: full signal_engine suite 11256 passed with only BUG-056 failing, gthread 1458 passed. Opus review approved with changes, applied.",
+      "fix_commit": "f82e5dd6095360e77d8a7bd63ecb86cd91cb9d0b",
       "fix_explanation": "",
       "verification": "",
       "sources": [
@@ -3288,10 +3696,1230 @@
           "at": "2026-11-27T15:59:49+05:30",
           "status": "open",
           "note": "recorded"
+        },
+        {
+          "at": "2026-12-02T00:17:06+05:30",
+          "status": "open",
+          "note": "Shared-symbol path check (read-only, HEAD 8669a1a49 + worktree patch). FACTS: (1) _book_shared_symbol_stop_fill (tracker.py:1497) does not call _closing_label itself, but it calls _book_broker_close (1513 area, def 1718) -> _record_closed_trade (call 1827, def 1921) -> _closing_label (1965); so a shared-symbol close IS labelled by _closing_label, with sl_filled = status of pos.sl_order_id read at 1938-1941. It books pos.exit_order_id or pos.sl_order_id (tracker.py:765). It is entered from _check_one_position (1405) when the book qty != 0, and only if pos.sl_order_id is set, the leg is not exit_pending, another tracked leg has the same symbol/exchange/product, and fetch_order_fill_price(pos.sl_order_id) returns a fill (1497-1530). (2) Old-label path at HEAD: the sweep FILLED branch writes pos.sl_order_id = result.order_id (main.py:2736); if that exit is complete and the shared guard fires, sl_filled is true and _closing_label returns SL. (3) The fix-3 patch (sweep writes pos.exit_order_id; _closing_label treats sl_filled with exit_order_id == sl_order_id as not a filled stop) therefore DOES reach this path, because the path goes through _record_closed_trade; it applies when the sweep set both ids. It does NOT cover a hold the poll adopts (_adopt_held_exit_id, tracker.py:1433/1490): that sets only exit_order_id, the stop stays in sl_order_id, its fill price is None, so the shared guard does not book it. The reviewer's premise (no _closing_label call) is wrong as stated; the real residual is narrower: shared-path closes with a stop id that is an exit order get labelled by whatever _closing_label sees, and the patch relies on the sweep having written exit_order_id. PRODUCTION EVIDENCE: shared path ran 10 times 11-17..11-26 (logs signal_engine/logs/signal_engine_analyze_*.log, message 'filled while another strategy still holds the symbol'). All 10 cite a complete order; 8 MARKET and 2 SL-M. Their EXIT rows are labelled NO-PROGRESS x8, TP1+SL x1 (PFC, real SL-M), TRAILING_STOP x1, via claimed_exit, so none is a mislabelled sweep-booked held exit. Query over trades.db EXIT SUCCESS rows 'Closed by tracker (%SL)' since 11-17 joined to sandbox_orders on order_id: 43 rows, 0 with a non-stop order type (MARKET/LIMIT), 0 missing an order row; 6 rows cite a cancelled SL-M on a 2-strategy symbol (11-17 LTM; 11-19 RVNL x2; 11-23 APLAPOLLO, TATASTEEL x2): that is the cancelled-stop-id pattern (BUG-001/BUG-034 era), not the shared path (shared path needs a filled stop). CONFIDENCE: shared path reaches _closing_label = confirmed by code reading; old SL label reachable for a sweep-booked held exit on the shared path at HEAD = confirmed by code reading; occurrence in production = not observed (0 rows). SCOPE: the fix-3 patch (worktree openalgo-triage-log-record-fixes, uncommitted; ~/.hermes/skills/bug-triage-and-resolution/state/patches/2026-12-01/log-record-fixes.patch) was not written for the shared-symbol path and has no test for it; adding a shared-path test or any extension needs separate owner approval. Owner approved the TIME/SQUAREOFF counter change for the covered paths on 2026-12-01. BUG-041 is NOT fixed; status unchanged."
+        },
+        {
+          "at": "2026-12-03T11:34:40+05:30",
+          "status": "in_progress",
+          "note": "open -> in_progress: Fix committed as f82e5dd60; recording the fix"
+        },
+        {
+          "at": "2026-12-03T11:34:40+05:30",
+          "status": "fixed",
+          "note": "in_progress -> fixed; fix changed; fix_commit changed"
+        },
+        {
+          "at": "2026-12-03T15:47:11+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-03] 2026-12-03: sweep-booked path not confirmed exercised. MCX held exits at 10:06:04-05 were booked by the tracker poll under the held exit order; my search of the analyze log showed no sweep-booked held exit."
+        },
+        {
+          "at": "2026-12-04T16:02:18+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-04] 2026-12-04: not exercised. No 'Sweep' lines in today's signal_engine logs, so no unclaimed held exit was swept and labelled."
         }
       ],
       "created_at": "2026-11-27T15:59:49+05:30",
-      "updated_at": "2026-11-27T15:59:49+05:30"
+      "updated_at": "2026-12-04T16:02:18+05:30"
+    },
+    {
+      "id": "BUG-042",
+      "title": "Stop placement retries are blocked as duplicate in flight after a timed-out first stop order (PFC)",
+      "plain": "After an entry timed out and was adopted, the stop order also timed out and its four retries were refused as duplicates, so the position had no stop.",
+      "kind": "BUG",
+      "severity": "HIGH",
+      "status": "fixed",
+      "owner": "",
+      "area": "signal_engine",
+      "strategies": [
+        "EVWAP-EARLY-PY"
+      ],
+      "first_seen": "2026-12-01",
+      "last_seen": "2026-12-01",
+      "occurrences": [
+        "2026-12-01"
+      ],
+      "impact": "PFC (sell 503) had no stop on the book from the entry fill at 13:26:33 to 13:29:44 (about 3 min 11 s, sandbox_orders 7869 created 13:29:44.205), then two live stops for about 109 s until the duplicate was cancelled at 13:31:37. It is not true that PFC had no stop until its trailing exit. The refusal is a timeout-then-in-flight case, not a confirmed order failure.",
+      "evidence": [
+        "signal_engine_analyze_2026-12-01.log 13:27:20 SL attempt 1/5 failed for PFC: Request timed out",
+        "13:27:30-13:27:32 SL attempts 2-5 rejected: Duplicate order in flight: an identical BUY 503 PFC order is still being processed",
+        "logs-2026-12-01.md: SL failed after # attempts for <SYM> - no SL protection x5"
+      ],
+      "root_cause": "On 2026-12-01 the sandbox took 163,255 ms to place the first PFC stop (core log: Slow sandbox place_order PFC SL-M total=163255ms; one slow broker HTTP call, not a retry loop), so the engine's first attempt timed out at 13:27:20 (a timeout, not a confirmed failure) and the sandbox in-flight guard (sandbox/order_manager.py, INFLIGHT_MAX_AGE_SECONDS 300, the BUG-019 fix 22ee31056) correctly refused the resent copies as 'Duplicate order in flight'. The defect is in signal_engine: (1) executor.place_sl_order treats that refusal as an ordinary failed attempt (only TIMEOUT sets the unconfirmed flag and _LAST_UNKNOWN_SEND; main.py:791-799 handles the refusal only on the exit path); (2) the tracker poll runs resolve_pending_duplicate_stops before _retry_missing_sl, and _reconcile_pending_key (executor.py ~684-688) clears the unconfirmed-stop flag (_UNCONFIRMED_SL) whenever the order book shows 0 live stops, which is exactly the state while the original stop is still in flight and has no order id yet; (3) with the flag gone, _retry_missing_sl sends at once, skipping the 25 s grace (_RESEND_GRACE_S) and the book scan, and re-placed a second stop (26120148588471 at 13:29:48) 4 s after the first one landed (26120148584204 at 13:29:44); the audit cancelled the extra at 13:31:37. The flag-clearing step is inferred (it writes no log line) but it is the only code path that removes the flag. BSE at 13:36 hit the same race, but the resolver ran before the bracket finished, so the grace held for one cycle only; on 11-18 AXISBANK, LAURUSLABS and BEL. The sandbox guard is not the defect.",
+      "fix": "728666f0c8ccbaf5f0999af696134bf41e5f0157: episode-keyed in-flight hold, stray watch, audited carry-over, prior_keep; tests; full and gthread suites; Opus review approved",
+      "fix_commit": "728666f0c8ccbaf5f0999af696134bf41e5f0157",
+      "fix_explanation": "",
+      "verification": "",
+      "sources": [],
+      "history": [
+        {
+          "at": "2026-12-01T15:45:33+05:30",
+          "status": "open",
+          "note": "recorded"
+        },
+        {
+          "at": "2026-12-01T23:30:31+05:30",
+          "status": "open",
+          "note": "updated"
+        },
+        {
+          "at": "2026-12-01T23:30:31+05:30",
+          "status": "open",
+          "note": "approved logging fix 1 (wording only) is in worktree openalgo-triage-log-record-fixes; trading-path remediation (stop resend on in-flight refusal, adopt first stop) NOT approved yet."
+        },
+        {
+          "at": "2026-12-01T23:47:31+05:30",
+          "status": "open",
+          "note": "updated"
+        },
+        {
+          "at": "2026-12-01T23:47:32+05:30",
+          "status": "open",
+          "note": "timeout is not a confirmed failure; refusal while a copy is in flight is not a confirmed failure; trading-path remediation not yet approved; logging fix 1 is in worktree openalgo-triage-log-record-fixes (uncommitted)"
+        },
+        {
+          "at": "2026-12-03T04:41:44+05:30",
+          "status": "in_progress",
+          "note": "open -> in_progress"
+        },
+        {
+          "at": "2026-12-03T04:41:44+05:30",
+          "status": "fixed",
+          "note": "in_progress -> fixed; fix changed; fix_commit changed"
+        },
+        {
+          "at": "2026-12-03T04:41:44+05:30",
+          "status": "fixed",
+          "note": "Documented residual limits: a same-shape re-entry or a copy that never lands can leave the position without a stop for up to 300 s; hold, owner and stray-watch state are in memory and lost on restart; sandbox only (live brokers keep the old hold). To verify: a sandbox in-flight refusal on a re-entry with no stop gap over 30 s and no oversized stray stop left live."
+        },
+        {
+          "at": "2026-12-03T11:34:39+05:30",
+          "status": "fixed",
+          "note": "Committed as 728666f0c (episode-keyed in-flight hold, stray-stop watch, audited carry-over, prior_keep). Validation 2026-12-03 on the exact tip: full signal_engine suite 11256 passed, 1 failed (BUG-056 count test only), gthread 1458 passed, 3 skipped; Opus review approved. The running app (started 08:23:56) and engine (08:25:31) started after the commit and loaded the code; no BUG-042 log marker (in flight, stray, STOP CARRIED OVER, prior_keep) has appeared on 2026-12-03, so no real in-flight re-entry has exercised the fix yet. Not verified. Residual limits: (a) a same-shape re-entry while the old copy is still in flight, or a copy that never lands, can wait up to 300 s without a stop (before this fix: about 25-30 s). (b) The 120 s twin audit is only a backstop for exact twins. (c) A placement slower than 300 s can still be duplicated. (d) A restart loses the episode state; R5 is not implemented. (e) Sandbox only: live is unchanged except the twin-keep preference. Verify when: a sandbox in-flight refusal on a re-entry shows no stop gap over 30 s and no oversized stray stop left live."
+        },
+        {
+          "at": "2026-12-03T15:47:11+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-03] 2026-12-03: exercised, held. KAYNES [CAP4]: first stop send timed out 12:56:16, retry refused as duplicate in flight, engine held and rechecked, adopted stop 26120346705580 at 12:58:37; sandbox_orders shows a single KAYNES stop for that entry (filled 13:37:46). The position had no confirmed stop until the order landed at 12:58:25."
+        },
+        {
+          "at": "2026-12-04T16:02:18+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-04] 2026-12-04: not exercised as far as seen. The 'Duplicate order in flight' lines at 10:36-10:52 are for SELL exit orders (BHARTIARTL, KOTAKBANK, ADANIENT, KALYANKJIL), not stop placement. I saw no stop-placement timeout line. I did not search for a stop-specific in-flight message."
+        }
+      ],
+      "created_at": "2026-12-01T15:45:33+05:30",
+      "updated_at": "2026-12-04T16:02:18+05:30"
+    },
+    {
+      "id": "BUG-043",
+      "title": "CHOLAFIN exit cancelled its stop, then the exit order stayed open 23 minutes with no stop",
+      "plain": "When the engine closed CHOLAFIN, it cancelled the protective stop first, and the closing order then sat unfilled for 23 minutes. The position had no working stop for that whole time.",
+      "kind": "EXECUTION",
+      "severity": "HIGH",
+      "status": "open",
+      "owner": "",
+      "area": "signal_engine",
+      "strategies": [
+        "EVWAP-EARLY-PY"
+      ],
+      "first_seen": "2026-12-01",
+      "last_seen": "2026-12-02",
+      "occurrences": [
+        "2026-12-01",
+        "2026-12-02"
+      ],
+      "impact": "A 74-share position was held with no working stop from 11:05:17 to 11:28:43 on 2026-12-01 (sandbox mode). It closed at 1799.7 for -1,006.40.",
+      "evidence": [
+        "analyze log:112 '09:37:39 SL placed for CHOLAFIN: id=26120134659524 trigger=1801.1 (attempt 1)'",
+        "analyze log:625 '11:05:17 CHOLAFIN: initial stop 1801.03 touched at 10:50 but the broker still holds 74 after 2 bars (stop not executed); closing at market'",
+        "analyze log:629-630 '11:05:17 EXIT: SL order 26120134659524 cancelled for CHOLAFIN' / '11:05:18 EXIT order placed for CHOLAFIN: id=26120139918195 qty=74'",
+        "analyze log:643 '11:05:21 CRITICAL EXIT UNCERTAIN: SELL 74 CHOLAFIN ... order 26120139918195 was accepted but its status is open and the broker position is 74; not resent'",
+        "analyze log:655-658 '11:10:16 Cancel order 26120134659524 returned HTTP 400 ... Cannot cancel order in cancelled status'; 'missed-stop close aborted: SL cancel failed and broker position is 74' (same at 11:15:18, lines 667-670)",
+        "analyze log:676 '11:20:18 CRITICAL initial stop touched at 10:50, position still open after 3 safety attempts; left to the time exit'",
+        "analyze log:703 '11:28:45 CHOLAFIN:EVWAP-EARLY-PY: closed at the broker by its held exit 26120139918195'",
+        "sandbox_orders id 7746 orderid 26120134659524 SELL SL-M trigger 1801.1 qty 74 status cancelled, placed 09:37:39.524, updated 11:05:17.641 (only stop for CHOLAFIN that day)",
+        "sandbox_orders id 7803 orderid 26120139918195 SELL MARKET price 1804.4 qty 74 placed 11:05:18.195, complete avg 1799.7 at 11:28:43.232; trade 4281 TRADE-20261201-112843-cf2ded5a SELL 74 @ 1799.7",
+        "openalgo log:3748,3752 '11:05:18 Reduce-only MARKET SELL 74 CHOLAFIN: ladder=fallback-open price_source=position_last_price price=1804.40 reason=no fresh feed tick within 10s, accepted open' / 'Could not fetch quote for CHOLAFIN on NSE, order remains open'; fill at line 4449 11:28:43",
+        "trades.db rows 5449 EXIT CHOLAFIN order 26120139918195 'Closed by tracker (INITIAL_STOP_SAFETY): P&L -1,006.40'; no other CHOLAFIN orders that day besides entry 7745 (26120134656791, BUY MARKET 74, entry adopted after timeout 09:37:39). Kind EXECUTION not BUG: the engine's own message says the stop is cancelled for the exit by design; whether it should wait for confirmation is for investigation. Evidence copy: ~/.hermes/cache/scratch/triage-2026-12-01-evidence/",
+        "x",
+        "SECOND OCCURRENCE (CONFIRMED by the investigator), 2026-12-02 KALYANKJIL, both tags (EVWAP-EARLY-PY-CAP4 and EVWAP-EARLY-PY baseline), orders 7971 and 7972. At 10:40:17 and 10:40:21 the stops were cancelled first, then 'Reduce-only MARKET BUY 61 KALYANKJIL: ladder=fallback-open ... accepted open', 'Could not fetch quote for KALYANKJIL on NSE, order remains open', EXIT UNCERTAIN; the engine logged CRITICAL 'still unconfirmed ... Check the broker' about every 10 minutes (main.py:2701-2705). Same failure mode as CHOLAFIN on 2026-12-01. Evidence file: log/openalgo_2026-12-02.log (engine log lines for 10:40-11:38).",
+        "Difference from the CHOLAFIN case: it ended in an auto-cancel after 58 minutes, not a fill after 23. The sandbox auto-cancelled both exits at 11:37:57 'no valid quote for 58min (MAX=5min)' (sandbox/execution_engine.py:212-243). The engine then restored the INITIAL stop 708.5, not the trail level (the 10:40 trail level 695.24 existed only in the engine; main.py:2750 and 2838-2873; tracker.py:1339-1347).",
+        "New fact (CONFIRMED): the 5-minute stale-MARKET guard did not cap this wait because it runs only in the polling engine, not in WebSocket mode (recorded as BUG-049). Status and root cause of BUG-043 unchanged: the root cause is still not investigated. Later segments of the KALYANKJIL incident (14:45 onward) are in BUG-050 and BUG-052, not here. The same day's data outage is BUG-048."
+      ],
+      "root_cause": "not yet investigated",
+      "fix": "",
+      "fix_commit": "",
+      "fix_explanation": "",
+      "verification": "",
+      "sources": [
+        "signal_engine/logs/signal_engine_analyze_2026-12-01.log",
+        "log/openalgo_2026-12-01.log",
+        "log/openalgo_2026-12-02.log"
+      ],
+      "history": [
+        {
+          "at": "2026-12-01T23:11:39+05:30",
+          "status": "open",
+          "note": "recorded"
+        },
+        {
+          "at": "2026-12-02T20:16:29+05:30",
+          "status": "open",
+          "note": "seen on 2026-12-02"
+        },
+        {
+          "at": "2026-12-02T20:16:43+05:30",
+          "status": "open",
+          "note": "seen on 2026-12-02"
+        },
+        {
+          "at": "2026-12-02T20:16:49+05:30",
+          "status": "open",
+          "note": "2026-12-02 recording correction: the evidence item reading just 'x' (and the first 2026-12-02 seen entry) is an accidental test entry by the recording session, not evidence; the real second-occurrence evidence follows it. It cannot be removed through the tracker CLI."
+        }
+      ],
+      "created_at": "2026-12-01T23:11:39+05:30",
+      "updated_at": "2026-12-02T20:16:49+05:30"
+    },
+    {
+      "id": "BUG-044",
+      "title": "LICI time exit raised a CRITICAL 'nothing to close' one second after its own exit order filled",
+      "plain": "At the 14:45 time exit the engine raised a CRITICAL alert saying LICI had nothing left to close. The position had in fact just been closed by the engine's own exit order, so the alert was a false alarm.",
+      "kind": "BUG",
+      "severity": "MEDIUM",
+      "status": "open",
+      "owner": "",
+      "area": "signal_engine",
+      "strategies": [
+        "EVWAP-EARLY-PY"
+      ],
+      "first_seen": "2026-12-01",
+      "last_seen": "2026-12-01",
+      "occurrences": [
+        "2026-12-01"
+      ],
+      "impact": "A trader is told to check the position book before square-off when nothing is wrong. No position was left open and no wrong order was sent (sandbox mode).",
+      "evidence": [
+        "analyze log:1577 '14:45:07 Time exit: closing EVWAP-EARLY-PY's own positions (LICI, RELIANCE)'",
+        "analyze log:1578 '14:45:14 Could not read the fill price for order 26120153107708 after 3 attempts (order never reported complete)'",
+        "analyze log:1579 '14:45:15 Time exit: 1 position(s) still open after attempt 1/3: LICI'",
+        "analyze log:1581 '14:45:16 CRITICAL Time exit: LICI:EVWAP-EARLY-PY - the broker position leaves nothing for this leg to close (tracked 127); no order sent.'",
+        "analyze log:1582 '14:45:19 Time exit: 1 position(s) confirmed closed at broker (attempt 2)'; line 1584 '14:45:20 Position closed with loss: 476.25'",
+        "sandbox_orders id 7758 26120135118430 SELL SL-M trigger 408 qty 127 cancelled 14:45:06.901 (openalgo log:14498)",
+        "sandbox_orders id 7885 orderid 26120153107708 SELL MARKET price 411.5 qty 127 placed 14:45:07.709, complete avg 411.65 at 14:45:15.323; openalgo log:14516 'Could not fetch quote for LICI on NSE, order remains open'; log:14573 'Executing order 26120153107708: LICI SELL 127 @ 411.65' at 14:45:15,283; log:14580 'Position closed: LICI' 14:45:15,429",
+        "sandbox_trades id 4331 TRADE-20261201-144515-3a9c2591 SELL 127 @ 411.65 at 14:45:15.352; entry trade 4246 BUY 127 @ 415.4 at 09:45:18; sandbox_positions LICI qty 0 today_realized_pnl -476.25; strategy_positions id 238 EVWAP-EARLY-PY LICI mode analyze qty 0.0 updated 14:45:15.68",
+        "trades.db row 5517 EXIT LICI order_id 26120153107708 'Closed by tracker (TIME): P&L -476.25' fill_price 411.65. Tracked 127 vs broker mismatch is explained by rows: the position was closed by order 26120153107708 (the order sent at 14:45:07) which filled at 14:45:15.28, before the 14:45:16 check. Severity MEDIUM: no position or order fault, wording and check order only. Evidence copy: ~/.hermes/cache/scratch/triage-2026-12-01-evidence/"
+      ],
+      "root_cause": "not yet investigated",
+      "fix": "",
+      "fix_commit": "",
+      "fix_explanation": "",
+      "verification": "",
+      "sources": [
+        "signal_engine/logs/signal_engine_analyze_2026-12-01.log",
+        "log/openalgo_2026-12-01.log"
+      ],
+      "history": [
+        {
+          "at": "2026-12-01T23:11:50+05:30",
+          "status": "open",
+          "note": "recorded"
+        }
+      ],
+      "created_at": "2026-12-01T23:11:50+05:30",
+      "updated_at": "2026-12-01T23:11:50+05:30"
+    },
+    {
+      "id": "BUG-045",
+      "title": "Date-dependent test: time exit start uses the real clock, so test_the_leg_stays_tracked_and_a_late_fill_is_labelled_time fails after 2026-11-24 14:50",
+      "plain": "CONFIDENCE: confirmed (reproduced). The time-exit start time is read from the real clock, not the engine's clock seam, so a test with a fixed clock on 2026-11-24 14:50 passes only while real time is earlier than that. Today it fails every run. This is a test and clock-seam defect; the live time exit is not shown to misbehave because of it.",
+      "kind": "BUG",
+      "severity": "LOW",
+      "status": "fixed",
+      "owner": "",
+      "area": "signal_engine",
+      "strategies": [],
+      "first_seen": "2026-12-01",
+      "last_seen": "2026-12-01",
+      "occurrences": [
+        "2026-12-01"
+      ],
+      "impact": "CONFIDENCE: confirmed (reproduced: 1 targeted run on 2026-12-01 from the main checkout, where tracker.py is unmodified; also failed 3 of 3 on pristine HEAD c20da4c1c). A permanently red test hides real regressions in the late-fill labelling. Trader impact: none observed.",
+      "evidence": [
+        "Command: PYTHONPATH=. uv run pytest 'signal_engine/tests/test_time_exit_followup_a.py::TestB_FirstAttemptTimeoutUnderTheDeadline::test_the_leg_stays_tracked_and_a_late_fill_is_labelled_time' -q -p no:cacheprovider -> \"E AssertionError: assert 'SQUAREOFF' == 'TIME'\" ; '1 failed in 2.51s' (2026-12-01 23:55 IST). Code: signal_engine/tracker.py:2457-2458 'started = datetime.now(IST).replace(microsecond=0)' then 'self._time_exit_started = started' in time_exit_all, while signal_engine/tracker.py:411 defines the _now_ist() seam that the test fixes. Introduced 85d7fb9a4 (2026-11-23); test 91eae8432. A fix is being prepared uncommitted in worktree openalgo-triage-log-record-fixes by another worker; the patch file ~/.hermes/skills/bug-triage-and-resolution/state/patches/2026-12-01/log-record-fixes.patch contains neither _now_ist() nor _time_exit_started yet, so it is NOT claimed as fixed."
+      ],
+      "root_cause": "time_exit_all reads datetime.now(IST) directly instead of _now_ist(); the test World clock is never consulted.",
+      "fix": "5b3da5fe1: clock seam; targeted tests; independent review approved",
+      "fix_commit": "5b3da5fe1",
+      "fix_explanation": "",
+      "verification": "",
+      "sources": [
+        "triage 2026-12-01"
+      ],
+      "history": [
+        {
+          "at": "2026-12-01T23:56:52+05:30",
+          "status": "open",
+          "note": "recorded"
+        },
+        {
+          "at": "2026-12-02T20:32:33+05:30",
+          "status": "open",
+          "note": "Owner DEFERRED the _now_ist() seam fix on 2026-12-02. The one-line seam change in tracker.time_exit_all (started = _now_ist().replace(microsecond=0)) was tried in the 2026-12-01 integration and BROKE 3 tests in signal_engine/tests/test_time_exit_ledger.py (test_one_exit_row_per_closed_position_with_full_lineage, test_a_position_with_a_partial_leg_is_counted_once, test_two_strategies_never_adopt_the_same_order_id). Cause: the autouse fixture in conftest.py pins tracker._now_ist to 14:45 IST, while those tests build order timestamps from the real clock (datetime.now(IST)+1 min), so with the seam the late order looks older than 'started' and is booked as '-TRACKER-'. Verified by hunk bisection: the seam hunk alone causes the same 3 failures; 15/15 pass at HEAD. The correct fix needs the seam AND controlled clocks in those ledger tests, as a separate change with independent review. The test still fails on pristine c20da4c1c 3/3 and in the integration 3/3 (SQUAREOFF vs TIME) and must stay visible, not deleted or weakened. Status unchanged (open)."
+        },
+        {
+          "at": "2026-12-02T21:56:10+05:30",
+          "status": "open",
+          "note": "2026-12-02 fix prepared, NOT committed, in worktree /home/anand/github/openalgo-triage-bug045 (branch triage/bug045-clock-seam from d91965804). Patch: ~/.hermes/trackers/daily-workflow-audit/patches/2026-12-01/bug045-clock-seam.patch. Change: tracker.time_exit_all 'started = _now_ist().replace(microsecond=0)' (was datetime.now(IST)); test_time_exit_ledger.py order stamps and one since-argument now read tracker_mod._now_ist() (the clock the conftest pins) instead of the real clock; assertions untouched. Proof: followup_a fails at base under fake wall clocks after 14:50 and passes with the patch; 112 tests across followup_a/b/c, ledger, own_legs, tracker_time_exit pass at 8 fake clocks (2026-11-24 and 2026-12-02 at 10:30, 14:44, 14:46, 23:45 IST); every test_time_exit_*, test_tracker_time_exit*, test_exit_* file passes singly. Not yet independently reviewed or merged; status in_progress, not fixed."
+        },
+        {
+          "at": "2026-12-02T21:56:11+05:30",
+          "status": "in_progress",
+          "note": "open -> in_progress"
+        },
+        {
+          "at": "2026-12-03T04:29:17+05:30",
+          "status": "fixed",
+          "note": "in_progress -> fixed; fix changed; fix_commit changed"
+        },
+        {
+          "at": "2026-12-03T15:47:11+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-03] 2026-12-03: test and clock-seam fix (5b3da5fe1); a trading session does not exercise it and I ran no tests. The live 14:45 time exit triggered on time."
+        },
+        {
+          "at": "2026-12-04T16:02:18+05:30",
+          "status": "fixed",
+          "note": "[eod-cron-2026-12-04] 2026-12-04: not exercised. This is a test-only defect (date-dependent test). The test suite was not run in this report-only review."
+        }
+      ],
+      "created_at": "2026-12-01T23:56:52+05:30",
+      "updated_at": "2026-12-04T16:02:18+05:30"
+    },
+    {
+      "id": "BUG-046",
+      "title": "A strategy that never filled is marked as filled when another strategy holds the same symbol (shared netted position row)",
+      "plain": "CONFIDENCE: code-reading inference (not observed in production) for the cause; the shared-row state is confirmed from the schema. The sandbox keeps one position row per symbol and product, so when another strategy holds shares in the same symbol the tracker sees a non-zero quantity and treats an entry that never filled as filled, which switches off the check that would catch it. Related to BUG-039 (not merged).",
+      "kind": "BUG",
+      "severity": "MEDIUM",
+      "status": "open",
+      "owner": "",
+      "area": "signal_engine",
+      "strategies": [
+        "EVWAP-EARLY-PY"
+      ],
+      "first_seen": "2026-11-23",
+      "last_seen": "2026-11-23",
+      "occurrences": [
+        "2026-11-23"
+      ],
+      "impact": "CONFIDENCE: code-reading inference (not observed in production). If the cause is right, an unfilled entry is kept as an open position and can later book a profit or loss that never happened, as in BUG-039. Observed state consistent with it (not proof of cause): INFY 2026-11-23 and INDUSINDBK 2026-11-27.",
+      "evidence": [
+        "Confirmed from schema: sqlite3 -readonly db/sandbox.db '.schema sandbox_positions' -> 'CONSTRAINT unique_position UNIQUE (user_id, symbol, exchange, product)'; the table has no strategy column. Code: signal_engine/tracker.py:230-251 _entry_for_position matches the book row by symbol, exchange and product only; signal_engine/tracker.py:1397-1404 in _check_one_position: 'qty = entry.quantity if entry else 0' then 'if qty != 0: if not pos.ever_seen_nonzero_qty: pos.ever_seen_nonzero_qty = True'; signal_engine/tracker.py:1657 in _verify_unconfirmed_fill: 'if pos.ever_seen_nonzero_qty:' treats the order as filled (Guard 2 skipped). Observed state: INFY 2026-11-23 shared row long 77 (ORB 39 + ORB-PY 38) while EVWAP-EARLY-PY entry 26112339335681 stayed open and never filled (BUG-039); INDUSINDBK 2026-11-27. The step linking these two observations to ever_seen_nonzero_qty was not reproduced."
+      ],
+      "root_cause": "Fill proof uses the netted per-symbol row, which cannot tell strategies apart. Not reproduced; inference from code.",
+      "fix": "",
+      "fix_commit": "",
+      "fix_explanation": "",
+      "verification": "",
+      "sources": [
+        "triage 2026-12-01; related BUG-039"
+      ],
+      "history": [
+        {
+          "at": "2026-12-01T23:56:52+05:30",
+          "status": "open",
+          "note": "recorded"
+        }
+      ],
+      "created_at": "2026-12-01T23:56:52+05:30",
+      "updated_at": "2026-12-01T23:56:52+05:30"
+    },
+    {
+      "id": "BUG-047",
+      "title": "A stop still in flight when an exit sweeps can land after it and sit live on a flat position; nothing detects a single late stop",
+      "plain": "CONFIDENCE: code-reading inference (not observed in production). A stop order that is still being placed while an exit cancels the stops can land after the exit and stay live on a position that is now flat, and nothing checks for one such stop. If price later touches it, it would open a position nobody intended.",
+      "kind": "BUG",
+      "severity": "MEDIUM",
+      "status": "open",
+      "owner": "",
+      "area": "signal_engine",
+      "strategies": [],
+      "first_seen": "2026-12-01",
+      "last_seen": "2026-12-01",
+      "occurrences": [
+        "2026-12-01"
+      ],
+      "impact": "CONFIDENCE: code-reading inference (not observed in production). No stray live stop on a flat position was found in db/sandbox.db. Possible cost: an unintended new position. Related untracked-stop precedent HINDALCO 2026-10-14 reversed a position but by a different route (see evidence); it is not a stray late stop on a flat position.",
+      "evidence": [
+        "Code: signal_engine/tracker.py:1232 _audit_duplicate_stops -> signal_engine/executor.py:569 flag_duplicate_stop_groups only flags groups with 2 or more live stop rows, so one late stop is never flagged. signal_engine/executor.py:905-908 in cancel_live_protective_orders: 'if not targets: _clear_unconfirmed(key); return StopSweep(clear=True)' (and the same clear at ~943-944 when no stop is still live) clears the unconfirmed flag when the sweep sees no stop, even if one is still in flight. DB check, read-only, run 2026-12-01: sqlite3 -readonly db/sandbox.db \"SELECT o.id,o.orderid,o.symbol,o.order_status,o.order_timestamp,COALESCE(p.quantity,0) FROM sandbox_orders o LEFT JOIN sandbox_positions p ON p.user_id=o.user_id AND p.symbol=o.symbol AND p.exchange=o.exchange AND p.product=o.product WHERE o.price_type IN ('SL','SL-M') AND o.order_status IN ('open','trigger pending') AND COALESCE(p.quantity,0)=0 AND o.order_timestamp < datetime('now','-5 minutes')\" -> 0 rows. Coverage: 2311 SL/SL-M orders over 54 distinct days (2025-12-29 to 2026-12-01), statuses cancelled 1873 and complete 438, none open or trigger pending, so the sandbox holds no stray row to confirm it. Precedent checked: signal_engine/reports/eod-2026-10-14-claude-review.md lines 9-13 and 45 - a timed-out first HINDALCO stop reached the broker, the engine placed a second stop and forgot the first, the forgotten stop filled SELL 319 @ 893.70 at 11:16:07 and left an unintended 319-share short. That is an untracked (orphan) stop from a timed-out placement, not an in-flight stop landing after an exit; kept only as related."
+      ],
+      "root_cause": "Not reproduced. Inferred from code: the stop sweep and the duplicate audit only act on stops visible on the order book at that moment.",
+      "fix": "",
+      "fix_commit": "",
+      "fix_explanation": "",
+      "verification": "",
+      "sources": [
+        "triage 2026-12-01"
+      ],
+      "history": [
+        {
+          "at": "2026-12-01T23:56:52+05:30",
+          "status": "open",
+          "note": "recorded"
+        },
+        {
+          "at": "2026-12-01T23:57:01+05:30",
+          "status": "open",
+          "note": "Line correction to the evidence: in signal_engine/executor.py the early clear is at lines 914-915 ('if not targets: _clear_unconfirmed(key)') and the second clear at line 944 ('if not still_live: _clear_unconfirmed(key)'), not 905-908."
+        }
+      ],
+      "created_at": "2026-12-01T23:56:52+05:30",
+      "updated_at": "2026-12-01T23:57:01+05:30"
+    },
+    {
+      "id": "BUG-048",
+      "title": "Healthcheck re-login from a separate process leaves the app on a dead Flattrade token; quotes and history fail until the app restarts",
+      "plain": "On 2026-12-02 the health check logged in to Flattrade again from its own process, and from then the app could not read prices or history for the rest of the day while orders and funds still looked fine. The owner rated it HIGH; the investigator assessed it as potentially critical because every price-based exit (stops, targets, time exits) was blind.",
+      "kind": "EXECUTION",
+      "severity": "HIGH",
+      "status": "open",
+      "owner": "",
+      "area": "openalgo-core",
+      "strategies": [],
+      "first_seen": "2026-12-02",
+      "last_seen": "2026-12-02",
+      "occurrences": [
+        "2026-12-02"
+      ],
+      "impact": "CONFIRMED effect on 2026-12-02 (sandbox/analyze mode, all strategies, not specific to CAP4): quotes, multiquotes and history failed while placeorder, orderstatus, positionbook, orderbook, funds and the health check's own broker call returned 200. Sandbox MARKET orders could not fill (sandbox/execution_engine.py:373,424); 69 orders were auto-cancelled 'no valid quote'; sandbox position prices got 0 data from 11:03; signal_engine runner cycles had no bars from about 11:05 (stale data, no entries evaluated); the scheduler's 14:55 square-off was refused for every strategy; all price-based exits (stops, targets, time exits) were blind from about 11:02 until the 15:19:36 fills after a websocket reconnect. HYPOTHESIS (unproven): in live trading (not used that day) real orders, positions and order status would likely have used the dead token as well.",
+      "evidence": [
+        "CONFIRMED: 2026-12-02 11:02:01 IST the health check's funds check got an unreadable broker answer (not 'Session Expired'); verify_broker_auth treats any error as a dead session (signal_engine/scripts/openalgoscheduler.py:680-682) and _totp_session_token (openalgoscheduler.py:259-284) did a fresh TOTP login in its own process; Flattrade accepted it at 11:02:01.534. Log lines log/openalgo_2026-12-02.log:12323, 12350-12356.",
+        "CONFIRMED: 54 ms later (11:02:01.588) the app's quote and history calls began failing with 'Session Expired: Invalid Session Key' (log/openalgo_2026-12-02.log:12374-12375; first WARNING 11:02:01, first ERROR 11:02:09).",
+        "CONFIRMED (db/logs.db traffic log): from 11:03 to 14:45 /api/v1/history returned 500 4,005 times and 200 zero times; /api/v1/quotes returned 500 about 700 times and 200 zero times.",
+        "CONFIRMED: the health check logged 'auto re-login succeeded' at 11:02:06.507 (log/openalgo_2026-12-02.log:9971-9975) and then 'Existing session valid' every 15 minutes from 11:17 to 16:17 (e.g. lines 22047, 119297) because its broker check and its API test (/api/v1/analyzer and /api/v1/funds, openalgoscheduler.py:686-718) never call quotes or history through the app's cached token; the stale-app restart path (EXIT_APP_STATE_STALE, openalgoctl.sh:281-300 and 567-583) never fired.",
+        "CONFIRMED: the app uses get_auth_token_broker (database/auth_db.py:1153) with a cached token kept until the 03:00 expiry (auth_db.py:104-160); on a cache hit it checks only revocation, not change (auth_db.py:1176-1190). Errors stopped at 15:21 only because no data was requested after that; the app returned to normal only at its restart at 19:52 (log/openalgo_2026-12-02.log:160200-160202).",
+        "CONFIRMED: the cache-invalidate message published by the health check process was not received by the app: since 11-18 the health check process sent 94 such messages and the proxy logged none (websocket_proxy/server.py:1766 logs every message it receives); messages sent from inside the app are received.",
+        "CONFIRMED contributing factor: the health check did an unnecessary login on a one-off unreadable answer.",
+        "RULED OUT: the 10:46 web login (token unchanged, resumed session); a restart (app ran 08:30:09-16:31:04, restarted 19:52:09); the daily token refresh; manual action.",
+        "HYPOTHESIS H1 (unproven): Flattrade invalidates the old session key when a new login happens (the 54 ms gap supports it; CLAUDE.md issue #1591 notes single active session).",
+        "HYPOTHESIS H2 (unproven): the cache-invalidate message is lost because the sender connects and sends at once (database/cache_invalidation.py:60-70) and a ZMQ message sent before the subscription arrives is dropped. A local test without the broker (receiver socket, fresh sender process, immediate send, count what arrives) could prove or disprove it.",
+        "HYPOTHESIS H3 (inferred, not traced): funds passed because analyze mode serves funds from the sandbox.",
+        "UNKNOWN: whether the old key is really invalidated by the new login; why the broker sent unreadable answers from about 10:51; whether websocket ticks flowed between 11:02 and 15:16; the supervisor log of 11:02 was lost when openalgoctl.log was rewritten at the 19:52 restart.",
+        "Related entries (text checked): BUG-033 (Flattrade websocket silence after reconnect; same day the exits filled only after a reconnect), BUG-043 (exit left open with no quote), BUG-034 (time exit with no quote), BUG-007 (quote and history timeouts; different failure, same symptom class), BUG-015 (scheduler-process cache notification error; same scheduler process, different defect), BUG-029 (Flattrade auto-login alert; same login code). BUG-025 not related (warm-up gate). Background docs: docs/audit/websocket-token-refresh-audit.md, docs/audit/CACHE_AUDIT.md.",
+        "Cut-off effect on ORB/BREAKINGTRADE: no stop, target or time exit could fire from about 11:02 to 15:19; ORB, ORB-PY, BREAKINGTRADE, BREAKINGTRADE-RI all closed at the 15:19:37-40 square-off. ORB-PY runner: 180 'bar late' skips 11:00-14:40 (shadow_events)."
+      ],
+      "root_cause": "No root cause confirmed. Most likely cause, ranked: the separate-process re-login replaced the broker token and the app kept using the old one (H1 and H2 above are unproven parts of that chain). Recommended next step, not a fix: reproduce H2 offline (receiver socket, fresh sender process, immediate send, count what arrives).",
+      "fix": "",
+      "fix_commit": "",
+      "fix_explanation": "",
+      "verification": "",
+      "sources": [
+        "log/openalgo_2026-12-02.log",
+        "db/logs.db (read-only traffic counts)",
+        "signal_engine/scripts/openalgoscheduler.py",
+        "database/auth_db.py",
+        "database/cache_invalidation.py",
+        "signal_engine/data/runner_state.db"
+      ],
+      "history": [
+        {
+          "at": "2026-12-02T20:15:43+05:30",
+          "status": "open",
+          "note": "recorded"
+        },
+        {
+          "at": "2026-12-02T20:41:42+05:30",
+          "status": "open",
+          "note": "seen on 2026-12-02"
+        },
+        {
+          "at": "2026-12-02T21:21:10+05:30",
+          "status": "open",
+          "note": "H2 LOCAL TEST 2026-12-02 (isolated, no broker, ephemeral ports, temp DB; pyzmq 27.2.0, libzmq 4.3.5; real code: database/cache_invalidation.py:60-71 publish_all_cache_invalidation via websocket_proxy/connection_manager.py SharedZmqPublisher:130-201 (one PUB per process, connects lazily on first publish, sends at once, LINGER 1000, no wait for subscription); real subscriber websocket_proxy/server.py:116-134 (SUB bound, subscribe all) and _handle_cache_invalidation at :1766; upsert_auth database/auth_db.py:602-733 publishes only on a real token change or revoke (:681-692)). CONFIRMED: (1) a fresh process that creates the publisher and publishes immediately loses the message: 0/200 delivered (95% CI 0-0.019) when it exits at once, 0/200 when it stays alive 500 ms after sending (so it is not an exit/flush problem), 0/30 through the real upsert_auth with a changed dummy token; a send twice with no delay delivered 67/200; (2) with a connect-then-wait delay before the send the message is delivered: 50 ms 198/200, 200 ms 198/200, 1000 ms 199/200; SUB bound after PUB connected, send at once: 5/50; with 500 ms wait 50/50; ZMQ_HOST=0.0.0.0 with 1000 ms wait: 48/50; (3) when the message is lost the app-side cached token stays stale: get_auth_token_broker and get_auth_token kept OLD_DUMMY_TOKEN after a separate process upserted NEW_DUMMY_TOKEN; (4) when a delivered message reaches the real _handle_cache_invalidation in a thread-mode process, both getters return NEW_DUMMY_TOKEN, so delivered messages do clear the cache in the incident runtime (`uv run app.py`, proxy mode thread per app_integration.py:115-142 with no WEBSOCKET_PROXY_MODE in the root .env); (5) the healthcheck loads the same root .env (utils/logging.py:64-69, utils/config.py:8) so port/host were correct (wrong-port and topic-mismatch ruled out); the codebase already documents this slow-joiner drop for order updates at services/order_update_service.py:208-215; this matches 0 of 94 healthcheck cache-invalidate messages logged by the proxy since 11-18 while in-app publishes arrive. HYPOTHESIS / UNKNOWN: (a) under gunicorn (proxy 'subprocess' mode) _handle_cache_invalidation would clear only the proxy child's module caches and no code would evict the Flask worker's auth cache even if the message were delivered: from code reading, NOT tested; (b) whether Flattrade invalidates the previous session key on a new login (H1) remains unproven; (c) 0.5-1% residual loss even after a delay, observed at machine load average about 32, unexplained (possible slow handshake versus the delay, or wait_for cancelling recv_multipart in the listener pattern); not isolated; (d) the test used no real healthcheck process, broker or 11:02 timing, and emulated thread mode in a single process. Suspected cause updated 2026-12-02 after H2 test: the lost cache-invalidate message is a confirmed mechanism for the stale app token; H1 unproven. (Recorded as a note because the CLI has no append-style root-cause edit; root_cause field left unchanged.)"
+        },
+        {
+          "at": "2026-12-03T04:31:02+05:30",
+          "status": "open",
+          "note": "Fixed in 773d86fa5 (2026-12-03): cache hits compare the stored login stamp and re-check within 5 s (get_auth_token_broker, get_auth_token, get_feed_token), and the cache-clear is published through a dedicated XPUB socket after the proxy confirms its subscription (1.5 s limit, never blocks login). NOT yet verified in production: needs an app restart by the owner and a real healthcheck re-login showing quotes and history recover without a restart. Out of scope and open: healthcheck policy (re-login on unreadable broker answer, no quote-path probe) and H1; gunicorn worker convergence proven by a three-process test only, not on a real gunicorn deployment."
+        }
+      ],
+      "created_at": "2026-12-02T20:15:43+05:30",
+      "updated_at": "2026-12-03T04:31:02+05:30"
+    },
+    {
+      "id": "BUG-049",
+      "title": "Stale MARKET exit guard does not cap the wait for a single silent symbol in WebSocket mode, and the exit is not re-sent after the guard cancels it",
+      "plain": "When one stock's price feed goes quiet, its closing order can wait for an hour with no limit, and when the system finally cancels it nothing sends the exit again. The position stays open, protected only by a stop that cannot fire without prices.",
+      "kind": "BUG",
+      "severity": "HIGH",
+      "status": "open",
+      "owner": "",
+      "area": "openalgo-core",
+      "strategies": [
+        "EVWAP-EARLY-PY",
+        "EVWAP-EARLY-PY-CAP4"
+      ],
+      "first_seen": "2026-12-02",
+      "last_seen": "2026-12-02",
+      "occurrences": [
+        "2026-12-02"
+      ],
+      "impact": "2026-12-02 exits that waited without limit on a silent symbol: SBIN 68 min, INDUSINDBK 66 min, KALYANKJIL 58 min, PFC 53 min, all auto-cancelled together 32 s after the 11:37:25 websocket drop. After the cancel, the engine restored the initial stop and dropped the exit decision; no exit was re-sent. Stops cannot trigger without ticks or quotes, and no staleness alarm exists for a resting stop. Both KALYANKJIL tags were affected (see BUG-043 second occurrence). Position closed only at the 15:19:37 square-off at 712.",
+      "evidence": [
+        "CONFIRMED (code): the 5-minute stale-MARKET guard runs only in the polling engine; in WebSocket mode polling starts only when the feed is stale globally, is_data_fresh(max_age_seconds=30) is called with no symbol (sandbox websocket_execution_engine.py:591-597; market_data_service.py:769-781), so one silent symbol waits without limit.",
+        "CONFIRMED (log): 2026-12-02 SBIN 68 min, INDUSINDBK 66 min, KALYANKJIL 58 min, PFC 53 min, all auto-cancelled together 32 s after the 11:37:25 websocket drop.",
+        "CONFIRMED (code): when the guard cancels an exit the engine restores the initial stop and drops the exit decision (main.py:2838-2873); nothing re-sends it; the trail driver could not run because bars were late (outage, BUG-048).",
+        "CONFIRMED (code/data): stops cannot trigger without ticks or quotes (sandbox execution_engine.py:294-296, 690) and no staleness alarm is attached to a resting stop; KALYANKJIL 1m high 708.95 at 14:44 versus stop 708.5, never triggered (historify, read-only query).",
+        "CONFIRMED (outcome): KALYANKJIL closed at 15:19:37 at 712, booked SQUAREOFF under the cancelled stop ids 26120241911812 and 26120241913469 (EXIT rows 5594/5595); CAP4 -1,024.80 (-1.13R); baseline -994.30 for the same position.",
+        "HYPOTHESIS (loss comparison, not proven): had the 10:40 exit filled at 697.75-697.8 the loss would have been about -156 (CAP4 -155.55 to -158.60; baseline -125.05 to -128.10; market-order fill price unknown); actual CAP4 -1,024.80, so about 866 worse. The owner's '+0.5R trailing stop' level is NOT supported by stored data: the trail level was 695.24 and MFE was 0.20R at the 10:40 decision.",
+        "HYPOTHESIS (unproven): exits on symbols subscribed before the 10:21 reconnect never filled while re-subscribed ones filled in about 16 s; this matches BUG-033 (Flattrade websocket silence after reconnect).",
+        "Related: BUG-043 (same 10:40 incident, first segment), BUG-033, BUG-048 (the data outage of the same day), BUG-034 (time exit with no quote).",
+        "ORB and ORB-PY INDUSINDBK: no-progress market exits placed 10:31:28 (order 26120237888737) and 10:32:28 (26120237948905) never filled; at 11:39:35 the log calls those ids 'its stop ... cancelled', stops re-placed at 957.8 (ids 26120241978051/26120241979214); the exit was not re-sent; position closed only by the 15:19:38 square-off at 941.5 (trades.db rows 5599/5600; analyze log lines 922-931, 3392-3399). Same exit-lost-after-guard-cancel path, on ORB tags."
+      ],
+      "root_cause": "Not investigated beyond the code reading above. No fix proposed here. Which quotes the guard needs per symbol, and whether the exit should be re-sent, are owner decisions.",
+      "fix": "",
+      "fix_commit": "",
+      "fix_explanation": "",
+      "verification": "",
+      "sources": [
+        "log/openalgo_2026-12-02.log",
+        "signal_engine engine log 2026-12-02",
+        "sandbox/websocket_execution_engine.py",
+        "sandbox/execution_engine.py",
+        "signal_engine/main.py",
+        "signal_engine/logs/signal_engine_analyze_2026-12-02.log"
+      ],
+      "history": [
+        {
+          "at": "2026-12-02T20:16:25+05:30",
+          "status": "open",
+          "note": "recorded"
+        },
+        {
+          "at": "2026-12-02T20:41:37+05:30",
+          "status": "open",
+          "note": "seen on 2026-12-02"
+        }
+      ],
+      "created_at": "2026-12-02T20:16:25+05:30",
+      "updated_at": "2026-12-02T20:41:37+05:30"
+    },
+    {
+      "id": "BUG-050",
+      "title": "Time exit that fails after 3 attempts leaves the position with no stop and no exit order and never re-protects it",
+      "plain": "If the 14:45 exit cannot close a position after three tries, the engine gives up and also never puts the protective stop back. The position then sits with no stop and no exit order until something else closes it.",
+      "kind": "BUG",
+      "severity": "HIGH",
+      "status": "open",
+      "owner": "",
+      "area": "signal_engine",
+      "strategies": [
+        "EVWAP-EARLY-PY",
+        "EVWAP-EARLY-PY-CAP4"
+      ],
+      "first_seen": "2026-12-02",
+      "last_seen": "2026-12-02",
+      "occurrences": [
+        "2026-12-02"
+      ],
+      "impact": "2026-12-02 KALYANKJIL (61 shares short, both tags) had no stop and no exit order from 14:48:43 to 15:19:37, about 31 minutes, until the sandbox square-off filled at 712 (CAP4 -1,024.80). Also no outbound alert reached the trader (see the separate alert entry).",
+      "evidence": [
+        "CONFIRMED (log): 14:45:08-09 the time exit made 3 attempts, each accepted open with no quote and cancelled by the next pass (orders 7990/7994, 8006/8010, 8022/8026); then 'FAILED to close ... after 3 attempts' at 14:48:36-43 and time_exit_left_open was set.",
+        "CONFIRMED (code): after that the stop is never placed again: _release_dead_stops skips the leg (tracker.py:1270) and _retry_missing_sl skips it because sl_order_id still holds the cancelled id (tracker.py:1303). From 14:48:43 to 15:19:37 there was no stop and no exit order.",
+        "CONFIRMED (test gap): this contradicts the intent of test_time_exit_hard_deadline ('never leaves a cancelled stop without protection'), which covers only the path where no close was sent and not the path where 3 closes were sent and failed.",
+        "Duplicate check: BUG-034 (time exit when no quote; fixed) covers the late close being booked under the wrong reason and positions left open until the 14:55 square-off, not the missing stop after 3 failed closes; BUG-017 (verified) covers clearing the tracker legs after 3 attempts, not the stop; BUG-040 covers a stop not restored after an exit is proven absent. Different path, so a new entry. Related: BUG-034, BUG-017, BUG-040, BUG-043, BUG-048 (no quotes that day).",
+        "Outcome and loss comparison: see the stale MARKET exit guard entry BUG-049 (the loss comparison there is a HYPOTHESIS).",
+        "Not only EVWAP: the 14:45 time exit also failed for BREAKINGTRADE, BREAKINGTRADE-RI (PNBHOUSING), ORB (BHARTIARTL, INDUSINDBK, INFY, PFC, TCS) and ORB-PY (BHARTIARTL, INDUSINDBK, INFY, TCS): log 12078-12088 '14:48:43 Time exit: ... is still open at the broker - kept tracked, no close recorded'; all closed only at the 15:19:37-40 square-off (trades.db rows 5596-5609)."
+      ],
+      "root_cause": "Not investigated beyond the code reading above. No fix proposed here.",
+      "fix": "",
+      "fix_commit": "",
+      "fix_explanation": "",
+      "verification": "",
+      "sources": [
+        "log/openalgo_2026-12-02.log",
+        "signal_engine/tracker.py",
+        "signal_engine/tests (test_time_exit_hard_deadline)",
+        "signal_engine/logs/signal_engine_analyze_2026-12-02.log"
+      ],
+      "history": [
+        {
+          "at": "2026-12-02T20:16:25+05:30",
+          "status": "open",
+          "note": "recorded"
+        },
+        {
+          "at": "2026-12-02T20:41:39+05:30",
+          "status": "open",
+          "note": "seen on 2026-12-02"
+        }
+      ],
+      "created_at": "2026-12-02T20:16:25+05:30",
+      "updated_at": "2026-12-02T20:41:39+05:30"
+    },
+    {
+      "id": "BUG-051",
+      "title": "No outbound alert when a held position cannot exit past the time exit",
+      "plain": "When a position cannot be closed, the platform writes serious lines to its log but does not send the trader a message. On 2026-12-02 a position sat unprotected for about 31 minutes and nobody was told.",
+      "kind": "EXECUTION",
+      "severity": "MEDIUM",
+      "status": "open",
+      "owner": "",
+      "area": "ops",
+      "strategies": [
+        "EVWAP-EARLY-PY",
+        "EVWAP-EARLY-PY-CAP4"
+      ],
+      "first_seen": "2026-12-02",
+      "last_seen": "2026-12-02",
+      "occurrences": [
+        "2026-12-02"
+      ],
+      "impact": "A trader away from the log screen does not learn that a position is held with no working exit. Related to BUG-050 (the position that went unnoticed).",
+      "evidence": [
+        "CONFIRMED (grep): escalation for an unexitable position is CRITICAL/ERROR log lines only; no outbound alert path was found in signal_engine by grep; core Telegram sends only per-order placed/cancelled alerts.",
+        "UNKNOWN: whether any log watcher forwards CRITICAL lines to the owner.",
+        "Related: BUG-050, BUG-043 (CRITICAL 'still unconfirmed ... Check the broker' about every 10 minutes, main.py:2701-2705), BUG-029 (alert for a different case)."
+      ],
+      "root_cause": "Not investigated. Found by grep only.",
+      "fix": "",
+      "fix_commit": "",
+      "fix_explanation": "",
+      "verification": "",
+      "sources": [
+        "signal_engine (grep)",
+        "log/openalgo_2026-12-02.log"
+      ],
+      "history": [
+        {
+          "at": "2026-12-02T20:16:25+05:30",
+          "status": "open",
+          "note": "recorded"
+        }
+      ],
+      "created_at": "2026-12-02T20:16:25+05:30",
+      "updated_at": "2026-12-02T20:16:25+05:30"
+    },
+    {
+      "id": "BUG-052",
+      "title": "14:55 failsafe loops cancel-all per strategy, so each strategy cancels the previous one's account-wide close orders",
+      "plain": "At the 14:55 safety square-off, each strategy's cancel step also cancels the closing orders the previous strategy just placed, so closes are delayed or lost.",
+      "kind": "BUG",
+      "severity": "MEDIUM",
+      "status": "open",
+      "owner": "",
+      "area": "signal_engine",
+      "strategies": [],
+      "first_seen": "2026-12-02",
+      "last_seen": "2026-12-02",
+      "occurrences": [
+        "2026-12-02"
+      ],
+      "impact": "2026-12-02 untagged BUY 122 close orders were cancelled by the next strategy's cancel-all (e.g. order 8042 cancelled at 14:55:50.144); core log 'Squareoff: FAILED' at 14:58:58; late orders were auto-cancelled after 5 minutes; the sandbox squareoff_manager placed untagged BUY 122 order 8194 at 15:15:10, filled at 712 at 15:19:37 (KALYANKJIL).",
+      "evidence": [
+        "CONFIRMED (code): signal_engine/scripts/openalgoscheduler.py:1245-1277 loops over strategies with cancel_all_orders, which cancels the previous strategy's account-wide close orders.",
+        "CONFIRMED (log): untagged BUY 122 orders cancelled by the next strategy's cancel-all, e.g. order 8042 cancelled at 14:55:50.144; core log 'Squareoff: FAILED' at 14:58:58; late orders auto-cancelled after 5 minutes; sandbox squareoff_manager untagged BUY 122 order 8194 placed 15:15:10, filled 712 at 15:19:37.",
+        "Duplicate check: BUG-038 (verified) has the same mechanism (cancel-all ignores the strategy) but its fix changed only the tracker's time exit to cancel own orders by id; the scheduler failsafe is a different caller and is not covered, so a new entry rather than reopening BUG-038. Related: BUG-038, BUG-034, BUG-049, BUG-050, BUG-048.",
+        "Actual outcome: KALYANKJIL closed at 15:19:37 at 712, booked SQUAREOFF under the cancelled stop ids 26120241911812 and 26120241913469 (EXIT rows 5594/5595; related to BUG-001 and BUG-041); CAP4 -1,024.80 (-1.13R), baseline -994.30 for the same position."
+      ],
+      "root_cause": "Not investigated beyond the code reading above. No fix proposed here.",
+      "fix": "",
+      "fix_commit": "",
+      "fix_explanation": "",
+      "verification": "",
+      "sources": [
+        "log/openalgo_2026-12-02.log",
+        "signal_engine/scripts/openalgoscheduler.py"
+      ],
+      "history": [
+        {
+          "at": "2026-12-02T20:16:25+05:30",
+          "status": "open",
+          "note": "recorded"
+        }
+      ],
+      "created_at": "2026-12-02T20:16:25+05:30",
+      "updated_at": "2026-12-02T20:16:25+05:30"
+    },
+    {
+      "id": "BUG-053",
+      "title": "Two strategies exiting the same symbol at once book each other's fill price (BSE 2026-12-02)",
+      "plain": "When two strategy tags hold the same stock and both close it, one tag's recorded profit can use the other tag's price. The total is right but the split between the two is wrong.",
+      "kind": "BUG",
+      "severity": "MEDIUM",
+      "status": "open",
+      "owner": "",
+      "area": "signal_engine",
+      "strategies": [
+        "EVWAP-EARLY-PY",
+        "EVWAP-EARLY-PY-CAP4"
+      ],
+      "first_seen": "2026-12-02",
+      "last_seen": "2026-12-03",
+      "occurrences": [
+        "2026-12-02",
+        "2026-12-03"
+      ],
+      "impact": "BSE 2026-12-02: CAP4 true +772.8 (4051.0 to 4017.4), booked +738.3 (off by -34.5); baseline true +745.2 (4051.3 to 4018.9), booked +776.25 (off by +31.05). Records only, no order impact; ledger rows 2153 and 2157 are correct.",
+      "evidence": [
+        "CONFIRMED (code and log): on BSE 2026-12-02 (both tags held it) the baseline's exit order was not yet complete at 10:21:04; _exit_not_proven_filled took the netted row (-23) minus CAP4's still-tracked -23, got 0 as 'own' and treated the exit as filled (main.py:1339-1350; tracker.py:564-580 and 619-629), then booked the portfolio realised delta 776.25 (main.py:1396, 1415-1419), which is CAP4's fill at 4017.4 against the blended average 4051.15.",
+        "CONFIRMED: CAP4's _book_broker_close read the fill from pos.sl_order_id (the cancelled stop, so None) and used the netted row's ltp 4018.9, which is the baseline's fill (tracker.py:1760-1786; the code comment there warns about it).",
+        "HYPOTHESIS: other_strategy_exit_in_flight did not block because it reads only exit_pending while CAP4's exit was held as uncertain.",
+        "Duplicate check (text read): BUG-001 is the exit booked under the cancelled stop id; BUG-041 is the label SL versus TIME on the sweep path; BUG-046 is an unfilled entry treated as filled through the netted row. None covers a cross-tag exit fill price on a shared symbol. Related: BUG-001, BUG-041, BUG-046 (same netted-row cause class).",
+        "Second instance, BEL: sandbox fills CAP4 SELL 201@415.15 / BUY 201@415.10 = +10.05 true, booked +4.02 (analyze log 495); baseline SELL 201@415.10 / BUY 201@415.10 = 0.00 booked 0.00. Records-only, 6.03 INR.",
+        "Seen again 2026-12-03 10:01 on BHARTIARTL [EVWAP-EARLY-PY] 26120336056803 (booked 0.00, core +147), SUNPHARMA [CAP4] (0.00), KAYNES [CAP4] (-117.80). Fix in progress in worktree openalgo-triage-bug053 (second order-specific fill read), not committed."
+      ],
+      "root_cause": "Not investigated beyond the code reading above. No fix proposed here.",
+      "fix": "",
+      "fix_commit": "45db98e7c17a49f8569154fd7f914bf51384c3da",
+      "fix_explanation": "",
+      "verification": "",
+      "sources": [
+        "log/openalgo_2026-12-02.log",
+        "signal_engine/main.py",
+        "signal_engine/tracker.py",
+        "signal_engine/logs/signal_engine_analyze_2026-12-02.log"
+      ],
+      "history": [
+        {
+          "at": "2026-12-02T20:16:25+05:30",
+          "status": "open",
+          "note": "recorded"
+        },
+        {
+          "at": "2026-12-02T20:41:41+05:30",
+          "status": "open",
+          "note": "seen on 2026-12-02"
+        },
+        {
+          "at": "2026-12-03T11:59:56+05:30",
+          "status": "open",
+          "note": "seen on 2026-12-03"
+        },
+        {
+          "at": "2026-12-03T12:42:15+05:30",
+          "status": "open",
+          "note": "2026-12-03 fix prepared in worktree openalgo-triage-bug053 (second order-specific fill read; shared-symbol exit held instead of booking the realised delta), not committed. Opus review: approve with changes. Remaining scope NOT fixed by this change: (1) if the order's own fill stays unreadable, the later close is booked by _book_broker_close from the netted figures (live: per-symbol realised, scenario 287.00 vs 147.00 true because the sibling's 140 is counted twice; analyze: from LTP 115.50); (2) when the poll books before the sweep the adopted exit id is set only as exit_order_id so the cancelled stop's fill can be read; (3) a held PARTIAL exit on a shared symbol whose fill stays unreadable is never booked (CRITICAL logged; day counters lose the leg); (4) contamination beyond same symbol, exchange and product (other product, other symbols, a sibling unregistered before the first read) is not covered."
+        },
+        {
+          "at": "2026-12-03T15:08:08+05:30",
+          "status": "open",
+          "note": "Partial fix committed as 45db98e7c17a49f8569154fd7f914bf51384c3da: shared-symbol exit books from its own fill; held when attribution is ambiguous. BUG-053 stays open: remaining gaps (netted fallback, poll-before-sweep stop id, held partial exit never booked, wider contamination) are not fixed."
+        },
+        {
+          "at": "2026-12-03T15:08:08+05:30",
+          "status": "open",
+          "note": "fix_commit changed"
+        },
+        {
+          "at": "2026-12-03T15:26:58+05:30",
+          "status": "open",
+          "note": "2026-12-03 gap 3 (shared-symbol partial exit whose fill stays unreadable is held, settled by the sweep with no booking and no retry: the leg is lost from day counters, trades.db and risk counters) reproduced with a constructed case (BHARTIARTL 35 qty, partial 20 at 2030.10 vs entry 2034.30 = +84.00; final close shows 48.00 instead of 132.00); regression tests drafted in scratch (3 failing, 6 preservation) at ~/.hermes/cache/scratch/bug053_gap3/src/signal_engine/tests/test_zz_bug053_gap3.py. NOT implemented. Agreed design (owner decisions 2026-12-03): keep a pending leg and retry the order own fill read (orderstatus only, one call per sweep pass, no new tradebook client) and book it once when readable (as its own partial row if the position already closed); never use any position, portfolio or per-symbol netted figure for it; a pending leg blocks the live per-symbol netted fallback from booking the same position close (double-count guard); on a date change with no readable price drop it with one CRITICAL line (order id, qty, P&L unknown, not counted) and flag the closing row with the existing data_quality mechanism (flag_data_quality, no migration); no change to fetch_day_trades or the day summary; no persistence: pending legs are lost on restart (known limitation); no change to order placement, cancellation or stops. Needs full suite, gthread suite and independent Opus review before commit. Remaining BUG-053 gaps unchanged: (1) netted fallback when the fill stays unreadable (live 287.00 vs 147.00 true, analyze 115.50), (2) poll-before-sweep reads the cancelled stop fill, (3) this gap, (4) contamination beyond same symbol/exchange/product."
+        }
+      ],
+      "created_at": "2026-12-02T20:16:25+05:30",
+      "updated_at": "2026-12-03T15:26:58+05:30"
+    },
+    {
+      "id": "BUG-054",
+      "title": "Untagged square-off that fills late never closes the strategy legs (phantom open legs, P&L missing from pages)",
+      "plain": "When the end-of-day square-off fills a few minutes late, the strategy pages keep showing the position as open and leave its profit or loss out. Reports then disagree with the real fills.",
+      "kind": "BUG",
+      "severity": "HIGH",
+      "status": "open",
+      "owner": "",
+      "area": "openalgo-core",
+      "strategies": [
+        "EVWAP-EARLY-PY",
+        "EVWAP-EARLY-PY-CAP4"
+      ],
+      "first_seen": "2026-12-02",
+      "last_seen": "2026-12-03",
+      "occurrences": [
+        "2026-12-02",
+        "2026-12-03"
+      ],
+      "impact": "2026-12-02: strategy_positions still shows KALYANKJIL -61 open for both tags. CAP4 strategy_closed_trades rows total 2,997.05 while sandbox fills total 1,972.25 (difference 1,024.80 is the KALYANKJIL square-off). The baseline's 4,102.45 also omits KALYANKJIL, SBIN, PFC and TCS. The reconciler warned at 15:21:01 that 8 legs disagree with the broker. Severity HIGH for reporting (misstated P&L); no order impact seen.",
+      "evidence": [
+        "CONFIRMED (code): close_position places an untagged order on purpose; _reconcile_strategy_book_on_close returns early when the order has no average_price yet (sandbox/position_manager.py:1180-1184).",
+        "CONFIRMED (log/data): order 8194 filled 4.5 minutes later, so close_all_legs_for_position (database/strategy_book_db.py:836) never ran; strategy_positions still shows KALYANKJIL -61 open for both tags.",
+        "CONFIRMED (data): CAP4 strategy_closed_trades 2,997.05 versus sandbox fills 1,972.25; baseline 4,102.45 also omits KALYANKJIL, SBIN, PFC and TCS; reconciler warning at 15:21:01: 8 legs disagree with the broker.",
+        "Duplicate check (text read): BUG-002 (verified; phantom SUNPHARMA legs from a restart restore that misattributed shares, fixed by data repair) has a different cause; BUG-008 is a tuning idea about charges. No other phantom-open-leg entry exists. Related: BUG-002 (same symptom), BUG-049, BUG-052.",
+        "Also hits ORB, ORB-PY, BREAKINGTRADE, BREAKINGTRADE-RI: pages_vs_fills shows page 0.0 vs fills +832.0, +282.3, -148.2, -140.4 and phantom open legs (e.g. ORB PFC page -151, ORB-PY INFY -45, BREAKINGTRADE PNBHOUSING -39) after the untagged 15:19 square-off. Whole-account gap 1,298.1.",
+        "eod-2026-12-03.md pages_vs_fills: the phantom open legs listed on 2026-12-02 are still present; pages -2,542.6 vs fills -7,247.3, unexplained gap 4,704.7 in SBIN, PFC, INDUSINDBK, HDFCBANK, TCS (netting of today's trades against the old legs is inferred, not traced row by row)"
+      ],
+      "root_cause": "Not investigated beyond the code reading above. No fix proposed here.",
+      "fix": "",
+      "fix_commit": "",
+      "fix_explanation": "",
+      "verification": "",
+      "sources": [
+        "log/openalgo_2026-12-02.log",
+        "sandbox/position_manager.py",
+        "database/strategy_book_db.py",
+        "python -m signal_engine.analysis.pages_vs_fills --mode analyze 2026-12-02",
+        "signal_engine/reports/eod-2026-12-03.md"
+      ],
+      "history": [
+        {
+          "at": "2026-12-02T20:16:25+05:30",
+          "status": "open",
+          "note": "recorded"
+        },
+        {
+          "at": "2026-12-02T20:41:41+05:30",
+          "status": "open",
+          "note": "seen on 2026-12-02"
+        },
+        {
+          "at": "2026-12-03T15:47:10+05:30",
+          "status": "open",
+          "note": "seen on 2026-12-03"
+        }
+      ],
+      "created_at": "2026-12-02T20:16:25+05:30",
+      "updated_at": "2026-12-03T15:47:10+05:30"
+    },
+    {
+      "id": "BUG-055",
+      "title": "EOD review dates the session expiry from the truncated errors.jsonl",
+      "plain": "The end-of-day review said the broker session expired at 14:15, but it actually expired at 11:02, because it reads a log file that had been cut short.",
+      "kind": "BUG",
+      "severity": "LOW",
+      "status": "open",
+      "owner": "",
+      "area": "ops",
+      "strategies": [],
+      "first_seen": "2026-12-02",
+      "last_seen": "2026-12-02",
+      "occurrences": [
+        "2026-12-02"
+      ],
+      "impact": "The 2026-12-02 EOD review stated 14:15 for the session expiry; the first 'Invalid Session Key' is 11:02:01 (WARNING) and 11:02:09 (ERROR) in log/openalgo_2026-12-02.log. Times in reviews can be wrong by hours.",
+      "evidence": [
+        "CONFIRMED: log/errors.jsonl begins at 14:15:28 on 2026-12-02 and holds exactly 1,000 lines because utils/logging.py:511-519 trims it whenever any process sets up logging (not only at app start).",
+        "CONFIRMED: logscan and eod_review read only errors.jsonl (signal_engine/ops/logs.py:12 and 70; signal_engine/analysis/eod_review.py:297) while log/openalgo_2026-12-02.log has the correct time.",
+        "Related: BUG-048 (the session failure being dated)."
+      ],
+      "root_cause": "Not investigated beyond the code reading above. No fix proposed here.",
+      "fix": "",
+      "fix_commit": "",
+      "fix_explanation": "",
+      "verification": "",
+      "sources": [
+        "log/errors.jsonl",
+        "log/openalgo_2026-12-02.log",
+        "signal_engine/ops/logs.py",
+        "signal_engine/analysis/eod_review.py"
+      ],
+      "history": [
+        {
+          "at": "2026-12-02T20:16:25+05:30",
+          "status": "open",
+          "note": "recorded"
+        }
+      ],
+      "created_at": "2026-12-02T20:16:25+05:30",
+      "updated_at": "2026-12-02T20:16:25+05:30"
+    },
+    {
+      "id": "BUG-056",
+      "title": "Tracker lifecycle test hard-codes the entry count",
+      "plain": "A test that checks the real tracker file still loads compares the number of entries to a fixed number, so it fails whenever bugs are added.",
+      "kind": "BUG",
+      "severity": "LOW",
+      "status": "in_progress",
+      "owner": "",
+      "area": "signal_engine",
+      "strategies": [],
+      "first_seen": "2026-12-01",
+      "last_seen": "2026-12-01",
+      "occurrences": [
+        "2026-12-01"
+      ],
+      "impact": "No trading effect. A test-suite check fails every day the tracker grows, which hides real failures behind a known red test.",
+      "evidence": [
+        "signal_engine/tests/test_bug_lifecycle.py::test_the_real_tracker_copy_still_loads_and_lists asserts 41 == 24, failing 3/3 on pristine c20da4c1c and 3/3 in the 2026-12-01 integration; the tracker grew past the constant. Confidence: confirmed (reproduced)."
+      ],
+      "root_cause": "Test pins len(bugs) == 24 and '24 bug(s)' instead of counting from the file.",
+      "fix": "",
+      "fix_commit": "",
+      "fix_explanation": "",
+      "verification": "",
+      "sources": [
+        "triage-2026-12-01"
+      ],
+      "history": [
+        {
+          "at": "2026-12-02T20:32:33+05:30",
+          "status": "in_progress",
+          "note": "recorded"
+        },
+        {
+          "at": "2026-12-02T20:32:36+05:30",
+          "status": "in_progress",
+          "note": "Fix prepared, uncommitted, in worktree /home/anand/github/openalgo-triage-testmaint (branch triage/test-maintenance-bug-lifecycle); patch ~/.hermes/skills/bug-triage-and-resolution/state/patches/2026-12-01/test-maintenance-bug-lifecycle.patch. Asserts tracker structure instead of a count; passes against the 41-entry base file and a 55-entry live copy."
+        }
+      ],
+      "created_at": "2026-12-02T20:32:33+05:30",
+      "updated_at": "2026-12-02T20:32:36+05:30"
+    },
+    {
+      "id": "BUG-057",
+      "title": "Exit signal for a declined entry logs 'engine restart fallback' warnings though no restart happened",
+      "plain": "When a signal source reports a target hit on a trade the engine never took, the engine logs a warning that talks about an engine restart. No restart happened, so the wording sends a reader looking in the wrong place.",
+      "kind": "BUG",
+      "severity": "LOW",
+      "status": "open",
+      "owner": "",
+      "area": "signal_engine",
+      "strategies": [
+        "ORB"
+      ],
+      "first_seen": "2026-12-02",
+      "last_seen": "2026-12-02",
+      "occurrences": [
+        "2026-12-02"
+      ],
+      "impact": "Noise and misleading wording in the log; no order effect. It made the unattended EOD review suspect a restart (BUG-003 note).",
+      "evidence": [
+        "ORB RECLTD entry declined [sizing] 10:50:12 (trades.db row 5591), then 'ORB TP1 HIT RECLTD' 12:20:02 -> 'EXIT: RECLTD not in tracker for strategy=ORB, checking broker API (engine restart fallback)' log line 5386 and 'no open position' 5395; APOLLOTYRE declined [symbol_rules] 11:00:10 (row 5592), TP1 13:05:10 (log 7686) and TP1.5 13:50:07 (9947). The engine log shows one startup at 08:31:40 and no restart before 19:52."
+      ],
+      "root_cause": "Not investigated; the fallback message does not distinguish 'never entered' from 'tracker empty after restart'. Candidate: word it by cause or check the trades.db declined row first.",
+      "fix": "",
+      "fix_commit": "",
+      "fix_explanation": "",
+      "verification": "",
+      "sources": [
+        "signal_engine/logs/signal_engine_analyze_2026-12-02.log"
+      ],
+      "history": [
+        {
+          "at": "2026-12-02T20:41:42+05:30",
+          "status": "open",
+          "note": "recorded"
+        }
+      ],
+      "created_at": "2026-12-02T20:41:42+05:30",
+      "updated_at": "2026-12-02T20:41:42+05:30"
+    },
+    {
+      "id": "BUG-058",
+      "title": "Entry that fills after the late-fill watch releases its hold is left untracked with no stop (ADANIENT 2026-12-03)",
+      "plain": "A buy order that took more than three minutes to go through was written off by the engine and then filled anyway, leaving shares with no stop-loss until the afternoon square-off.",
+      "kind": "BUG",
+      "severity": "HIGH",
+      "status": "open",
+      "owner": "",
+      "area": "signal_engine",
+      "strategies": [
+        "EVWAP-EARLY-PY",
+        "EVWAP-EARLY-PY-CAP4"
+      ],
+      "first_seen": "2026-12-03",
+      "last_seen": "2026-12-03",
+      "occurrences": [
+        "2026-12-03"
+      ],
+      "impact": "110 ADANIENT shares (55 per EVWAP tag) had no stop and no tracking from 13:23:47 / 13:25:07 until the 14:55:03 failsafe; the 14:45 time exit skipped them. Gross about -220.",
+      "evidence": [
+        "signal_engine_analyze_2026-12-03.log: 13:20:51 and 13:20:58 Timeout sending order; 13:23:12 'ENTRY ADANIENT ... not on the broker, hold released' for both tags",
+        "openalgo_2026-12-03.log: Slow sandbox place_order ADANIENT total=198845ms (price=198715ms) and total=81485ms",
+        "db/sandbox.db: 26120348227342 BUY 55 @2592.3 13:23:47; 26120348307326 BUY 55 @2592.9 13:25:07; 26120353703882 untagged SELL 110 @2590.6 14:55:03; no ADANIENT stop order",
+        "eod-2026-12-03.md: 3 broker fills with no matching engine order (ADANIENT)"
+      ],
+      "root_cause": "The 120 s late-fill watch concluded 'not on the broker' and released the hold while the core place_order was still waiting on its price lookup, before the order existed. Nothing afterwards detected the untracked position. Proposed fix (needs owner approval): hold and watch until the core in-flight window (300 s) passes or the order is final, plus a periodic untracked-position check; regression test with a fill after 120 s.",
+      "fix": "",
+      "fix_commit": "",
+      "fix_explanation": "",
+      "verification": "",
+      "sources": [],
+      "history": [
+        {
+          "at": "2026-12-03T15:47:10+05:30",
+          "status": "open",
+          "note": "recorded"
+        }
+      ],
+      "created_at": "2026-12-03T15:47:10+05:30",
+      "updated_at": "2026-12-03T15:47:10+05:30"
+    },
+    {
+      "id": "BUG-059",
+      "title": "A runner-stop re-placement that times out leaves the tracked stop at the old level, so the late-accepted stop is never adopted",
+      "plain": "When the engine moves a runner's stop and the request times out, it keeps looking for a stop at the old level. The stop the sandbox accepted late at the new level is never recognised.",
+      "kind": "BUG",
+      "severity": "HIGH",
+      "status": "open",
+      "owner": "",
+      "area": "signal_engine",
+      "strategies": [
+        "ORB-PY"
+      ],
+      "first_seen": "2026-12-04",
+      "last_seen": "2026-12-04",
+      "occurrences": [
+        "2026-12-04"
+      ],
+      "impact": "After a runner-stop (trailing/TP1 re-placement) request times out, the tracker keeps sl at the old level; its retry looks for a stop at that old level and cannot match a stop the sandbox accepted late at the new level, so the late stop is not adopted. A subsequent retry could then send a second stop (inferred, not observed).",
+      "evidence": [
+        "OBSERVED 2026-12-04 KOTAKBANK [ORB-PY] runner 52 shares: old stop cancelled 10:40:29.9; 'Timeout sending order' for the runner stop at 10:40:51; the sandbox created SELL 52 SL-M 530.8, order 26120438506872, at 10:41:46.9 (place_order stalled 73,691 ms in the quote stage); the engine's retries at 10:41:07, 10:41:40 and 10:42:12 each logged that the stop 'has not appeared' (the last 26 s after the sandbox row existed); the stop filled at 10:42:39 and +153.40 was booked correctly; trades.db close row shows sl=517.034 and order_id '-TRACKER-', i.e. the tracker still held the old level. No damage occurred. CODE READING (not observed): _place_runner_sl (signal_engine/main.py ~1805) on failure leaves the tracked stop at the old level; the tracker retry searches the order book with sl_price=pos.sl (signal_engine/tracker.py ~1399) so it cannot match the new level. INFERRED, NOT OBSERVED: had the stop not filled before the hold expired, the next retry could send a second stop at the old level for 52 shares (104 shares of stop on 52 held, one at the wrong level). Related: BUG-007 (trigger: quote stall), BUG-042."
+      ],
+      "root_cause": "CODE READING (not observed, not yet reproduced): _place_runner_sl (signal_engine/main.py ~1805) on failure leaves the tracked stop at the old level; the tracker retry searches the order book with sl_price=pos.sl (signal_engine/tracker.py ~1399) so it cannot match a stop at the new level.",
+      "fix": "",
+      "fix_commit": "db4598ebc7c56a03dece0a7ccb4c31cd17c3bdc4",
+      "fix_explanation": "",
+      "verification": "",
+      "sources": [
+        "signal_engine/main.py",
+        "signal_engine/tracker.py"
+      ],
+      "history": [
+        {
+          "at": "2026-12-04T11:19:52+05:30",
+          "status": "open",
+          "note": "recorded"
+        },
+        {
+          "at": "2026-12-06T11:30:54+05:30",
+          "status": "open",
+          "note": "fix_commit changed"
+        },
+        {
+          "at": "2026-12-06T11:30:54+05:30",
+          "status": "open",
+          "note": "Partial fix committed as db4598ebc7c56a03dece0a7ccb4c31cd17c3bdc4 (2026-12-04): sandbox only: a runner stop move with an unknown outcome tracks the new level so the retry adopts the late stop, plus a quantity guard that adopts a working stop of the position's quantity and never cancels. Stays open: remaining limitations: sandbox only; live crossed-level recovery unresolved (BUG-063, BUG-064); restart loses episode state; break-even path BUG-061. Not verified: verify when a sandbox runner-stop timeout / stop-timeout event is adopted without a duplicate."
+        }
+      ],
+      "created_at": "2026-12-04T11:19:52+05:30",
+      "updated_at": "2026-12-06T11:30:54+05:30"
+    },
+    {
+      "id": "BUG-060",
+      "title": "The sandbox feed-price helper never returns a price in production: its health check can never pass",
+      "plain": "",
+      "kind": "BUG",
+      "severity": "MEDIUM",
+      "status": "open",
+      "owner": "",
+      "area": "sandbox",
+      "strategies": [],
+      "first_seen": "2026-12-04",
+      "last_seen": "2026-12-04",
+      "occurrences": [
+        "2026-12-04"
+      ],
+      "impact": "sandbox/feed_price.py feed_quote requires MarketDataService.is_trade_management_safe(), which needs the feed connection status to be authenticated; only update_connection_status sets that status and nothing in the repo calls it, so the status stays disconnected. The BUG-019 reduce-only exit ladder therefore never prices an exit from the feed.",
+      "evidence": [
+        "OBSERVED: log/*.log contains 140 'ladder=fallback-open' lines and zero 'ladder=feed' lines (checked 2026-12-04). CODE READING: sandbox/feed_price.py:45 gate; services/market_data_service.py:255-257 and 783-802 is_trade_management_safe; update_connection_status at :883 has no caller in the repo. TEST GAP: test/test_sandbox_feed_price_guard.py:38 stubs the health check, so the tests pass. Note: fixing the check changes how BUG-019 exits are priced and needs separate owner approval; BUG-007 mitigation deliberately bypasses this check for strategy-tagged stops and leaves BUG-019 unchanged."
+      ],
+      "root_cause": "",
+      "fix": "",
+      "fix_commit": "",
+      "fix_explanation": "",
+      "verification": "",
+      "sources": [
+        "sandbox/feed_price.py, services/market_data_service.py"
+      ],
+      "history": [
+        {
+          "at": "2026-12-04T13:02:32+05:30",
+          "status": "open",
+          "note": "recorded"
+        }
+      ],
+      "created_at": "2026-12-04T13:02:32+05:30",
+      "updated_at": "2026-12-04T13:02:32+05:30"
+    },
+    {
+      "id": "BUG-061",
+      "title": "The no-progress break-even stop move has the same ambiguous-timeout defect as the runner-stop move",
+      "plain": "",
+      "kind": "BUG",
+      "severity": "MEDIUM",
+      "status": "open",
+      "owner": "",
+      "area": "signal_engine",
+      "strategies": [],
+      "first_seen": "2026-12-04",
+      "last_seen": "2026-12-04",
+      "occurrences": [
+        "2026-12-04"
+      ],
+      "impact": "_no_progress_break_even (signal_engine/tracker.py ~2242-2252 cancels the old stop, ~2480-2497 moves pos.sl only on success): when the new stop request times out, pos.sl stays at the old level, so the tracker retry searches at the old level and cannot adopt a late-accepted stop at the break-even level; a later retry could send a second stop.",
+      "evidence": [
+        "CODE READING ONLY (not observed in production): same pattern as BUG-059; identified by the BUG-059 design review 2026-12-04. Not yet reproduced; no incident. Related: BUG-059 (runner stop; fix design being finalised), BUG-007 (trigger). Follow-up to be fixed after BUG-059 using the same ambiguity predicate; kept separate by owner decision."
+      ],
+      "root_cause": "code reading, not reproduced",
+      "fix": "",
+      "fix_commit": "",
+      "fix_explanation": "",
+      "verification": "",
+      "sources": [
+        "signal_engine/tracker.py"
+      ],
+      "history": [
+        {
+          "at": "2026-12-04T13:02:32+05:30",
+          "status": "open",
+          "note": "recorded"
+        }
+      ],
+      "created_at": "2026-12-04T13:02:32+05:30",
+      "updated_at": "2026-12-04T13:02:32+05:30"
+    },
+    {
+      "id": "BUG-062",
+      "title": "Under Gunicorn and Docker the app process never receives market ticks: the sandbox tick engine and the BUG-019 feed ladder cannot work, and docs/websocket-architecture.md says otherwise",
+      "plain": "",
+      "kind": "BUG",
+      "severity": "MEDIUM",
+      "status": "open",
+      "owner": "",
+      "area": "ops",
+      "strategies": [],
+      "first_seen": "2026-12-04",
+      "last_seen": "2026-12-04",
+      "occurrences": [
+        "2026-12-04"
+      ],
+      "impact": "MarketDataService is a per-process singleton fed only by the websocket proxy's ZMQ listener (websocket_proxy/server.py:2092-2093). Under gunicorn eventlet/gthread and Docker the proxy runs as a separate process (websocket_proxy/app_integration.py:135-141, install/openalgo-gunicorn.sh, start.sh), so the app process cache is never filled: the sandbox websocket execution engine switches to REST polling and stays there, and feed-price paths (BUG-019 ladder, any feed_quote/get_ltp use) cannot return prices. Only the dev server (proxy in-process) fills the cache.",
+      "evidence": [
+        "VERIFIED (code reading 2026-12-04): websocket_proxy/server.py:2092-2093 is the only feeder; services/websocket_client.py:885-892 writes ticks only to its own market_data_cache and never calls MarketDataService; register_user_callback (services/market_data_service.py:863-881) has no caller; is_trade_management_safe is dead in every mode (status never set: market_data_service.py:194, 227-244, 255-257, 783-801; see BUG-060). VERIFIED on this machine: dev server (python3 app.py, one PID owns ports 5000/8765/5555); 18 sandbox SL-M fills 'triggered at LTP' 09:55-11:39 with no polling cycles around them (tick handler fired them); polling fallback ran only 09:35:15 and 12:36:40-12:40:46 (feed reconnect at 12:36:07). INFERRED (not run under gunicorn/Docker): the empty cache and permanent polling mode there; docs/websocket-architecture.md lines 171, 222, 230 state the service is in-process, which is false outside the dev server. Measured polling cycle 7-22 s normally (multiquote 2.1-6.9 s, once 17 s, plus 5 s sleep); during a REST stall it could reach about 2S+5. Related: BUG-007 mitigation uses a 30 s feed-alive guard so it is behaviour-neutral in those modes; BUG-060. No architecture change proposed here."
+      ],
+      "root_cause": "",
+      "fix": "",
+      "fix_commit": "",
+      "fix_explanation": "",
+      "verification": "",
+      "sources": [],
+      "history": [
+        {
+          "at": "2026-12-04T15:01:25+05:30",
+          "status": "open",
+          "note": "recorded"
+        }
+      ],
+      "created_at": "2026-12-04T15:01:25+05:30",
+      "updated_at": "2026-12-04T15:01:25+05:30"
+    },
+    {
+      "id": "BUG-063",
+      "title": "A live broker that accepts a stop and rejects it later in the order book makes the engine re-send the same stop about every 120 s and reset its retry count, so no 'STILL UNPROTECTED' line is ever written",
+      "plain": "",
+      "kind": "BUG",
+      "severity": "HIGH",
+      "status": "open",
+      "owner": "",
+      "area": "signal_engine",
+      "strategies": [],
+      "first_seen": "2026-12-04",
+      "last_seen": "2026-12-04",
+      "occurrences": [
+        "2026-12-04"
+      ],
+      "impact": "On a live broker a stop that is rejected after acceptance (broker order status REJECTED/cancelled in the book) leaves the position with no working stop while the tracker re-sends the same stop on the retry cycle without ever reaching the escalation line. Already reachable today when a runner stop is moved to a crossed level (main.py ~1826); BUG-059's change would make the loop reachable from one more path.",
+      "evidence": [
+        "CODE READING ONLY, not observed in production (BUG-059 safety analysis 2026-12-04): tracker.py:1305-1340 resets the retry counter each time the re-sent stop is seen as missing; the 'SL FAILED ... STILL UNPROTECTED' log line (tracker.py:1412-1423) is therefore never written. INFERRED: some brokers (the Zerodha convention) accept a stop and reject it later in the order book; no live evidence in the repo or logs. Flattrade behaviour for a crossed stop is not verified. Related: BUG-059 (sandbox-only fix; live crossed-level recovery unresolved), BUG-061."
+      ],
+      "root_cause": "code reading, not reproduced",
+      "fix": "",
+      "fix_commit": "",
+      "fix_explanation": "",
+      "verification": "",
+      "sources": [],
+      "history": [
+        {
+          "at": "2026-12-04T15:01:25+05:30",
+          "status": "open",
+          "note": "recorded"
+        }
+      ],
+      "created_at": "2026-12-04T15:01:25+05:30",
+      "updated_at": "2026-12-04T15:01:25+05:30"
+    },
+    {
+      "id": "BUG-064",
+      "title": "No real-time notification when a position remains unprotected: outgoing Telegram was removed and 'STILL UNPROTECTED' is only a log line",
+      "plain": "",
+      "kind": "BUG",
+      "severity": "HIGH",
+      "status": "open",
+      "owner": "",
+      "area": "signal_engine",
+      "strategies": [],
+      "first_seen": "2026-12-04",
+      "last_seen": "2026-12-04",
+      "occurrences": [
+        "2026-12-04"
+      ],
+      "impact": "A live or sandbox position whose protective stop cannot be placed is reported only in the engine log, so the owner learns of it from the log or the next close-day review; with alert-only recovery a position can stay unprotected until an exit signal, a manual exit or the 14:45 time exit (about 4 hours from a 10:41 failure).",
+      "evidence": [
+        "CODE/TEST READING: outgoing Telegram removed in November 2026 (signal_engine/tests/test_no_outgoing_telegram.py:1-17); 'SL FAILED ... STILL UNPROTECTED' is a logger line (signal_engine/tracker.py:1412-1423). OBSERVED 2026-12-04: KOTAKBANK [ORB-PY] runner had no working stop for 77 s (10:40:29-10:41:46) and the log line 'unprotected until TP1.5/time-exit' was the only signal. Owner decision pending on the channel (the log-only design for INVALID_IP alerts was an earlier owner decision: the replacement channel must be chosen by the owner)."
+      ],
+      "root_cause": "",
+      "fix": "",
+      "fix_commit": "",
+      "fix_explanation": "",
+      "verification": "",
+      "sources": [],
+      "history": [
+        {
+          "at": "2026-12-04T15:01:25+05:30",
+          "status": "open",
+          "note": "recorded"
+        }
+      ],
+      "created_at": "2026-12-04T15:01:25+05:30",
+      "updated_at": "2026-12-04T15:01:25+05:30"
+    },
+    {
+      "id": "BUG-065",
+      "title": "A recovered position with a zero or invalid stop-loss raises in the tracker's stop retry, never gets a stop and blocks other positions' stop retries",
+      "plain": "If a position is recovered with no valid stop price, the engine hits an error instead of raising a loud alert, that position stays without a stop, and the same error stops the engine from retrying the stops of your other positions in that cycle.",
+      "kind": "BUG",
+      "severity": "HIGH",
+      "status": "open",
+      "owner": "",
+      "area": "signal_engine",
+      "strategies": [],
+      "first_seen": "2026-12-06",
+      "last_seen": "2026-12-06",
+      "occurrences": [
+        "2026-12-06"
+      ],
+      "impact": "A recovered position with sl=0 (or negative/NaN) never receives a protective stop. The 'SL FAILED ... STILL UNPROTECTED' alert is not reached; only 'Position tracker poll failed' appears. While the bad position's retry is due, stop retries for positions after it are skipped, so one bad position can leave others unprotected. Pre-existing, not caused by the 2.0.4.0 upgrade.",
+      "evidence": [
+        "CODE READING 2026-12-06, line numbers re-verified against primary HEAD 0c0a47e5c: signal_engine/main.py:541,550,556-572 (recovered position carries signal.sl, 0 for an EXIT signal, when no entry trade is found); executor.py:907 round_to_tick(sl_price) unguarded in place_sl_order; features/instruments.py:58-59 raises ValueError for price<=0 or NaN; tracker.py:1222 and 1343-1400 (_retry_missing_sl, no try/except around place_sl_order at 1395); tracker.py:2472 and 2498 (same unguarded call); tracker.py:3722-3726 poll loop logs 'Position tracker poll failed'.",
+        "Upgrade record: docs/upgrade-2.0.4.0.md on branch task/upstream-2.0.4.0 states this is not fixed by the upgrade. Not reproduced at runtime; confirmed by code reading only."
+      ],
+      "root_cause": "Two parts to fix. (i) A recovered or invalid stop value (sl<=0 or NaN) is not guarded: executor.place_sl_order (executor.py:907) calls round_to_tick (executor.py:682) -> safe_tick (features/instruments.py:81) -> tick_for_price, which raises ValueError('price must be positive') at features/instruments.py:59, before place_sl_order's own retry loop. tracker._retry_missing_sl (tracker.py:1343-1400, call at 1395) therefore never reaches the critical 'SL FAILED / STILL UNPROTECTED' alert (tracker.py:1423-1426) and nothing visible says the position has no stop. Needed: a visible critical alert when a stop is sl<=0 or NaN. (ii) The exception is not caught per position: _retry_missing_sl is called at tracker.py:1222 outside the per-position try/except of the check loop (1209-1215), and the other callers (_restore_stop_after_failed_exit tracker.py:2472, no-progress stop move 2498) have none either. It reaches the poll loop (tracker.py:3722-3726), which survives and logs 'Position tracker poll failed', but the rest of that cycle (positions after the bad one in _retry_missing_sl, and the steps after line 1222) is skipped. Needed: per-position try/except in the tracker retry/restore paths. Origin of sl=0: EXIT-signal recovery in signal_engine/main.py (call at 541, sl=sl_price at 550) falls back to the signal's synthesized sl=0 when trades.db has no entry (main.py:556-572). Found by upgrade review 2026-12-06. Pre-existing, not caused by the 2.0.4.0 upgrade; not fixed there. Related: BUG-064 (alert channel), BUG-050.",
+      "fix": "",
+      "fix_commit": "",
+      "fix_explanation": "",
+      "verification": "",
+      "sources": [
+        "signal_engine/tracker.py",
+        "signal_engine/main.py",
+        "signal_engine/executor.py",
+        "signal_engine/features/instruments.py",
+        "docs/upgrade-2.0.4.0.md"
+      ],
+      "history": [
+        {
+          "at": "2026-12-06T13:44:35+05:30",
+          "status": "open",
+          "note": "recorded"
+        }
+      ],
+      "created_at": "2026-12-06T13:44:35+05:30",
+      "updated_at": "2026-12-06T13:44:35+05:30"
     }
   ]
 }
