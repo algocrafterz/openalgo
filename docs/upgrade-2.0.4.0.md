@@ -77,3 +77,16 @@
 - vitest Navbar, Positions, OrderBook: 25 passed.
 - Earlier review batches (auth 54, sandbox lifecycle 84, scheduler) passed. `test/test_auto_login.py` has
   16 env-dependent failures, untouched by the merge.
+
+## Merge of INT db4598ebc (BUG-007 stop trigger on feed, BUG-059 runner stop adoption)
+- Merge commit 24daf13e8, 0 conflicts (`sandbox/order_manager.py` auto-merged).
+- Interaction verdict SAFE: upstream order-id scheme (`_generate_order_id`, process-wide `_order_id_lock`, leaf lock)
+  and our feed stop check (`order_manager.py` ~L740-800) do not share locks; the engine's `_lock` is released
+  before it fires a tick, so no lock-order inversion. `api_order_status` reports trigger pending as "open";
+  signal_engine treats "trigger pending" and "open" alike (`executor.py:24`, `tracker.py:468`).
+- Not covered: two worker processes could draw the same millisecond id (check-then-insert; unique index rejects).
+- Tests, explicit files, scratch env: sandbox/stop/runner-adoption 445 passed 10 skipped; gthread sandbox +
+  sandbox files 244 passed 2 skipped; Flattrade/orderstatus/fills 175 passed 3 skipped; 9 auth files 50 passed;
+  signal_engine executor/tracker/main/stop files 724 passed.
+- `test/test_device_auth_api_gate.py` fails to collect here: stdlib `test` package shadows `test/` (no `__init__.py`).
+  New upstream file, not caused by this merge. gunicorn and eventlet are not installed in this venv.
