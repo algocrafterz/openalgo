@@ -6,6 +6,24 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
+## [Unreleased]
+
+### Strategy Evaluation Score
+
+A new read-only endpoint, `GET /api/strategy-pnl/evaluation`, scores each strategy from 0 to
+100 in Sandbox and in Live, separately, on a net-after-estimated-charges basis. It is decision
+support for the owner, not a trading signal.
+
+- Five components: Profitability 30, Risk 25, Consistency 20, Execution 15, Evidence 10. Missing
+  data is removed and the component rescaled. A component with under half its data is shown as
+  Not assessed.
+- Fewer than 10 trades is not scored. Fewer than 20 trades is low confidence. The verdict is held
+  down for fewer than 20 sessions, execution problems, time-outs above 5 percent, adverse
+  slippage above 15 bps, and a net result of zero or below. The points themselves are not changed.
+- Live is always held at Mixed until Live data is verified against broker records.
+- Nothing existing changes: the daily, compare, excursions and export routes behave as before.
+  The rules are in docs/strategy-daily-performance.md.
+
 ## [2.0.4.0] - 2026-12-02
 
 ### Frontend Hardening Release
