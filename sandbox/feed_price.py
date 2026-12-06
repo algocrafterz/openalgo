@@ -19,12 +19,17 @@ The one exception is a strategy-tagged MARKET order that only reduces a held pos
 it is priced from here at the last price, so it never waits on a REST quote under the position
 lock.
 
+A second exception (BUG-007): a strategy-tagged SL/SL-M order checks its trigger against the
+symbol's last tick (``stop_trigger_tick``) when this process's feed is alive
+(``process_feed_alive``). It uses the last price only, as the execution engines do on a tick.
+
 Every refusal returns None and the caller continues on its existing REST path and failure
 policy. Nothing here ever raises.
 """
 
 from __future__ import annotations
 
+import math
 import time
 
 from services.market_data_service import get_market_data_service
@@ -71,3 +76,57 @@ def feed_quote(symbol: str, exchange: str, max_age: float) -> dict | None:
     except Exception:
         logger.debug(f"Feed pricing unavailable for {symbol}", exc_info=True)
         return None
+
+
+def process_feed_alive(max_age_s: float) -> bool:
+    """BUG-007. True when THIS process received any feed tick in the last ``max_age_s`` seconds.
+
+    Uses the process-wide last-tick time (``is_data_fresh`` without a symbol). It is False when
+    no tick ever arrived, which is the normal state under gunicorn and Docker: the websocket
+    proxy runs in another process there, so this process's market-data cache is never filled.
+    Never raises; an error counts as not alive.
+    """
+    try:
+        return bool(get_market_data_service().is_data_fresh(max_age_seconds=max_age_s))
+    except Exception:
+        logger.debug("Feed liveness check failed", exc_info=True)
+        return False
+
+
+def stop_trigger_tick(symbol: str, exchange: str, max_age_s: float):
+    """BUG-007. The symbol's last feed tick for a stop-order trigger check.
+
+    Returns ``(ltp, age_s, reason)``. ``ltp`` is a positive float only when the tick is usable
+    (``reason == "fresh"``); otherwise it is None and ``reason`` is one of ``no-tick``,
+    ``stale``, ``clock``, ``bad-ltp`` or ``error``. ``age_s`` is the tick age when known.
+
+    Unlike ``feed_quote`` this does not ask ``is_trade_management_safe``: its connection
+    status is never set in this codebase, so it always refuses. A per-symbol tick at most
+    ``max_age_s`` old already proves the feed delivered data that recently. Never raises.
+    """
+    try:
+        data = get_market_data_service().get_all_data(symbol, exchange)
+        last_update = data.get("last_update") if data else None
+        if not last_update:
+            return None, None, "no-tick"
+
+        age = time.time() - float(last_update)
+        if age < -_CLOCK_SKEW_TOLERANCE_SECONDS:
+            return None, age, "clock"
+        age = max(age, 0.0)
+        if age > max_age_s:
+            return None, age, "stale"
+
+        ltp_entry = data.get("ltp")
+        ltp = ltp_entry.get("value") if isinstance(ltp_entry, dict) else None
+        if (
+            isinstance(ltp, bool)
+            or not isinstance(ltp, (int, float))
+            or not math.isfinite(ltp)
+            or ltp <= 0
+        ):
+            return None, age, "bad-ltp"
+        return float(ltp), age, "fresh"
+    except Exception:
+        logger.debug(f"Stop trigger tick unavailable for {symbol}", exc_info=True)
+        return None, None, "error"

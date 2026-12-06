@@ -11,6 +11,7 @@ from typing import Optional
 import httpx
 from loguru import logger
 
+from signal_engine import mode_guard
 from signal_engine.config import settings
 from signal_engine.features.instruments import safe_tick
 from signal_engine.models import Action, Direction, Order, OrderStatus, Signal, TradeResult
@@ -339,6 +340,132 @@ def _note_episode(key, owner: str, order: Order) -> None:
     shape = (int(order.quantity), float(order.trigger_price))
     if shape not in info.shapes:
         info.shapes.append(shape)
+
+
+# ---------------------------------------------------------------------------------------------
+# BUG-059 (KOTAKBANK [ORB-PY] 2026-12-04): a runner stop re-placement whose outcome is unknown.
+# SANDBOX ONLY: every rule below is active only while sandbox_stop_rules() is True. On a live
+# broker (or before startup has resolved the mode, or after a mode flip) the code paths are the
+# ones that ran before this change. Rules, decided by the owner:
+#   - an existing live stop of the position's quantity is adopted, even at an older, looser level;
+#   - a valid protective stop is never cancelled to obtain a tighter one;
+#   - the live stop quantity of a leg never exceeds the position: a surplus copy is removed only
+#     through the verified duplicate sweep, which never cancels the stop it keeps;
+#   - a live stop larger than the position (it would over-sell) is not a valid protective stop.
+# All of this is in memory, like the episode state above: a restart forgets it.
+# ---------------------------------------------------------------------------------------------
+
+#: order id -> trigger of a stop the BUG-059 rules adopted in place of the requested level. The
+#: caller reads it once (adopted_stop_level) and moves its tracked level to the stop that works.
+_ADOPTED_LEVEL: dict[str, float] = {}
+_ADOPTED_LEVEL_MAX = 200
+
+
+def sandbox_stop_rules() -> bool:
+    """True when the BUG-059 stop rules apply: the engine started against the sandbox (analyze
+    mode) and OpenAlgo has not changed mode since. An unknown mode, live, or a flip is False."""
+    return mode_guard.startup_phase() == "analyze" and not mode_guard.mode_halted()
+
+
+def stop_outcome_unknown(
+    strategy_tag: str, symbol: str, direction: "Direction", quantity: int, sl_price: float
+) -> bool:
+    """Read-only: was a stop of exactly this quantity and level sent in the current, unresolved
+    episode with an outcome nobody knows (a timeout, or a refusal because it is still in flight)?
+
+    Call it straight after place_sl_order returns, with nothing awaited in between, so the
+    registries are the ones that call left. A clear refusal with no unknown send is False.
+    """
+    action = Action.SELL if direction == Direction.LONG else Action.BUY
+    key = (strategy_tag.upper(), symbol.upper(), action.value)
+    trigger = round_to_tick(sl_price, "up" if direction == Direction.LONG else "down")
+    info = _EPISODE_SHAPES.get(key)
+    if key not in _UNCONFIRMED_SL or info is None:
+        return False
+    return any(int(q) == int(quantity) and _trigger_matches(t, trigger) for q, t in info.shapes)
+
+
+def adopted_stop_level(order_id: str) -> float | None:
+    """The trigger of a stop adopted in place of the requested level, once; None otherwise."""
+    return _ADOPTED_LEVEL.pop(order_id, None) if isinstance(order_id, str) and order_id else None
+
+
+def _episode_hold_open(key) -> bool:
+    """The current episode has an unknown-outcome send that may still land (sandbox rules)."""
+    info = _EPISODE_SHAPES.get(key)
+    if key not in _UNCONFIRMED_SL or info is None or not info.shapes:
+        return False
+    last = max(_INFLIGHT_SEEN.get(key, float("-inf")), _LAST_UNKNOWN_SEND.get(key, float("-inf")))
+    return time.monotonic() - last < _INFLIGHT_HOLD_S
+
+
+def _row_shape(row: dict) -> tuple[int, float] | None:
+    try:
+        return int(row.get("quantity", 0)), float(row.get("trigger_price", 0) or 0)
+    except (TypeError, ValueError):
+        return None
+
+
+def _is_episode_copy(key, row: dict) -> bool:
+    """The live stop row matches a shape the current episode sent with an unknown outcome."""
+    info = _EPISODE_SHAPES.get(key)
+    shape = _row_shape(row)
+    if info is None or shape is None:
+        return False
+    return any(q == shape[0] and _trigger_matches(shape[1], t) for q, t in info.shapes)
+
+
+def _is_retired_copy(key, row: dict) -> bool:
+    """The row matches a shape of a retired episode (an earlier position's stop, BUG-042): it is
+    never adopted here; the stray resolver and the audited carry-over own it."""
+    shape = _row_shape(row)
+    if shape is None:
+        return False
+    return any(
+        q == shape[0] and _trigger_matches(shape[1], t)
+        for ep in _STRAY_WATCH.get(key, [])
+        if not ep.settled
+        for q, t in (ep.shapes or ((ep.quantity, ep.trigger),))
+    )
+
+
+def _valid_stop_to_keep(
+    key, rows: list[dict], quantity: int, exclude: str = "", owner: str = ""
+) -> dict | None:
+    """The live stop of the position's quantity to keep, or None.
+
+    Order: the executor's recorded stop for this position, then a stop that is not a copy of
+    the current episode's unknown sends (it was confirmed earlier), then the first one. A stop
+    of a retired episode (an earlier position) is never chosen.
+    """
+    valid = [
+        o
+        for o in rows
+        if _order_id(o) != exclude
+        and (_row_shape(o) or (0, 0.0))[0] == quantity
+        and not _is_retired_copy(key, o)
+    ]
+    if not valid:
+        return None
+    recorded_owner, recorded = _EPISODE_STOP.get(key, ("", ""))
+    if owner and recorded_owner and recorded_owner != owner:
+        recorded = ""  # another position's stop: no preference
+    for o in valid:
+        if recorded and _order_id(o) == recorded:
+            return o
+    for o in valid:
+        if not _is_episode_copy(key, o):
+            return o
+    return valid[0]
+
+
+def _note_adopted_level(order_id: str, row: dict, trigger_price: float) -> None:
+    shape = _row_shape(row)
+    if shape is None or _trigger_matches(shape[1], trigger_price):
+        return
+    if len(_ADOPTED_LEVEL) >= _ADOPTED_LEVEL_MAX:
+        _ADOPTED_LEVEL.pop(next(iter(_ADOPTED_LEVEL)))
+    _ADOPTED_LEVEL[order_id] = shape[1]
 
 
 def _expire_stray_watch() -> None:
@@ -750,6 +877,7 @@ async def place_sl_order(
     product: str,
     strategy_tag: str,
     owner: str = "",
+    reconcile: bool = False,
 ) -> TradeResult:
     """Place a SL-M order with retries. Reusable for initial bracket and re-placement after partial exit.
 
@@ -759,6 +887,13 @@ async def place_sl_order(
     `owner` is the entry order id of the position the stop protects. "" keeps the old behaviour.
     A non-empty owner that differs from the owner of an in-flight episode (sandbox) retires that
     episode instead of waiting for it (see retire_episode).
+
+    `reconcile=True` (a stop for a position that is already open, whose earlier submission may
+    still land) applies the BUG-059 quantity guard, in the sandbox only (sandbox_stop_rules): the
+    order book is read before any send, and a live stop of this strategy, symbol and side means
+    nothing is sent. A stop of the position's quantity is adopted instead, even at another level
+    (adopted_stop_level tells the caller its level); any other live stop holds the send. It never
+    cancels anything. On a live broker the flag changes nothing.
 
     Returns TradeResult — caller must check .status == OrderStatus.SUCCESS.
     """
@@ -790,7 +925,15 @@ async def place_sl_order(
     # retry) must see what the first one left on the book, not race it.
     async with _stop_lock(key):
         return await _place_sl_order_locked(
-            sl_order, trigger_price, symbol, strategy_tag, action, key, call_started, owner
+            sl_order,
+            trigger_price,
+            symbol,
+            strategy_tag,
+            action,
+            key,
+            call_started,
+            owner,
+            reconcile,
         )
 
 
@@ -803,6 +946,7 @@ async def _place_sl_order_locked(
     key,
     call_started: datetime,
     owner: str = "",
+    reconcile: bool = False,
 ) -> TradeResult:
     renewed = False  # this call retired another position's in-flight episode or met its copy
     if owner:
@@ -837,11 +981,25 @@ async def _place_sl_order_locked(
                     )
                     if adopted is not None:
                         return adopted
+    # BUG-059 quantity guard, sandbox only: one order-book read, reused by the scan below.
+    guard = reconcile and sandbox_stop_rules()
+    guard_book = None
+    if guard:
+        from signal_engine import api_client
+
+        guard_book = await api_client.fetch_orderbook()
+
+    async def _guard_read():
+        return guard_book
+
     if key in _UNCONFIRMED_SL:
         # An earlier submission for this stop timed out and was never resolved. It may have
         # landed (or even fired) since: adopt it, and send nothing without proof.
         found, readable = await _scan_resting_sl_order(
-            sl_order, trigger_price, since=_EPISODE_START.get(key, call_started)
+            sl_order,
+            trigger_price,
+            _guard_read if guard else None,
+            since=_EPISODE_START.get(key, call_started),
         )
         collision = _COLLISION.get(key)
         if found is not None and owner and collision is not None and collision[0] == owner:
@@ -851,6 +1009,20 @@ async def _place_sl_order_locked(
             if adopted is not None:
                 return adopted
             found = None  # not provably the old position's copy: never adopted across entries
+        if found is not None and guard and "already triggered" not in found.message:
+            kept = await _keep_working_stop(
+                key,
+                guard_book,
+                found.order_id,
+                sl_order,
+                trigger_price,
+                symbol,
+                strategy_tag,
+                action,
+                owner,
+            )
+            if kept is not None:
+                return kept
         if found is not None:
             logger.info(
                 f"SL for {symbol} adopted from an earlier unconfirmed submission: id={found.order_id}"
@@ -867,6 +1039,12 @@ async def _place_sl_order_locked(
         inflight_held = (
             time.monotonic() - _INFLIGHT_SEEN.get(key, float("-inf")) < _INFLIGHT_HOLD_S
         )
+        if guard and readable and guard_book is not None:
+            held = _guard_live_stops(
+                key, guard_book, sl_order, trigger_price, symbol, strategy_tag, action, owner
+            )
+            if held is not None:
+                return held
         if readable and (recent_unknown or inflight_held):
             # Reconciled just now: nothing is on the book, but the last submission's outcome is
             # still unknown and it may yet land. Sending again is the duplicate-stop path.
@@ -885,6 +1063,14 @@ async def _place_sl_order_locked(
                 status=OrderStatus.TIMEOUT,
                 message="earlier SL submission unconfirmed; order book unreadable",
             )
+    elif guard and guard_book is not None:
+        # Confirmed key: nothing of ours is in flight, but a stop may already be working (a cancel
+        # that did not take, an untracked copy). An unreadable book sends, as before.
+        held = _guard_live_stops(
+            key, guard_book, sl_order, trigger_price, symbol, strategy_tag, action, owner
+        )
+        if held is not None:
+            return held
 
     ambiguous = key in _UNCONFIRMED_SL
     result: TradeResult = TradeResult(status=OrderStatus.ERROR, message="Not attempted")
@@ -1036,6 +1222,88 @@ async def _place_sl_order_locked(
     return result
 
 
+def _guard_live_stops(
+    key,
+    book: list,
+    sl_order: Order,
+    trigger_price: float,
+    symbol: str,
+    strategy_tag: str,
+    action: Action,
+    owner: str,
+) -> TradeResult | None:
+    """BUG-059 quantity guard (sandbox): a result instead of a send, or None when no stop of this
+    strategy, symbol and side is working. Never cancels anything.
+
+    Every caller sends the whole position, so any live stop plus a new one exceeds it. A live stop
+    of the position's quantity is adopted, even at another level. Any other live stop (larger or
+    smaller than the position) holds the send: a second stop would sell more than is held.
+    """
+    rows = protective_orders(book, symbol, strategy_tag, action.value)
+    if not rows:
+        return None
+    keep = _valid_stop_to_keep(key, rows, sl_order.quantity, owner=owner)
+    if keep is None:
+        live_qty = sum((_row_shape(o) or (0, 0.0))[0] for o in rows)
+        logger.error(
+            f"SL for {symbol} [{strategy_tag}]: stop orders for {live_qty} shares are already working "
+            f"on a {sl_order.quantity}-share position; not sending another. Check the stop orders "
+            "for this symbol in the order book"
+        )
+        return TradeResult(status=OrderStatus.TIMEOUT, message=HOLD_MESSAGE)
+    keep_id = _order_id(keep)
+    level = (_row_shape(keep) or (0, trigger_price))[1]
+    logger.warning(
+        f"SL for {symbol} [{strategy_tag}]: stop {keep_id} for {sl_order.quantity} shares at {level} "
+        f"is already working; keeping it instead of sending a new one at {trigger_price}"
+    )
+    _note_adopted_level(keep_id, keep, trigger_price)
+    if len(rows) > 1 or key in _UNCONFIRMED_SL:
+        # A surplus stop, or a copy of an unknown send that may still land: the duplicate resolver
+        # keeps this stop and removes the rest through its verified sweep.
+        _PENDING_DUPLICATE_STOPS.add(key, keep_id)
+    if owner:
+        _EPISODE_STOP[key] = (owner, keep_id)
+    return TradeResult(
+        order_id=keep_id, status=OrderStatus.SUCCESS, message="kept the stop already working"
+    )
+
+
+async def _keep_working_stop(
+    key,
+    book: list | None,
+    copy_id: str,
+    sl_order: Order,
+    trigger_price: float,
+    symbol: str,
+    strategy_tag: str,
+    action: Action,
+    owner: str,
+) -> TradeResult | None:
+    """BUG-059 (sandbox): a late copy of this episode landed beside a stop of the position's
+    quantity that was already working. Keep that stop, remove the copy through the verified sweep
+    (a valid stop is never cancelled to get a tighter one). None when no such stop is live."""
+    if book is None:
+        return None
+    rows = protective_orders(book, symbol, strategy_tag, action.value)
+    keep = _valid_stop_to_keep(key, rows, sl_order.quantity, exclude=copy_id, owner=owner)
+    if keep is None or _is_episode_copy(key, keep):
+        return None
+    keep_id = _order_id(keep)
+    logger.warning(
+        f"SL for {symbol} [{strategy_tag}]: stop {keep_id} already protects the position; keeping it "
+        f"and removing the late copy {copy_id} so the stop quantity does not exceed the position"
+    )
+    _note_adopted_level(keep_id, keep, trigger_price)
+    await _remove_duplicate_stops(symbol, strategy_tag, action.value, keep_id)
+    _end_episode(key)
+    if owner:
+        _EPISODE_STOP[key] = (owner, keep_id)
+    return TradeResult(
+        order_id=keep_id, status=OrderStatus.SUCCESS, message="kept the stop already working"
+    )
+
+
 async def _adopt_carried_over(
     key,
     found: TradeResult,
@@ -1081,12 +1349,15 @@ async def adopt_resting_stop(
     strategy_tag: str,
     fetch_book=None,
     owner: str = "",
+    reconcile: bool = False,
 ) -> TradeResult | None:
     """Reconcile only: adopt a matching stop that landed late, send nothing.
 
     For a position whose submissions all ended unknown. Returns the stop (twins removed) or
     None when none is on the book or the book cannot be read. With an `owner`, a stop that an
     earlier position's retired episode sent is adopted only through the audited carry-over.
+    `reconcile=True` applies the BUG-059 rules in the sandbox only (see place_sl_order): a stop
+    of the position's quantity already working is kept, at its own level, over a late copy.
     """
     from signal_engine.models import Direction as _Direction
 
@@ -1099,16 +1370,50 @@ async def adopt_resting_stop(
     )
     key = (strategy_tag.upper(), symbol.upper(), action.value)
     owner = owner if isinstance(owner, str) else ""
+    guard = reconcile and sandbox_stop_rules()
+    read: list = []
+    if guard:
+        # Keep the one book read for the BUG-059 rules below.
+        inner = fetch_book
+        if inner is None:
+            from signal_engine.api_client import fetch_orderbook as inner
+
+        async def fetch_book():
+            book = await inner()
+            read.append(book)
+            return book
+
     async with _stop_lock(key):
         found, _readable = await _scan_resting_sl_order(
             order, trigger_price, fetch_book, since=_EPISODE_START.get(key)
         )
+        guard_book = read[0] if read else None
         if found is None:
+            if guard and guard_book is not None:
+                held = _guard_live_stops(
+                    key, guard_book, order, trigger_price, symbol, strategy_tag, action, owner
+                )
+                if held is not None and held.status == OrderStatus.SUCCESS:
+                    return held
             return None
         if _matching_retired(key, owner, quantity, trigger_price) is not None:
             return await _adopt_carried_over(
                 key, found, owner, order, trigger_price, symbol, strategy_tag, action, fetch_book
             )
+        if guard and "already triggered" not in found.message:
+            kept = await _keep_working_stop(
+                key,
+                guard_book,
+                found.order_id,
+                order,
+                trigger_price,
+                symbol,
+                strategy_tag,
+                action,
+                owner,
+            )
+            if kept is not None:
+                return kept
         logger.info(f"SL for {symbol} adopted by reconcile-only recovery: id={found.order_id}")
         await _remove_duplicate_stops(symbol, strategy_tag, action.value, found.order_id)
         _end_episode(key)
@@ -1438,10 +1743,20 @@ async def _reconcile_pending_key(key: tuple, entry, book: list, api_client) -> b
 
 async def _reconcile_pending_key_pass(key: tuple, entry, book: list, api_client) -> bool | None:
     strategy, symbol, action = key
-    live = [_order_id(o) for o in protective_orders(book, symbol, strategy, action)]
+    live_rows = protective_orders(book, symbol, strategy, action)
+    live = [_order_id(o) for o in live_rows]
     status_by_id = {_order_id(o): _order_status(o) for o in book if isinstance(o, dict)}
+    # BUG-059 rules (sandbox only; False on a live broker, so the passes below are unchanged).
+    episode_open = (
+        sandbox_stop_rules() and key not in _SCAN_BEFORE_CLEAR and _episode_hold_open(key)
+    )
     if len(live) <= 1:
         keep = entry.keep_id
+        if episode_open and live == [keep] and not _is_episode_copy(key, live_rows[0]):
+            # A stop of another level was kept (adopted) while this episode's copy may still land.
+            # Settling now would forget the key, and a copy landing later would sit beside it with
+            # nothing to remove it. Held until the copy lands (then swept) or the hold ends.
+            return None
         if not live and key not in _SCAN_BEFORE_CLEAR and _inflight_pending(key):
             # The deferral belongs to the current episode only: a new position with another
             # owner retires the old episode (retire_episode drops this stamp), so it is not held
@@ -1467,6 +1782,14 @@ async def _reconcile_pending_key_pass(key: tuple, entry, book: list, api_client)
             )
         _clear_unconfirmed(key)
         return True
+    if episode_open and not entry.keep_id and entry.prior_keep not in live:
+        copies = [o for o in live_rows if _is_episode_copy(key, o)]
+        if copies and len(copies) < len(live_rows):
+            # This episode's unknown-outcome copy has landed beside a stop of another shape.
+            # The first stop in the book is not a safe choice here: place_sl_order (the tracker's
+            # retry) reads the book and applies the owner's rules - a working stop of the position's
+            # quantity is kept and the copy removed; a larger stop gives way to the copy.
+            return None
     if entry.keep_id in live:
         keep = entry.keep_id
     elif entry.prior_keep in live:
@@ -1474,6 +1797,23 @@ async def _reconcile_pending_key_pass(key: tuple, entry, book: list, api_client)
     elif _EPISODE_STOP.get(key, ("", ""))[1] and _EPISODE_STOP[key][1] in live:
         keep = _EPISODE_STOP[key][1]  # the current position's own stop, never live[0] over it
     else:
+        keep = ""  # no stop is known to be ours: the first in the book (below)
+    if sandbox_stop_rules() and key in _UNCONFIRMED_SL and _EPISODE_SHAPES.get(key):
+        # BUG-059: a stop larger or smaller than the position is not a valid protective stop, and a
+        # stop confirmed before this episode's copy is kept over the copy (never cancelled to get
+        # the tighter level). Applies when no kept stop was chosen above, or it has a wrong size.
+        qtys = {q for q, _t in _EPISODE_SHAPES[key].shapes}
+        by_id = {_order_id(o): o for o in live_rows}
+        if not keep or (_row_shape(by_id[keep]) or (0, 0.0))[0] not in qtys:
+            sized = [
+                o
+                for o in live_rows
+                if (_row_shape(o) or (0, 0.0))[0] in qtys and not _is_retired_copy(key, o)
+            ]
+            sized.sort(key=lambda o: _is_episode_copy(key, o))
+            if sized:
+                keep = _order_id(sized[0])
+    if not keep:
         keep = live[0]
     entry.keep_id = keep
     entry.prior_keep = ""
