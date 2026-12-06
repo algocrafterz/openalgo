@@ -75,9 +75,13 @@ def get_api_response(endpoint, auth, method="GET", payload="", retry_count=0):
             f"Flattrade {endpoint} answered HTTP {response.status_code} with a body "
             f"that is not JSON: {response.text[:200]!r}"
         )
+        # An error, not Not_Ok: map_order_data/map_position_data turn every Not_Ok
+        # into an EMPTY book, and a caller (signal_engine reconcile) would read a
+        # failed read as "no orders / no positions". The services check
+        # status == "error" before mapping and answer 500, i.e. unreadable.
         return {
-            "stat": "Not_Ok",
-            "emsg": "Flattrade did not return data. If this continues, log in to the broker again.",
+            "status": "error",
+            "message": "Flattrade did not return data. If this continues, log in to the broker again.",
         }
 
     # Pacing alone is not enough: an account provisioned below the configured

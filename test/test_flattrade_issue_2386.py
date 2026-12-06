@@ -174,7 +174,7 @@ class _Client:
 
 
 @pytest.mark.parametrize("body", ["", "<html>Session Expired</html>", "not json"])
-def test_a_non_json_answer_is_a_not_ok_not_an_exception(monkeypatch, caplog, body):
+def test_a_non_json_answer_is_an_error_not_an_exception(monkeypatch, caplog, body):
     from broker.flattrade.api import order_api
 
     monkeypatch.setenv("BROKER_API_KEY", "FZ06120:::secret")
@@ -184,8 +184,10 @@ def test_a_non_json_answer_is_a_not_ok_not_an_exception(monkeypatch, caplog, bod
     with caplog.at_level(logging.DEBUG):
         result = order_api.get_order_book("dead-token")
 
-    assert result["stat"] == "Not_Ok"
-    assert "log in to the broker again" in result["emsg"]
+    # An error shape, not Not_Ok: Not_Ok would map to an empty book.
+    assert result["status"] == "error"
+    assert "stat" not in result
+    assert "log in to the broker again" in result["message"]
     assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
     assert any("502" in r.getMessage() for r in caplog.records if r.levelno == logging.DEBUG)
 
