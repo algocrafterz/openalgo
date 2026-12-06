@@ -188,18 +188,24 @@ def test_the_real_tracker_copy_still_loads_and_lists(tmp_path, monkeypatch, caps
     copy = str(tmp_path / "bugs.json")
     shutil.copy(REAL, copy)
     data = store.load(copy)
-    assert len(data["bugs"]) == 24
+    with open(REAL, encoding="utf-8") as fh:
+        on_file = json.load(fh)["bugs"]  # parsed independently of the store loader
+    expected = len(on_file)
+    assert expected > 0
+    assert len(data["bugs"]) == expected
+    ids = [b["id"] for b in data["bugs"]]
+    assert len(set(ids)) == len(ids)
     monkeypatch.setattr(store, "TRACKER_PATH", copy)
-    today = date(2026, 11, 25)
+    today = max(date.today(), date(2026, 11, 25))  # never before a record was written
     for bug in data["bugs"]:
         assert store.age_days(bug, today) >= 0
         store.is_overdue(bug, today)
         store.awaiting_verification(bug)
-        assert bug.get("owner", "") == ""
+        assert isinstance(bug.get("owner", ""), str)  # newer records carry an owner, old ones none
     assert main(["list", "--all", "--json"]) == 0
-    assert len(json.loads(capsys.readouterr().out)) == 24
+    assert len(json.loads(capsys.readouterr().out)) == expected
     assert main(["list", "--all"]) == 0
-    assert "24 bug(s)" in capsys.readouterr().out
+    assert f"{expected} bug(s)" in capsys.readouterr().out
     # an old record takes an edit without losing history
     before = len(data["bugs"][0]["history"])
     bug = store.update(data["bugs"][0]["id"], owner="x", path=copy)
