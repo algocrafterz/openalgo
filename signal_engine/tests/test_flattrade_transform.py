@@ -209,11 +209,9 @@ class TestMppFallback:
         assert float(result["prc"]) < 200.9
 
     def test_sl_m_with_zero_trigger_price(self, mock_broker_data, mock_get_br_symbol):
-        """A zero trigger is malformed input, but the price type must still be valid."""
-        from broker.flattrade.mapping.transform_data import transform_data
+        """A zero trigger is refused before anything is sent (upstream 3f7fcd295)."""
+        from broker.flattrade.mapping.transform_data import SLMOrderRefused, transform_data
 
         data = _make_order_data(pricetype="SL-M", action="SELL", trigger_price=0)
-        result = transform_data(data, token="3787", auth_token="test_token")
-
-        # Rejected by the broker on price, not on an unsupported price type.
-        assert result["prctyp"] == "SL-LMT"
+        with pytest.raises(SLMOrderRefused, match="needs a trigger price"):
+            transform_data(data, token="3787", auth_token="test_token")
