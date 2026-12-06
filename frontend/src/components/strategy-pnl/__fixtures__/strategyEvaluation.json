@@ -1,0 +1,498 @@
+{
+ "status": "success",
+ "mode": "both",
+ "period": {
+  "start": "2026-11-01",
+  "end": "2026-11-30",
+  "label": "30d"
+ },
+ "included": [],
+ "excluded": [],
+ "basis": "net after estimated charges",
+ "modes": {
+  "analyze": {
+   "mode": "analyze",
+   "mode_label": "Sandbox",
+   "strategies": [
+    {
+     "strategy": "BREAKINGTRADE-RI",
+     "mode": "analyze",
+     "mode_label": "Sandbox",
+     "basis": "net after estimated charges",
+     "sample": {
+      "trades": 47,
+      "own_sessions": 13,
+      "window": {
+       "start": "2026-11-01",
+       "end": "2026-11-30",
+       "label": "30d",
+       "short": false
+      }
+     },
+     "confidence": "Limited",
+     "total": 50,
+     "verdict": "Mixed",
+     "score_verdict": "Mixed",
+     "components": [
+      {
+       "name": "profitability",
+       "label": "Profitability",
+       "points": 12.0,
+       "max": 30,
+       "available_points": 30,
+       "rescaled": false,
+       "status": "assessed",
+       "sub_inputs": [
+        {
+         "name": "net_profit_factor",
+         "label": "Net profit factor",
+         "points": 6.0,
+         "max": 15,
+         "value": 1.0626844900919266,
+         "value_text": "1.06",
+         "available": true,
+         "note": null
+        },
+        {
+         "name": "edge_check",
+         "label": "Edge check",
+         "points": 6.0,
+         "max": 10,
+         "value": "positive_inconclusive",
+         "value_text": "positive inconclusive",
+         "available": true,
+         "note": null
+        },
+        {
+         "name": "charges_share",
+         "label": "Charges as a share of gross profit",
+         "points": 0.0,
+         "max": 5,
+         "value": 67.58,
+         "value_text": "67.6 pct",
+         "available": true,
+         "note": null
+        }
+       ]
+      },
+      {
+       "name": "risk",
+       "label": "Risk",
+       "points": 8.0,
+       "max": 25,
+       "available_points": 25,
+       "rescaled": false,
+       "status": "assessed",
+       "sub_inputs": [
+        {
+         "name": "recovery_factor",
+         "label": "Recovery factor",
+         "points": 0.0,
+         "max": 10,
+         "value": 0.12,
+         "value_text": "0.12",
+         "available": true,
+         "note": null
+        },
+        {
+         "name": "consecutive_losing_days",
+         "label": "Longest run of losing days",
+         "points": 0.0,
+         "max": 7,
+         "value": 5,
+         "value_text": "5 days",
+         "available": true,
+         "note": null
+        },
+        {
+         "name": "avg_loss_r",
+         "label": "Average loss in R",
+         "points": 8.0,
+         "max": 8,
+         "value": 0.2704380952380952,
+         "value_text": "0.27",
+         "available": true,
+         "note": null
+        }
+       ]
+      },
+      {
+       "name": "consistency",
+       "label": "Consistency",
+       "points": 12.0,
+       "max": 20,
+       "available_points": 20,
+       "rescaled": false,
+       "status": "assessed",
+       "sub_inputs": [
+        {
+         "name": "profitable_day_share",
+         "label": "Profitable days",
+         "points": 6.0,
+         "max": 8,
+         "value": 53.85,
+         "value_text": "53.9 pct",
+         "available": true,
+         "note": null
+        },
+        {
+         "name": "positive_ex_best_day",
+         "label": "Still positive without the best day",
+         "points": 0.0,
+         "max": 6,
+         "value": -591.03,
+         "value_text": "-591.03 rupees",
+         "available": true,
+         "note": null
+        },
+        {
+         "name": "net_expectancy_last20",
+         "label": "Net expectancy of the latest 20 trades",
+         "points": 6.0,
+         "max": 6,
+         "value": 33.43,
+         "value_text": "33.43 rupees per trade",
+         "available": true,
+         "note": null
+        }
+       ]
+      },
+      {
+       "name": "execution",
+       "label": "Execution",
+       "points": 13.0,
+       "max": 15,
+       "available_points": 15,
+       "rescaled": false,
+       "status": "assessed",
+       "sub_inputs": [
+        {
+         "name": "entry_slippage",
+         "label": "Adverse entry slippage",
+         "points": 3.0,
+         "max": 5,
+         "value": 3.17,
+         "value_text": "3.17 bps",
+         "available": true,
+         "note": null
+        },
+        {
+         "name": "timeout_rate",
+         "label": "Order time-out rate",
+         "points": 5.0,
+         "max": 5,
+         "value": 0.0,
+         "value_text": "0.0 pct",
+         "available": true,
+         "note": null
+        },
+        {
+         "name": "data_flag_share",
+         "label": "Trades with unreliable timestamps",
+         "points": 5.0,
+         "max": 5,
+         "value": 0.0,
+         "value_text": "0.0 pct",
+         "available": true,
+         "note": null
+        }
+       ]
+      },
+      {
+       "name": "evidence",
+       "label": "Evidence",
+       "points": 5.0,
+       "max": 10,
+       "available_points": 10,
+       "rescaled": false,
+       "status": "assessed",
+       "sub_inputs": [
+        {
+         "name": "trades",
+         "label": "Trades in the window",
+         "points": 3.0,
+         "max": 5,
+         "value": 47,
+         "value_text": "47 trades",
+         "available": true,
+         "note": null
+        },
+        {
+         "name": "own_sessions",
+         "label": "Sessions this strategy traded",
+         "points": 2.0,
+         "max": 5,
+         "value": 13,
+         "value_text": "13 sessions",
+         "available": true,
+         "note": null
+        }
+       ]
+      }
+     ],
+     "caps": [
+      "This strategy traded on fewer than 20 sessions (13) in this mode, so it cannot be rated above Promising."
+     ],
+     "cap_codes": [
+      "few_sessions"
+     ],
+     "strengths": [
+      "Average loss in R: 0.27",
+      "Net expectancy of the latest 20 trades: 33.43 rupees per trade",
+      "Order time-out rate: 0.0 pct",
+      "Trades with unreliable timestamps: 0.0 pct"
+     ],
+     "concerns": [
+      "Recovery factor: 0.12",
+      "Longest run of losing days: 5 days",
+      "Still positive without the best day: -591.03 rupees",
+      "Charges as a share of gross profit: 67.6 pct"
+     ],
+     "warnings": [],
+     "assessment": "BREAKINGTRADE-RI scores 50 of 100 in Sandbox (Mixed), on 47 trades over 13 sessions, measured net after estimated charges. This strategy traded on fewer than 20 sessions (13) in this mode, so it cannot be rated above Promising. This score is decision support for the owner, not a trading signal. It does not predict future results.",
+     "inputs": {}
+    },
+    {
+     "strategy": "ORB-PY",
+     "mode": "analyze",
+     "mode_label": "Sandbox",
+     "basis": "net after estimated charges",
+     "sample": {
+      "trades": 55,
+      "own_sessions": 14,
+      "window": {
+       "start": "2026-11-01",
+       "end": "2026-11-30",
+       "label": "30d",
+       "short": false
+      }
+     },
+     "confidence": "Limited",
+     "total": 28,
+     "verdict": "Weak",
+     "score_verdict": "Weak",
+     "components": [
+      {
+       "name": "profitability",
+       "label": "Profitability",
+       "points": 0.0,
+       "max": 30,
+       "available_points": 30,
+       "rescaled": false,
+       "status": "assessed",
+       "sub_inputs": [
+        {
+         "name": "net_profit_factor",
+         "label": "Net profit factor",
+         "points": 0.0,
+         "max": 15,
+         "value": 0.6388257146117036,
+         "value_text": "0.64",
+         "available": true,
+         "note": null
+        },
+        {
+         "name": "edge_check",
+         "label": "Edge check",
+         "points": 0.0,
+         "max": 10,
+         "value": "inconclusive",
+         "value_text": "inconclusive",
+         "available": true,
+         "note": null
+        },
+        {
+         "name": "charges_share",
+         "label": "Charges as a share of gross profit",
+         "points": 0.0,
+         "max": 5,
+         "value": null,
+         "value_text": null,
+         "available": true,
+         "note": "Gross result is not above zero, so charges score 0."
+        }
+       ]
+      },
+      {
+       "name": "risk",
+       "label": "Risk",
+       "points": 8.0,
+       "max": 25,
+       "available_points": 25,
+       "rescaled": false,
+       "status": "assessed",
+       "sub_inputs": [
+        {
+         "name": "recovery_factor",
+         "label": "Recovery factor",
+         "points": 0.0,
+         "max": 10,
+         "value": -0.6,
+         "value_text": "-0.60",
+         "available": true,
+         "note": "Net is not above zero, so recovery scores 0."
+        },
+        {
+         "name": "consecutive_losing_days",
+         "label": "Longest run of losing days",
+         "points": 0.0,
+         "max": 7,
+         "value": 7,
+         "value_text": "7 days",
+         "available": true,
+         "note": null
+        },
+        {
+         "name": "avg_loss_r",
+         "label": "Average loss in R",
+         "points": 8.0,
+         "max": 8,
+         "value": 0.32789333333333326,
+         "value_text": "0.33",
+         "available": true,
+         "note": null
+        }
+       ]
+      },
+      {
+       "name": "consistency",
+       "label": "Consistency",
+       "points": 9.0,
+       "max": 20,
+       "available_points": 20,
+       "rescaled": false,
+       "status": "assessed",
+       "sub_inputs": [
+        {
+         "name": "profitable_day_share",
+         "label": "Profitable days",
+         "points": 3.0,
+         "max": 8,
+         "value": 42.86,
+         "value_text": "42.9 pct",
+         "available": true,
+         "note": null
+        },
+        {
+         "name": "positive_ex_best_day",
+         "label": "Still positive without the best day",
+         "points": 0.0,
+         "max": 6,
+         "value": -4253.44,
+         "value_text": "-4253.44 rupees",
+         "available": true,
+         "note": null
+        },
+        {
+         "name": "net_expectancy_last20",
+         "label": "Net expectancy of the latest 20 trades",
+         "points": 6.0,
+         "max": 6,
+         "value": 51.66,
+         "value_text": "51.66 rupees per trade",
+         "available": true,
+         "note": null
+        }
+       ]
+      },
+      {
+       "name": "execution",
+       "label": "Execution",
+       "points": 5.0,
+       "max": 15,
+       "available_points": 15,
+       "rescaled": false,
+       "status": "assessed",
+       "sub_inputs": [
+        {
+         "name": "entry_slippage",
+         "label": "Adverse entry slippage",
+         "points": 1.0,
+         "max": 5,
+         "value": 9.06,
+         "value_text": "9.06 bps",
+         "available": true,
+         "note": null
+        },
+        {
+         "name": "timeout_rate",
+         "label": "Order time-out rate",
+         "points": 3.0,
+         "max": 5,
+         "value": 0.00980392156862745,
+         "value_text": "1.0 pct",
+         "available": true,
+         "note": null
+        },
+        {
+         "name": "data_flag_share",
+         "label": "Trades with unreliable timestamps",
+         "points": 1.0,
+         "max": 5,
+         "value": 3.6363636363636362,
+         "value_text": "3.6 pct",
+         "available": true,
+         "note": null
+        }
+       ]
+      },
+      {
+       "name": "evidence",
+       "label": "Evidence",
+       "points": 6.0,
+       "max": 10,
+       "available_points": 10,
+       "rescaled": false,
+       "status": "assessed",
+       "sub_inputs": [
+        {
+         "name": "trades",
+         "label": "Trades in the window",
+         "points": 4.0,
+         "max": 5,
+         "value": 55,
+         "value_text": "55 trades",
+         "available": true,
+         "note": null
+        },
+        {
+         "name": "own_sessions",
+         "label": "Sessions this strategy traded",
+         "points": 2.0,
+         "max": 5,
+         "value": 14,
+         "value_text": "14 sessions",
+         "available": true,
+         "note": null
+        }
+       ]
+      }
+     ],
+     "caps": [
+      "This strategy traded on fewer than 20 sessions (14) in this mode, so it cannot be rated above Promising.",
+      "Net after estimated charges is negative in the selected window (or zero): not a promotion candidate for this period. The score itself is unchanged."
+     ],
+     "cap_codes": [
+      "few_sessions",
+      "net_not_positive"
+     ],
+     "strengths": [
+      "Average loss in R: 0.33",
+      "Net expectancy of the latest 20 trades: 51.66 rupees per trade"
+     ],
+     "concerns": [
+      "Net profit factor: 0.64",
+      "Edge check: inconclusive",
+      "Recovery factor: -0.60",
+      "Longest run of losing days: 7 days"
+     ],
+     "warnings": [],
+     "assessment": "ORB-PY scores 28 of 100 in Sandbox (Weak), on 55 trades over 14 sessions, measured net after estimated charges. This strategy traded on fewer than 20 sessions (14) in this mode, so it cannot be rated above Promising. Net after estimated charges is negative in the selected window (or zero): not a promotion candidate for this period. The score itself is unchanged. This score is decision support for the owner, not a trading signal. It does not predict future results.",
+     "inputs": {}
+    }
+   ],
+   "note": null
+  }
+ },
+ "_source": "Captured read-only from services.strategy_evaluation_service.get_strategy_evaluation([\"analyze\",\"live\"], \"30d\"); live had no rows; inputs emptied."
+}

@@ -22,14 +22,18 @@ import { EquityDrawdownChart, NET_LINE_COLOR } from '@/components/strategy-pnl/E
 import { HoldBuckets } from '@/components/strategy-pnl/HoldBuckets'
 import { HoldStatsRow } from '@/components/strategy-pnl/HoldStats'
 import { ExcursionCard, GradeBadge, InsightsPanel } from '@/components/strategy-pnl/InsightsPanel'
-import { PortfolioComparison } from '@/components/strategy-pnl/PortfolioComparison'
 import { MarketStateCard } from '@/components/strategy-pnl/MarketStateCard'
 import { MetricCard } from '@/components/strategy-pnl/MetricCard'
-import { ValidationBadge, ValidationStatusCard } from '@/components/strategy-pnl/ValidationStatusCard'
+import { PortfolioComparison } from '@/components/strategy-pnl/PortfolioComparison'
 import { SessionSummary } from '@/components/strategy-pnl/SessionSummary'
 import { SessionTrades } from '@/components/strategy-pnl/SessionTrades'
+import { StrategyEvaluationCard } from '@/components/strategy-pnl/StrategyEvaluationCard'
 import { StrategyFilterPicker } from '@/components/strategy-pnl/StrategyFilterPicker'
 import { StrategyReports } from '@/components/strategy-pnl/StrategyReports'
+import {
+  ValidationBadge,
+  ValidationStatusCard,
+} from '@/components/strategy-pnl/ValidationStatusCard'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -64,8 +68,8 @@ import {
 } from '@/lib/capital'
 import {
   DISCRETIONARY_SOURCE,
-  type SourceAvailability,
   resolveSource,
+  type SourceAvailability,
 } from '@/lib/discretionaryPnlView'
 import { isEffectiveDark } from '@/lib/effectiveTheme'
 import {
@@ -1163,6 +1167,16 @@ export default function StrategyDailyPerformance() {
             />
           )}
         </>
+      )}
+
+      {isStrategies && !nothingSelected && (
+        <StrategyEvaluationCard
+          period={period}
+          range={range}
+          filter={filter}
+          clientMode={clientMode}
+          enabled={queriesEnabled}
+        />
       )}
 
       {isStrategies && (

@@ -254,7 +254,7 @@ export function MarketStateCard({
   }
 
   return (
-    <Card data-testid="market-state-card">
+    <Card id="market-state-card" data-testid="market-state-card">
       <CardHeader>
         <CardTitle>Market State Analysis</CardTitle>
       </CardHeader>

@@ -644,6 +644,79 @@ async function unwrap<T extends { status: 'success' | 'error'; message?: string 
   }
 }
 
+export type EvaluationMode = 'analyze' | 'live' | 'both'
+export type EvaluationVerdict = 'Strong' | 'Promising' | 'Mixed' | 'Weak' | 'Not assessed'
+export type EvaluationConfidence = 'Not assessed' | 'Low' | 'Limited' | 'Moderate' | 'High'
+
+export interface EvaluationSubInput {
+  name: string
+  label: string
+  points: number
+  max: number
+  value: number | string | null
+  value_text: string | null
+  available: boolean
+  note: string | null
+  unverified?: boolean
+}
+
+export interface EvaluationComponent {
+  name: 'profitability' | 'risk' | 'consistency' | 'execution' | 'evidence'
+  label: string
+  points: number
+  max: number
+  available_points: number
+  rescaled: boolean
+  status: 'assessed' | 'rescaled' | 'not_assessed'
+  sub_inputs: EvaluationSubInput[]
+}
+
+export interface EvaluationWindow {
+  start: string
+  end: string
+  label: string
+  short: boolean
+}
+
+export interface StrategyEvaluation {
+  strategy: string
+  mode: 'analyze' | 'live'
+  mode_label: string
+  basis: string
+  total: number | null
+  verdict: EvaluationVerdict
+  /** The verdict the points alone would give; differs from `verdict` when a cap applied. */
+  score_verdict: EvaluationVerdict | null
+  confidence: EvaluationConfidence
+  sample: { trades: number; own_sessions: number; window: EvaluationWindow }
+  components: EvaluationComponent[]
+  caps: string[]
+  cap_codes: string[]
+  strengths: string[]
+  concerns: string[]
+  warnings: string[]
+  assessment: string
+  inputs: Record<string, unknown>
+}
+
+export interface EvaluationModeBlock {
+  mode: 'analyze' | 'live'
+  mode_label: string
+  note: string | null
+  strategies: StrategyEvaluation[]
+}
+
+export interface EvaluationResponse {
+  status: 'success' | 'error'
+  message?: string
+  mode?: EvaluationMode
+  period?: { start: string; end: string; label: string }
+  included?: string[]
+  excluded?: string[]
+  basis?: string
+  modes?: { analyze?: EvaluationModeBlock; live?: EvaluationModeBlock }
+}
+
 /** Trend and volatility classes of the Market State Analysis, from NIFTY 50 daily bars. */
 export type MarketStateDimension = 'trend' | 'volatility'
 
@@ -796,6 +869,25 @@ export const strategyPnlApi = {
     return unwrap(
       webClient.get<MarketStateResponse>(`/api/strategy-pnl/market-state?${params.toString()}`),
       'Could not load the market state analysis. Please try again.'
+    )
+  },
+
+  /**
+   * Strategy Evaluation Score per strategy. The mode is the scorecard's own choice and is always
+   * sent, so it never follows the app toggle. Sandbox and Live are scored apart.
+   */
+  evaluation: (
+    mode: EvaluationMode,
+    period: PerformancePeriod,
+    range?: DateRange,
+    filter?: StrategyFilter
+  ): Promise<EvaluationResponse> => {
+    if (isNoneSelection(filter)) return Promise.reject(new Error(NOTHING_SELECTED))
+    const params = periodParams(period, range, filter)
+    params.set('mode', mode)
+    return unwrap(
+      webClient.get<EvaluationResponse>(`/api/strategy-pnl/evaluation?${params.toString()}`),
+      'Could not load the strategy scorecard. Please try again.'
     )
   },
 
