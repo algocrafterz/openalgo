@@ -708,6 +708,88 @@ level) and `validation_status`, `validation_label` and `validation_summary` on e
 comparison row and the portfolio row. The status describes the evidence so far; it is not a
 guarantee of future results.
 
+## Strategy Evaluation Score
+
+A single 0-100 score per strategy and mode, with the points behind it. It is decision support
+for the owner, not a trading signal and not a forecast. The basis is **net after estimated
+charges**. Charges are estimates from the Performance page schedule in both modes.
+
+Endpoint: `GET /api/strategy-pnl/evaluation?period=&start=&end=&strategy=&exclude=&mode=`.
+`mode` is `analyze` (Sandbox), `live` (Live) or `both`; blank follows the app toggle; anything
+else returns 400. Each mode is scored on its own from its own ledger rows. No total is ever
+made across modes. The same resolved window (`resolve_period`, floored at 2026-09-25) applies
+to the ledger rows, the time-out read and the session count. Code: `services/strategy_evaluation.py`
+(pure scoring), `services/strategy_evaluation_service.py` (orchestration),
+`timeout_rate` in `services/strategy_trade_enrichment.py`.
+
+### Points
+
+Graded metrics use the existing `BENCHMARK_BANDS` edges through `grade_value`. Points are the
+sub-input maximum times the band fraction: poor 0, acceptable 0.4, good 0.75, excellent 1.
+
+| Component (max) | Sub-input (max) | Rule |
+| --- | --- | --- |
+| Profitability (30) | Net profit factor (15) | Band, edges 1.0 / 1.3 / 2.0 |
+| | Edge check (10) | positive_supported 10; positive_inconclusive 6; insufficient_sample with positive net 3; otherwise 0 |
+| | Charges share of gross (5) | Band, lower is better, edges 10 / 20 / 30 pct. Gross not above 0 gives 0 |
+| Risk (25) | Recovery factor (10) | Band, edges 1 / 2 / 3. Net not above 0 gives 0 |
+| | Longest run of losing days (7) | 2 or fewer 7; 3 to 4 4; 5 or more 0 |
+| | Average loss in R (8) | 1.0 or less 8; to 1.25 5; to 1.5 2; otherwise 0. Needs a recorded stop on at least 80 pct of trades |
+| Consistency (20) | Profitable-day share (8) | 60 pct or more 8; 50 to 60 6; 40 to 50 3; otherwise 0 |
+| | Positive without the best day (6) | Net excluding the best day above 0 |
+| | Net expectancy of the latest 20 trades (6) | Above 0. Needs 20 trades |
+| Execution (15) | Adverse entry slippage (5) | 3 bps or less 5; to 8 3; to 15 1; otherwise 0. Needs at least 80 pct of trades compared with the alert price |
+| | Order time-out rate (5) | 0 gives 5; to 2 pct 3; to 5 pct 1; above 0. Time-outs / (success + time-outs) |
+| | Unreliable-timestamp share (5) | 0 gives 5; to 2 pct 3; to 5 pct 1; otherwise 0 |
+| Evidence (10) | Trades (5) | under 10: 0; 10-19: 1; 20-29: 2; 30-49: 3; 50-99: 4; 100 or more: 5 |
+| | Sessions the strategy traded (5) | under 10: 0; 10-19: 2; 20-59: 4; 60 or more: 5 |
+
+Verdict bands: Strong 80-100, Promising 65-79, Mixed 50-64, Weak below 50.
+
+**Missing data.** A sub-input with no data (for example a ratio with no losing trades, R
+coverage under 80 pct, or no signal database) is removed and the component is rescaled:
+points = earned / available x component maximum (shown as "x of y points"). When less than
+half of a component's points are available it is **Not assessed**: it adds 0 to the total
+and caps the verdict at Mixed. Exactly half available is still rescaled.
+
+### Sample rules and caps
+
+Caps hold the verdict down. They never change the points, and a cap never lifts a Weak score.
+
+| Condition | Effect |
+| --- | --- |
+| Fewer than 10 trades | Not assessed: no total, no verdict. The sample is still returned |
+| 10 to 19 trades | Score shown with a low-confidence warning; verdict capped at Mixed |
+| Fewer than 20 sessions the strategy traded | Verdict capped at Promising ("fewer than 20 sessions (n)") |
+| Fewer than 30 trades | Verdict capped at Promising (Strong needs 30 trades and 20 sessions) |
+| Any row flagged `execution_issue` in the signal database for the window | Capped at Mixed |
+| More than 10 pct of trades with unreliable timestamps | Capped at Mixed |
+| Time-out rate above 5 pct | Capped at Mixed |
+| Adverse entry slippage above 15 bps | Capped at Mixed |
+| A component is Not assessed | Capped at Mixed |
+| Net after estimated charges zero or negative | Capped at Mixed: "not a promotion candidate for this period". The score is not lowered by the cap |
+| Live mode | Always capped at Mixed: "Live data not yet verified against broker records". Execution sub-inputs are shown and flagged unverified |
+
+Short windows (1D, 7D, 15D, or a custom range of 15 days or fewer) return the score with a
+short-window warning wherever scoring is possible. Sandbox results come from the sandbox
+price feed and can differ from Live fills.
+
+### Where each metric comes from
+
+| Metric | Source | Coverage shown |
+| --- | --- | --- |
+| Net, gross, charges | `strategy_closed_trades` ledger, estimated charges per trade | trades with an unmodelled instrument count charges as 0 |
+| Net profit factor, recovery factor, profitable days, best-day exclusion, latest 20 | `performance_stats` (`profit_factor`, `net_drawdown`, `concentration`, `rolling_series`) | all trades in the window |
+| Edge check | `edge_stats` through the existing comparison path | needs the edge check's own minimum sample |
+| Average loss in R, R coverage | Planned stop matched from `signal_engine/data/trades.db` | `inputs.r_coverage` (share of trades) |
+| Adverse slippage, slippage coverage | Entry fill against the alert price (`slippage_summary`, `slippage_coverage`) | `inputs.slippage_coverage` |
+| Time-outs, execution-issue rows | `trades` table in `trades.db`, read-only, by strategy, `trade_mode` and `substr(executed_at, 1, 10)` (IST local date, as in the R lookup) | unavailable when the file or table is missing |
+| Unreliable-timestamp share | `trade_data_flag` on each ledger trade | all trades |
+
+The longest run of losing days counts consecutive traded days with a negative net total. The
+time-out rate counts every row (entry and exit) with status SUCCESS or TIMEOUT. Exit slippage,
+broker-reported charges and Live fills are not measured, which is why Live stays capped.
+
 ### Not built
 
 Market-regime classification (needs a historical-data definition; regimes must

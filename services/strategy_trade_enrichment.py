@@ -14,6 +14,7 @@ means no R for that trade.
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -161,6 +162,58 @@ def _load_signal_stops(
             (float(entry), float(sl))
         )
     return index
+
+
+def timeout_rate(
+    strategy: str, mode: str, start_date: str, end_date: str, db_path: Path | None = None
+) -> dict[str, Any]:
+    """Order time-outs for one strategy in one mode and date window, from the signal DB.
+
+    Counts rows of `trades` by `status` for the strategy and `trade_mode` (`analyze` or
+    `live`), over `substr(executed_at, 1, 10)` between the dates (inclusive, the same IST
+    local date the R-multiple lookup uses). `rate` is timeouts / (success + timeouts), or
+    None when there are no such rows. `execution_issue_rows` counts rows the engine
+    flagged `data_quality = 'execution_issue'` in the same slice. The file is opened
+    read-only and closed before returning. `available` is False when the file or table is
+    missing or unreadable; the counts are then None.
+    """
+    unavailable = {
+        "available": False,
+        "timeouts": None,
+        "success": None,
+        "rate": None,
+        "execution_issue_rows": None,
+    }
+    path = Path(db_path) if db_path else SIGNAL_TRADES_DB
+    if not path.exists():
+        return unavailable
+    conn = None
+    try:
+        conn = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=5)
+        rows = conn.execute(
+            "SELECT status, data_quality, COUNT(*) FROM trades "
+            "WHERE strategy = ? AND trade_mode = ? "
+            "AND substr(executed_at, 1, 10) BETWEEN ? AND ? "
+            "GROUP BY status, data_quality",
+            (strategy, mode, start_date, end_date),
+        ).fetchall()
+    except sqlite3.Error:
+        logger.exception("Could not read order time-outs from the signal database")
+        return unavailable
+    finally:
+        if conn is not None:
+            conn.close()
+    timeouts = sum(n for status, _q, n in rows if status == "TIMEOUT")
+    success = sum(n for status, _q, n in rows if status == "SUCCESS")
+    issues = sum(n for _s, quality, n in rows if quality == "execution_issue")
+    attempted = timeouts + success
+    return {
+        "available": True,
+        "timeouts": timeouts,
+        "success": success,
+        "rate": (timeouts / attempted) if attempted else None,
+        "execution_issue_rows": issues,
+    }
 
 
 def _match_stop(trade: dict, index: dict) -> tuple[float, float] | None:

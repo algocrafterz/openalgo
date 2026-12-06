@@ -26,6 +26,7 @@ from services.strategy_daily_performance_service import (
     get_strategy_comparison,
     get_trades_for_export,
 )
+from services.strategy_evaluation_service import get_strategy_evaluation, resolve_modes
 from services.strategy_performance_report_service import list_reports, report_path
 from services.strategy_performance_service import get_strategy_performance
 from utils.logging import get_logger
@@ -232,6 +233,50 @@ def strategy_pnl_daily_excursions():
         ttl=_PNL_READ_TTL_S,
     )
     return jsonify(_with_data_health(response, status_code)), status_code
+
+
+@strategy_pnl_bp.route("/api/strategy-pnl/evaluation", methods=["GET"])
+@check_session_validity
+@limiter.limit(STRATEGY_PNL_READ_LIMIT)
+def strategy_pnl_evaluation():
+    """Strategy Evaluation Score per strategy (0-100, net after estimated charges).
+
+    Read-only decision support. `mode` is `analyze`, `live` or `both`; blank follows the app
+    toggle. Each mode is scored on its own and never combined. The strategy filter, `period`,
+    `start` and `end` work as on the daily route."""
+    strategy, include, exclude, error = _strategy_filter()
+    if error:
+        return error
+    modes = resolve_modes(request.args.get("mode"))
+    if modes is None:
+        message = "Choose a mode: analyze, live or both."
+        return jsonify({"status": "error", "message": message}), 400
+    period = request.args.get("period", "30d")
+    start = request.args.get("start")
+    end = request.args.get("end")
+    key = (
+        "evaluation",
+        session["user"],
+        tuple(modes),
+        tuple(sorted(([strategy] if strategy else []) + include)),
+        tuple(sorted(exclude)),
+        period,
+        start,
+        end,
+    )
+
+    def fetch():
+        try:
+            return get_strategy_evaluation(
+                modes, period, start, end, strategy=strategy, include=include, exclude=exclude
+            )
+        except Exception:
+            logger.exception("Strategy evaluation failed")
+            message = "Could not build the strategy evaluation. Try again in a moment."
+            return False, {"status": "error", "message": message}, 500
+
+    _success, response, status_code = _pnl_flights.do(key, fetch, ttl=_PNL_READ_TTL_S)
+    return jsonify(response), status_code
 
 
 @strategy_pnl_bp.route("/api/strategy-pnl/market-state", methods=["GET"])
