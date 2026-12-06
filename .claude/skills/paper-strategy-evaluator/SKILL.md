@@ -1,6 +1,6 @@
 ---
 name: paper-strategy-evaluator
-description: Use when asked "monthly paper experiment evaluation", "evaluate CAP4", "experiment vs control", "baseline", "is the experiment improving" or "update experiment record". Read-only experiment-vs-control evaluation with attribution and an append-only record in the IDEA folder. For general trend reports use strategy-performance-analyst. For one session use paper-review.
+description: Use when asked "monthly paper experiment evaluation", "evaluate CAP4", "experiment vs control", "baseline", "is the experiment improving" or "update experiment record". Read-only experiment-vs-control evaluation with attribution and an append-only record in the IDEA folder. For general trend reports use strategy-performance-analyst. For one session or one day use daily-paper-review.
 ---
 
 # Paper strategy evaluator

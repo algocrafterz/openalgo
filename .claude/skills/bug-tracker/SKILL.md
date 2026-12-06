@@ -1,7 +1,7 @@
 ---
 name: bug-tracker
 description: >-
-  The register of OpenAlgo/signal_engine defects: how to record them in the single bug tracker (signal_engine/bugs/bugs.json, shown at http://localhost:5000/logs/bugs). Use whenever a review (eod, paper-review, execution-health, a weekly report) finds a defect, an execution problem, a data error or a tuning idea; when asked to "log this bug" or "what bugs are open"; and in the unattended close-day review. Reviews find problems, this skill keeps them, and the resolve skill works them to closed.
+  The register of OpenAlgo/signal_engine defects: how to record them in the single bug tracker (signal_engine/bugs/bugs.json, shown at http://localhost:5000/logs/bugs). Use whenever a review (eod, daily-paper-review, execution-health, a weekly report) finds a defect, an execution problem, a data error or a tuning idea; when asked to "log this bug" or "what bugs are open"; and in the unattended close-day review. Reviews find problems, this skill keeps them, and the resolve skill works them to closed.
 ---
 
 # Bug tracker
@@ -91,7 +91,7 @@ a real run edits `bugs.json`, so `git checkout` that file after a manual trial.
 
 ## Unattended auto-fix (Tier 1)
 
-`signal_engine/analysis/autofix.sh` (cron 16:30 weekdays, never during market hours) picks one open
+`signal_engine/analysis/autofix.sh` (not on the live crontab; run it by hand, never during market hours) picks one open
 LOW or MEDIUM bug of kind BUG or DATA in area ops, data or signal_engine, and fixes it on a side
 branch `autofix/<BUG>` in a separate git worktree. Policy lives in `signal_engine/bugs/autofix.py`
 (eligibility, allowed paths, size limits) and is enforced on the resulting diff, never trusted from

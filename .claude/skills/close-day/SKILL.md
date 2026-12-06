@@ -1,13 +1,14 @@
 ---
 name: close-day
-description: The single end-of-day entry point for the OpenAlgo algo system - "/close-day [YYYY-MM-DD]". Checks that today's after-market jobs ran (close_day.sh), then reports how the system worked (flat at close, unprotected or orphan positions, execution health), how every sandbox strategy performed (gross, charges, net, week to date), risk-limit usage, bugs found or proven fixed (tracker), data readiness for tomorrow, and anything the owner must decide before the next open. Fridays add the weekly report. Use when asked to "close the day", "how did today go", "end of day review", "EOD", "how did the sandbox strategies do", or "are we ready for tomorrow". Replaces invoking eod, paper-review, execution-health and data-check one by one.
+description: The single end-of-day entry point for the OpenAlgo algo system - "/close-day [YYYY-MM-DD]". Checks that today's after-market jobs ran (close_day.sh), then reports how the system worked (flat at close, unprotected or orphan positions, execution health), how every sandbox strategy performed (gross, charges, net, week to date), risk-limit usage, bugs found or proven fixed (tracker), data readiness for tomorrow, and anything the owner must decide before the next open. Fridays add the weekly report. Use when asked to "close the day", "how did today go", "end of day review", "EOD", "how did the sandbox strategies do", or "are we ready for tomorrow". Replaces invoking eod, daily-paper-review, execution-health and data-check one by one.
 ---
 
 # Close the day
 
 One prompt, one report, finished by 16:25 IST. The building blocks keep their own detail:
-`eod` (regression triage), `paper-review` (per strategy, weekly), `execution-health`,
+`eod` (regression triage), `daily-paper-review` (per strategy, weekly), `execution-health`,
 `bug-tracker`, `data-check`. This skill decides the order and what goes in the report.
+`daily-workflow-audit` consumes close-day outputs and fixes what they flag.
 
 ## The schedule this sits on (weekdays, IST)
 
@@ -88,7 +89,7 @@ simulated account is **sandbox** (or analyzer mode), never "paper trading"; no e
     `weekly.sh`'s `signal_engine/reports/weekly-*.md` has gross only), win rate, and one note;
     then the account total after charges, the clean-session count, config changes in the week,
     and the `bug-tracker` "Weekly sweep" (open, fixed-but-unproven, verified this week). The
-    `paper-review` skill's "Weekly report" section has the method.
+    `daily-paper-review` skill's `references/weekly-report.md` has the method.
 11. **In plain words**, 4-8 sentences for a trader: what the system did, what it made or lost after
     charges in a ₹1,00,000-account example, what (if anything) needs attention before the open.
 

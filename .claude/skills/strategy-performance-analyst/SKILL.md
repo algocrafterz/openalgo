@@ -1,6 +1,6 @@
 ---
 name: strategy-performance-analyst
-description: Use when asked to "evaluate all paper-traded strategies", "evaluate live strategies", "compare paper and live", "which strategies are improving or deteriorating", "compare recent performance with earlier", "strategy health check" or "trend report". Read-only trend and health analysis of every strategy that trades in a mode (paper, live or both), recent window vs previous window vs full history, with trade-level diagnosis, evidence labels and ranked recommendations for the owner. For one strategy's single session use paper-review. For execution incidents use execution-health.
+description: Use when asked to "evaluate all paper-traded strategies", "evaluate live strategies", "compare paper and live", "which strategies are improving or deteriorating", "compare recent performance with earlier", "strategy health check" or "trend report". Read-only trend and health analysis of every strategy that trades in a mode (paper, live or both), recent window vs previous window vs full history, with trade-level diagnosis, evidence labels and ranked recommendations for the owner. For one strategy's single session or one day use daily-paper-review. For execution incidents use execution-health.
 ---
 
 # Strategy performance analyst
@@ -115,7 +115,7 @@ Sample-size rules (first match wins):
 
 1. A window with fewer than 10 trades: NOT ASSESSED.
 2. A window with 10 to 19 trades: LOW CONFIDENCE. Show the direction. Do not call it a trend.
-3. A strategy with fewer than 20 `strategy_sessions_total` in that mode: no tuning recommendation (paper-review rule). Say "fewer than 20 sessions" and give the number.
+3. A strategy with fewer than 20 `strategy_sessions_total` in that mode: no tuning recommendation (daily-paper-review rule). Say "fewer than 20 sessions" and give the number.
 4. The overall confidence label of a strategy uses its own session count and its own trade counts in that mode. A strategy with 20 sessions or more can still be LOW CONFIDENCE if its windows are small.
 
 Thresholds (recent vs previous, both windows 20 trades or more):

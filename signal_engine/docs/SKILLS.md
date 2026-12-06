@@ -15,9 +15,12 @@ How skills are found:
 | open-day | repo | Start of day (/open-day). Read the 09:12 readiness and 09:27 liveness checks. |
 | data-check | repo | Check market-data coverage, freshness and quality against the NSE calendar. Read-only. |
 | execution-health | repo | Check one day of order rejections, timeouts, EXIT UNCERTAIN and positionbook failures. Read-only. |
-| paper-review | repo | Review one paper strategy session (or all) for one IST day. Read-only. |
 | eod | repo | Run or investigate the signal_engine end-of-day review. Find the cause of each FAILED check. |
 | close-day | repo | End of day (/close-day). Check after-market jobs, P&L, risk, bugs, data and tomorrow readiness. |
+| daily-paper-review | repo | End of day (/daily-paper-review). Full analysis of how every sandbox strategy performed that day. Read-only. |
+| daily-workflow-audit | repo | End of day (/daily-workflow-audit, alias /bug-triage). Audit the open, after-open and close stages, classify errors and warnings, find root causes, fix and commit. Run after close-day finishes. |
+
+Daily order of use: in the morning run open-day. After 16:28 (when close-day and its retry have finished) run daily-paper-review, then daily-workflow-audit. Use strategy-performance-analyst for trends. On Friday the weekly report is added.
 
 ## Strategy performance and experiments
 
@@ -34,7 +37,6 @@ How skills are found:
 | Skill | Source | When to run |
 |---|---|---|
 | bug-tracker | repo | Record, fix, verify and close each defect in signal_engine/bugs/bugs.json. |
-| bug-triage-and-resolution | hermes-only | Daily bug sweep and bug triage. |
 | resolve | repo | Work one tracker issue to closed (/resolve, /resolve BUG-00N, /resolve verify). |
 | fd-audit | repo | After a change that touches DB, WebSockets, threads, subprocesses, files or sockets. Finds leaks. |
 | security-audit | repo | Monthly security audit, or before a release. Makes a dated xlsx report. |
