@@ -44,7 +44,7 @@ Changes from revision 2 (final owner decisions):
 
 ## 0. How to execute this plan
 
-1. Load the project skill `signal-engine-backtest` before you touch `signal_engine/backtest/` or
+1. Load the project skill `smi-signal-engine-backtest` before you touch `signal_engine/backtest/` or
    `signal_engine/research/`.
 2. Execute one phase at a time, in the order of section 7. Do not start a phase until the exit
    criteria of the previous phase pass.
@@ -52,7 +52,7 @@ Changes from revision 2 (final owner decisions):
    Before you call a phase done, run `PYTHONPATH=. uv run pytest signal_engine/tests/ -q` and
    `uv run pytest test/ -q -k backtest_results`.
 4. After every phase, review with the agents named in that phase. Fix CRITICAL and HIGH findings.
-5. Run the `fd-audit` skill after every phase that opens DuckDB connections, writes files, or changes
+5. Run the `smi-fd-audit` skill after every phase that opens DuckDB connections, writes files, or changes
    the cron job (Phases 3, 4, 5).
 6. Do not commit unless the owner says so. When the owner asks for a commit, use one commit per phase.
 7. Update `signal_engine/docs/PRD.md` at the end of each phase (owner preference).
@@ -734,7 +734,7 @@ Goal: section 3. This covers AC-04, AC-05 and AC-06.
   - A test asserts that no run-path module opens the landing store (D20).
   - Loading the same canonical fixture from DuckDB and from the snapshot gives identical frames.
   - Objects are read-only on disk.
-- ECC: `ecc:tdd-guide`, `ecc:python-reviewer`, `ecc:silent-failure-hunter`, the `fd-audit` skill.
+- ECC: `ecc:tdd-guide`, `ecc:python-reviewer`, `ecc:silent-failure-hunter`, the `smi-fd-audit` skill.
 
 #### Phase 3 status (2026-10-05): DONE
 
@@ -837,7 +837,7 @@ Goal: R9 and R10. This covers AC-01, AC-02, AC-03 and AC-10.
   - A declared contract overrides a derived one.
   - `--require-ready` blocks a run with warnings.
 - ECC: `ecc:tdd-guide`, `ecc:python-reviewer`, `ecc:code-reviewer` (`record_run` is the critical
-  path), the `fd-audit` skill.
+  path), the `smi-fd-audit` skill.
 
 ### Phase 5: Ingestion validation
 
@@ -865,7 +865,7 @@ Goal: R11. This covers AC-07.
   - a failed publish keeps the active version;
   - the same input published twice is a no-op.
 - ECC: `ecc:tdd-guide`, `ecc:silent-failure-hunter` (today the backfill swallows chunk exceptions),
-  `ecc:python-reviewer`, the `fd-audit` skill.
+  `ecc:python-reviewer`, the `smi-fd-audit` skill.
 
 ### Phase 6: API and read model
 

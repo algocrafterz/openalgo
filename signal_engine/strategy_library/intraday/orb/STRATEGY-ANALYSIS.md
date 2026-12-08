@@ -980,7 +980,7 @@ before the first paper trade.
 ORB paper trading is an observation run, not a candidate for live money. What to watch, and what
 would change the view:
 
-- **Evaluate daily** from `trades.db` (`daily-paper-review` skill): net R by side at 2, 5 and 10 bps,
+- **Evaluate daily** from `trades.db` (`smi-daily-paper-review` skill): net R by side at 2, 5 and 10 bps,
   and the share closed by the no-progress rule. Judge cumulative results, never one day.
 - **Do not tune from the paper results.** The 67-trade month is the sample the shorts-only idea came
   from, so it cannot confirm it. The shorts edge (+0.216 R, 27 trades) coincided with NIFTY falling

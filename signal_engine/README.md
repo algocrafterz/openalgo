@@ -27,4 +27,4 @@ repo `CLAUDE.md`; idea status lives in `research/REGISTRY.md`; change history li
 - A new backtest adapter: `backtest/strategies/<name>.py`.
 - Design notes, reviews, one-off analyses: `docs/`.
 - A bug, execution problem or data error found in a review: the tracker, via
-  `uv run python -m signal_engine.bugs` (see `.claude/skills/bug-tracker/SKILL.md`), never a new file.
+  `uv run python -m signal_engine.bugs` (see `.claude/skills/smi-bug-tracker/SKILL.md`), never a new file.
