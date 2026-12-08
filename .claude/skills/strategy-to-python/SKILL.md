@@ -1,6 +1,6 @@
 ---
 name: strategy-to-python
-description: Port a trading strategy from any source format (PineScript, LipiScript, a video/article description, a legacy or third-party script) into Python for backtesting and optional live deployment in OpenAlgo's signal_engine. Use whenever asked to "convert", "port", "rewrite in Python", or "migrate" a strategy, or when a strategy's live platform (e.g. Pine's request.security 40-symbol cap) is constraining what a validated backtest edge can actually trade. Chains from strategy-from-video (extract testable rules first) and pinescript-strategy (if the source is Pine); chains into fd-audit if the port adds a scheduled/long-running process.
+description: Port a trading strategy from any source format (PineScript, LipiScript, a video/article description, a legacy or third-party script) into Python for backtesting and optional live deployment in OpenAlgo's signal_engine. Use whenever asked to "convert", "port", "rewrite in Python", or "migrate" a strategy, or when a strategy's live platform (e.g. Pine's request.security 40-symbol cap) is constraining what a validated backtest edge can actually trade. Chains from strategy-from-video (extract testable rules first) and pinescript-strategy (if the source is Pine); chains into smi-fd-audit if the port adds a scheduled/long-running process.
 ---
 
 # Porting a strategy to Python

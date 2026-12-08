@@ -75,7 +75,7 @@ databases, logs or unrelated reformatting. Untracked new files of the change mus
 | Commit gate | Run the full suite (`signal_engine/scripts/run_full_tests.sh --wait`) and the gthread suite only when the CLAUDE.md risk rules under "Tests" require them. Skip a required suite only with the user's approval, and record the reason. Never call pytest on the whole tree directly. Run one full suite at a time per machine. |
 | Root `test/` | the affected `test/` files |
 | Frontend | `cd frontend && npx biome check <files>`, `tsc`, vitest and `npm run build`; never stage `frontend/dist` on a branch |
-| DB, sockets, threads, subprocesses, caches | the `fd-audit` skill |
+| DB, sockets, threads, subprocesses, caches | the `smi-fd-audit` skill |
 | Schema | a migration in `upgrade/` registered in `migrate_all.py` |
 | Strategy entry/exit/SL/TP/filter logic | a dated entry in that strategy's `STRATEGY-LOG.md` (five fields) |
 | signal_engine fix or feature | `signal_engine/docs/PRD.md` entry |

@@ -286,7 +286,7 @@ the generic "The broker login did not complete". Codes in use:
 (`code`, `request_token`, `auth_code`, `tokenId`, `apisession`,
 `access_token`, `session`, `state`, `redirect_params`, ...). If your broker
 returns its code under another name, add it to `_QUERY_CREDENTIAL` and run
-`.claude/skills/verify/redaction_check.py` on a real-shaped line: a logged
+`.claude/skills/smi-verify/redaction_check.py` on a real-shaped line: a logged
 callback URL otherwise carries a replayable credential.
 
 ### Master contract auto-download

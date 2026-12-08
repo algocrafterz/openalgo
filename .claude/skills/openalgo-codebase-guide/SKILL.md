@@ -1,6 +1,6 @@
 ---
 name: openalgo-codebase-guide
-description: Answer questions about the OpenAlgo platform and its signal_engine module, and teach a newcomer how the codebase fits together. Use when asked "how does X work", "where is Y implemented", "walk me through the signal pipeline", "what happens when a TradingView alert arrives", or when onboarding someone to the repo. Read-only explainer; for changing backtest code use signal-engine-backtest instead.
+description: Answer questions about the OpenAlgo platform and its signal_engine module, and teach a newcomer how the codebase fits together. Use when asked "how does X work", "where is Y implemented", "walk me through the signal pipeline", "what happens when a TradingView alert arrives", or when onboarding someone to the repo. Read-only explainer; for changing backtest code use smi-signal-engine-backtest instead.
 ---
 
 # OpenAlgo and signal_engine: codebase guide
@@ -57,7 +57,7 @@ Idea -> spec -> adapter -> engine -> run record -> evaluation -> registry -> ver
 | Export and Backtests page | `backtest/export.py`, `frontend/src/` backtest results page |
 | Review of the benchmarking and what is built | `docs/BACKTEST-BENCHMARKING-REVIEW.md` |
 
-For modifying any of this, load skill `signal-engine-backtest` first.
+For modifying any of this, load skill `smi-signal-engine-backtest` first.
 
 ## Facts worth stating correctly
 

@@ -38,7 +38,7 @@ reference, doc or skill the table below names for the task.
 | TradingView, ChartInk, Amibroker, MCP, Telegram, WhatsApp | Knowledge section 15; `docs/userguide/` (16-23), `docs/mcp-tool-reference.md` |
 | Crypto (Delta Exchange) symbols or setup | `docs/prompt/crypto-symbol-format.md`; brokers.md Delta row |
 | Trade Live, or asks about static IP | Section 8 below; knowledge section 5 |
-| Change OpenAlgo's own code | `CLAUDE.md`, then `broker-integration`, `fd-audit`, `verify`, `version-bump` as they apply |
+| Change OpenAlgo's own code | `CLAUDE.md`, then `broker-integration`, `smi-fd-audit`, `smi-verify`, `version-bump` as they apply |
 | Anything not covered above | `docs/INDEX.md`, then https://docs.openalgo.in/llms.txt |
 
 ### Rules

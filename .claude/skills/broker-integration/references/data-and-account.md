@@ -52,7 +52,7 @@ Consequences to design around before choosing this shape:
   before creating a new one — close-before-reconnect applies to this path too,
   not just the streaming adapter.
 - **FD discipline is mandatory.** Subscribe/unsubscribe must be paired in a
-  `finally`, or every quote leaks a dangling subscription. Run the `fd-audit`
+  `finally`, or every quote leaks a dangling subscription. Run the `smi-fd-audit`
   skill on any code shaped like this.
 
 Only adopt this when the broker genuinely has no REST quote API. If REST exists,

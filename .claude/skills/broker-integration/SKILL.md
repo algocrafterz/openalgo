@@ -280,7 +280,7 @@ See the capability list in `references/cross-broker-reference.md`.
 - DB engines via `database.engine_factory.create_db_engine()` (NullPool).
 - Use `with db_session() as session:` for reads; `db_session.remove()` in a
   `finally` for background-thread work.
-- After building, run the **`fd-audit`** skill on your change.
+- After building, run the **`smi-fd-audit`** skill on your change.
 
 ## Step 5b — correct under eventlet, gthread and the dev server
 

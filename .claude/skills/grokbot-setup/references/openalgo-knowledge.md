@@ -461,9 +461,9 @@ Use the `openscript` skill to write, validate and install scripts.
 | `openscript` | Writing or debugging an `.oscript` study or strategy; compiles and installs both files |
 | `flow-builder` | Building or editing `/flow` workflow JSON; validates against the real importer |
 | `broker-integration` | Adding or modifying a broker plugin (auth, orders, symbols, streaming) |
-| `fd-audit` | After changes touching DB, WebSockets, threads, subprocesses, files or sockets |
-| `security-audit` | Monthly or pre-release read-only audit (xlsx report) |
-| `verify` | Before claiming a fix or control works: execute, do not reason |
+| `smi-fd-audit` | After changes touching DB, WebSockets, threads, subprocesses, files or sockets |
+| `smi-security-audit` | Monthly or pre-release read-only audit (xlsx report) |
+| `smi-verify` | Before claiming a fix or control works: execute, do not reason |
 | `version-bump` | Platform release (`utils/version.py` + `pyproject.toml`) vs SDK pin (dependency lists); never confuse the two |
 | `grokbot-setup` | This skill: running OpenAlgo inside Grok Bot |
 

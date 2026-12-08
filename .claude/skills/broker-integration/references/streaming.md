@@ -100,7 +100,7 @@ socket code:
   once per connection (Groww answered a second NATS INFO with a second CONNECT
   and was disconnected, #2312).
 - **FD hygiene**: call `self.cleanup_zmq()` in `disconnect()` (and `__del__`).
-  Run the `fd-audit` skill on any streaming change.
+  Run the `smi-fd-audit` skill on any streaming change.
 - **Indices need their own check.** A token-keyed feed may send indices a
   different packet layout (Kite: 28 bytes in quote mode, 32 in full, no
   volume, depth or OI, #2361). A symbol-keyed feed may want the broker's

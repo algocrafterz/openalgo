@@ -58,7 +58,7 @@ print(_get_adapter_class('<name>').__name__)"
 grep -rnE 'httpx\.Client\(|requests\.|urllib|aiohttp' broker/<name>/
 ```
 
-Then run the **`fd-audit`** skill on the whole change.
+Then run the **`smi-fd-audit`** skill on the whole change.
 
 ## Nuance cheat-sheet (the easy-to-miss list)
 
@@ -77,7 +77,7 @@ Then run the **`fd-audit`** skill on the whole change.
 - [ ] an account the broker reports is taken from its own answer for the token or exchange, never a posted label or an unverified JWT claim; a different account is refused (`account_mismatch`), and a configured one it does not confirm too (`account_unverified`); the verified account is passed as `user_id`
 - [ ] a new refusal code has its fixed sentence in `LOGIN_ERRORS` (`frontend/src/pages/BrokerSelect.tsx`) and its test
 - [ ] no thread started inside the login reads the keys (it would read the process's, another broker's during a switch); token read before key read in any code that calls the broker with both
-- [ ] the callback's credential query parameter is masked by `utils/url_redaction._QUERY_CREDENTIAL` (checked with `.claude/skills/verify/redaction_check.py`)
+- [ ] the callback's credential query parameter is masked by `utils/url_redaction._QUERY_CREDENTIAL` (checked with `.claude/skills/smi-verify/redaction_check.py`)
 - [ ] the `utils/broker_setup_guide.py` `sign_in` kind matches where the login goes (`test_the_setup_guide_matches_where_each_login_goes` passes)
 - [ ] any identity endpoint the login relies on was proven against a real account, and the account is reported on every login or never
 - [ ] sign-in address and setup-guide entry taken from OpenAlgo Desktop's `origin/master`, not a local checkout
