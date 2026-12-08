@@ -46,7 +46,7 @@ printf '%s\t%s\t%s\t%s\n' review "$STARTED" "$(date +%T)" "$rc" >> "$STATUS"
 
 if [ -f "$REPORT.partial" ]; then
   # The timeout stopped the review: keep what it wrote, as close_day.sh does.
-  { cat "$REPORT.partial"; echo; echo "> Review stopped at the time limit: incomplete, no tracker changes applied. Run /close-day."; } > "$REPORT"
+  { cat "$REPORT.partial"; echo; echo "> Review stopped at the time limit: incomplete, no tracker changes applied. Run /smi-close-day."; } > "$REPORT"
   rm -f "$REPORT.partial"
 fi
 

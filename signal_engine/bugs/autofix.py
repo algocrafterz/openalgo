@@ -6,7 +6,7 @@ unattended run may touch. The shell script owns git, the worktree and the Claude
 
 Scope (Tier 1): LOW and MEDIUM bugs of kind BUG or DATA, fixed only in operations, reporting,
 tracker and test code. Entries, exits, stops, sizing, order paths, risk rules, config and the
-OpenAlgo core are never inside this scope; those need the owner (resolve skill, Tier 2).
+OpenAlgo core are never inside this scope; those need the owner (smi-resolve skill, Tier 2).
 
     uv run python -m signal_engine.bugs.autofix pick            print the next bug id, or nothing
     uv run python -m signal_engine.bugs.autofix check < numstat  exit 0 if the change is in scope

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Unattended daily close-day review (the `close-day` skill) - run by close_day.sh after its
+# Unattended daily close-day review (the `smi-close-day` skill) - run by close_day.sh after its
 # deterministic steps, REPORT-ONLY (never edits code).
 #
 # WHY THIS EXISTS
@@ -7,8 +7,8 @@
 # that something failed but cannot judge WHY, whether it's a real bug or known noise (a test
 # run's leftover log lines, a routine pre-login auth check, OpenAlgo's own sandbox undercount
 # limitation), or what the fix would be. That needs an LLM reading trades.db/the tradebook/the
-# logs and reasoning about it, which is exactly what the `/eod` skill does interactively. This
-# runs that same investigation unattended, so the user does not have to invoke /eod by hand
+# logs and reasoning about it, which is exactly what the `/smi-eod` skill does interactively. This
+# runs that same investigation unattended, so the user does not have to invoke /smi-eod by hand
 # every trading day (2026-09-21).
 #
 # SAFETY: report-only by construction, not just by instruction. Three independent layers, any
@@ -20,7 +20,7 @@
 # --dangerously-skip-permissions is still required for a genuinely unattended run (nobody is
 # present to answer an interactive permission prompt) - layers 1-2 are what keep this safe,
 # not that flag's absence. If a real bug is found, the report describes the exact fix needed;
-# a human applies it later via /eod, same as every fix in signal_engine/docs/PRD.md's 2026-09-21
+# a human applies it later via /smi-eod, same as every fix in signal_engine/docs/PRD.md's 2026-09-21
 # entries was applied - with review, tests, and a considered decision on scope each time.
 #
 # Runs after close_day.sh has taken the tradebook snapshot and written the EOD and execution-health
@@ -76,7 +76,7 @@ fi
 HARD_AT="$(date -d "@$HARD_END" +%H:%M)"
 
 read -r -d '' PROMPT <<PROMPT_EOF || true
-Read .claude/skills/close-day/SKILL.md in this repository and run it for $DAY in its
+Read .claude/skills/smi-close-day/SKILL.md in this repository and run it for $DAY in its
 "Unattended run" mode. close_day.sh has already produced today's deterministic outputs (step
 status in signal_engine/reports/close-day-$DAY-status.tsv); read them, do not re-run them.
 
@@ -89,7 +89,7 @@ the broker tradebook, or the logs.
 
 Before anything else, in this order:
 1. Run: uv run python -m signal_engine.bugs list --all
-2. Read the "Unattended runs" section of .claude/skills/bug-tracker/SKILL.md in full. It holds the
+2. Read the "Unattended runs" section of .claude/skills/smi-bug-tracker/SKILL.md in full. It holds the
    rules for the tracker block at the end of your response.
 3. Run: date
 
@@ -113,7 +113,7 @@ sentence a trader reads on the /logs/workflow page: net P&L after charges and th
 needs attention, or 'nothing needs attention'>"}. Nothing is sent to Telegram.
 
 The very last thing in your response is the bug-tracker block described in
-.claude/skills/bug-tracker/SKILL.md ("Unattended runs"): a fenced code block with the info
+.claude/skills/smi-bug-tracker/SKILL.md ("Unattended runs"): a fenced code block with the info
 string bug-tracker holding a JSON list (empty list if nothing applies). This script applies it.
 
 Your report is written to $OUT only after you finish, so that file is empty or missing while you

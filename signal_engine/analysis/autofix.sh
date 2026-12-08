@@ -5,7 +5,7 @@
 # WHAT IT MAY FIX (policy in signal_engine/bugs/autofix.py, enforced after the run, not trusted):
 #   LOW/MEDIUM bugs of kind BUG or DATA in area ops, data or signal_engine, where the change stays
 #   in operations, reporting, tracker and test code. Entries, exits, stops, sizing, order paths,
-#   risk rules, config, migrations and the OpenAlgo core are refused: those are Tier 2 (/resolve).
+#   risk rules, config, migrations and the OpenAlgo core are refused: those are Tier 2 (/smi-resolve).
 #
 # HOW
 #   1. pick      the next eligible bug (MEDIUM first, then most days seen)

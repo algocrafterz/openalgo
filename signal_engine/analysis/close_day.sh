@@ -4,7 +4,7 @@
 # ONE ENTRY POINT. This replaces four separate cron lines (eod.sh 15:25, backfill_cron.sh 15:35,
 # eod_claude_review.sh 15:40, execution_health 16:10) that ran on unrelated clocks: the review
 # started before execution health existed for the day, and execution health ran after OpenAlgo's
-# 16:00 stop. The interactive counterpart is the `close-day` skill (/close-day), which reads what
+# 16:00 stop. The interactive counterpart is the `smi-close-day` skill (/smi-close-day), which reads what
 # this produced and finishes anything it could not.
 #
 # TIMELINE (weekdays. The 15:35 Windows task stops only the BreakingTrade poller. The signal engine
@@ -25,7 +25,7 @@
 # The morning phases (open-day 09:12, liveness 09:27) are signal_engine/ops/run_phase.sh.
 #
 # Each step's start, end and exit code go to signal_engine/reports/close-day-<day>-status.tsv,
-# so the review and /close-day can say exactly what ran and what did not.
+# so the review and /smi-close-day can say exactly what ran and what did not.
 #
 # Run manifest: signal_engine/reports/close-day-<day>-run.json. State running at the start, a row
 # per step, then a terminal state: completed, failed, timed_out (a step hit the 15:58 deadline) or
@@ -217,7 +217,7 @@ if [ "$REVIEW" -eq 1 ]; then
   step review "$ANALYSIS/eod_claude_review.sh" "$DAY" >> "$LOGS/eod_claude_cron.log" 2>&1
   if [ -f "$REVIEW_REPORT.partial" ]; then
     # The deadline stopped the review (timeout kills its whole process group): keep what it wrote.
-    { cat "$REVIEW_REPORT.partial"; echo; echo "> Review stopped at the 15:58 deadline: incomplete, no tracker changes applied. Run /close-day."; } > "$REVIEW_REPORT"
+    { cat "$REVIEW_REPORT.partial"; echo; echo "> Review stopped at the 15:58 deadline: incomplete, no tracker changes applied. Run /smi-close-day."; } > "$REVIEW_REPORT"
     rm -f "$REVIEW_REPORT.partial"
   fi
   # Store what the review achieved (verdict, no verdict, limit or sign-in, failure), read from its

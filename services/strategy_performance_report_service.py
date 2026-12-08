@@ -679,7 +679,7 @@ def _limitations(d: dict) -> list[str]:
         "Paper fills come from the sandbox price feed. Live fills differ in slippage, queueing and rejections.",
         "No market regime data is stored, so market conditions cannot be confirmed as a cause.",
         "This report does not check missing sessions, engine incidents or frozen-strategy status. Use the "
-        "strategy-performance-analyst skill for the full analysis.",
+        "smi-strategy-performance-analyst skill for the full analysis.",
     ]
     if d["mode"] == "live":
         out.append(

@@ -137,7 +137,7 @@ export function categoryOfBug(bug: Bug): BugCategoryKey {
   return KIND_CATEGORY[bug.kind] ?? 'other'
 }
 
-/** The "how we will know" event noted by /resolve verify ("... Proves it: <event>"). */
+/** The "how we will know" event noted by /smi-resolve verify ("... Proves it: <event>"). */
 export function acceptanceCriteria(bug: Bug): string | null {
   for (const entry of [...bug.history].reverse()) {
     const at = entry.note.indexOf('Proves it:')

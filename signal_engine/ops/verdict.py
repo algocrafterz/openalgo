@@ -223,7 +223,7 @@ def review_outcome(day: str, folder: str = REPORTS) -> dict:
         result["cause"] = "deadline"
         result["text"] = (
             "The AI review produced no verdict because it ran out of time. "
-            "Next: wait for the catch-up run, or run /close-day by hand."
+            "Next: wait for the catch-up run, or run /smi-close-day by hand."
         )
     elif code not in (0, None):
         result.update(outcome="failed", cause="exit")
@@ -235,7 +235,7 @@ def review_outcome(day: str, folder: str = REPORTS) -> dict:
         result["cause"] = "no_report" if report is None else "no_block"
         result["text"] = (
             "The AI review produced no verdict, so the day is not confirmed. "
-            "Next: wait for the catch-up run, or run /close-day by hand."
+            "Next: wait for the catch-up run, or run /smi-close-day by hand."
         )
     result["line"] = result["text"]
     if code not in (0, None):

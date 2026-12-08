@@ -784,7 +784,7 @@ export default function BugTracker() {
           </h1>
           <p className="text-muted-foreground mt-1">
             What is broken, what is fixed, what needs proof. Assign, fix and verify bugs here, or
-            ask Claude: /resolve BUG-007
+            ask Claude: /smi-resolve BUG-007
           </p>
         </div>
         <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>

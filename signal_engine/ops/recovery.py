@@ -1188,7 +1188,7 @@ def previous_day_line(
         return {
             "level": "WARN",
             "outcome": "unresolved",
-            "text": f"Close-day {day} left no record. Next: check the machine and run /close-day by hand.",
+            "text": f"Close-day {day} left no record. Next: check the machine and run /smi-close-day by hand.",
         }
     if found["state"] == "running":
         return {"level": "WARN", "outcome": "running", "text": f"Close-day {day} is still running."}
