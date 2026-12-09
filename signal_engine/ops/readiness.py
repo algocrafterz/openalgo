@@ -453,6 +453,25 @@ def _history_read(path: str, symbols: list[str], everything: bool, previous: str
         con.close()
 
 
+def history_symbols(live: bool | None) -> tuple[list[str], bool, str]:
+    """Public name of _history_symbols for ops.history_gap (looked up at call time)."""
+    return _history_symbols(live)
+
+
+def history_read(path: str, symbols: list[str], everything: bool, previous: str) -> dict:
+    """Public name of _history_read for ops.history_gap (looked up at call time)."""
+    return _history_read(path, symbols, everything, previous)
+
+
+def historify_path() -> str:
+    """Public name of _historify_path for ops.history_gap (looked up at call time)."""
+    return _historify_path()
+
+
+#: Public name of _HistoryProblem, raised by history_symbols.
+HistoryProblem = _HistoryProblem
+
+
 def _history_judge(previous: str, symbols: list[str], found: dict) -> tuple[list[str], list[str]]:
     """(stale, incomplete): zero tolerance. A stock is fresh when its newest 1-minute bar is on
     the previous trading day or later and that day is a full session, the engine's own test

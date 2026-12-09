@@ -27,6 +27,7 @@ from signal_engine.ops import (
     automation,
     autotrack,
     exits,
+    history_gap,
     jobs,
     logscan,
     readiness,
@@ -82,7 +83,7 @@ def main(argv=None) -> int:
         return 0
 
     if args.command == "recover":
-        return recovery.recover_main()
+        return recovery.recover_main(history_check=history_gap.check)
 
     if args.command == "close-day-retry":
         return recovery.retry_main(args.day)

@@ -6510,3 +6510,21 @@ dead-man line).
   trade count, marks the day done and runs the reconciliation canary on the same cases as before.
 - **Tests.** `tests/test_no_outgoing_telegram.py` pins that no outgoing path remains.
 - **Outstanding.** `docs/CHANGELOG.md` has no entry for this removal yet.
+
+## Morning recovery checks the price history of the previous session (2026-12-09)
+
+- **Problem.** On 2026-12-07 the PC slept through the 15:36 close-day, so 12-07 was never
+  downloaded. The 08:36 recovery returned at "no usable close-day record" without running
+  anything, and every runner failed its warm-up on 12-08.
+- **Change.** `ops/history_gap.py` reads (read-only) the 1-minute bars of the previous completed
+  NSE session for the stocks the engine warms up, with the engine's own thresholds
+  (MIN_CONTINUOUS_BARS, LAST_CONTINUOUS_BAR). `recover_main` runs it before the no-record
+  return. Stocks behind the session run the existing `backfill` and `value_areas` steps through
+  `run_plan` (same login wait, 600 s budget, 08:55 stop). A day without a close-day record gets
+  rows in the recover manifest only. A partly stored session is reported with the manual
+  command and nothing runs. Exit 1 when stocks are still missing. Never today.
+- **Boundaries.** The check calls `ops/readiness.py` through new public names (`history_symbols`,
+  `history_read`, `historify_path`, `HistoryProblem`), thin aliases of the private ones. A check
+  that fails with a known error type is said in one line and recovery goes on as before; any
+  other exception propagates. No engine, config, cron or schema change.
+- **Tests.** `tests/test_ops_history_gap.py`, `tests/test_ops_recovery_history.py`.

@@ -110,7 +110,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from signal_engine.ops import actions, automation, jobs, logs, model, verdict
+from signal_engine.ops import actions, automation, history_gap, jobs, logs, model, verdict
 
 try:
     import fcntl
@@ -394,6 +394,9 @@ class Ctx:
     snapshot_dir: str = SNAPSHOTS
     run_id: str = ""
     children: list = field(default_factory=list)
+    #: The day left no close-day record: its steps are written to this run's own manifest only,
+    #: never to the close-day status file or manifest (no synthetic record of a run that never ran).
+    data_only: bool = False
 
 
 @dataclass
@@ -707,7 +710,7 @@ def _record(ctx: Ctx, res: StepResult, started: str, ended: str, *, to_status: b
         ctx.phase, ctx.day, res.step, started, ended, res.exit, ctx.folder,
         result=res.result, attempt=ctx.run_id,
     )  # fmt: skip
-    if not to_status:
+    if not to_status or ctx.data_only:
         return
     with contextlib.suppress(OSError):
         actions.append_step(ctx.day, res.step, started, ended, res.exit, ctx.folder)
@@ -1085,6 +1088,83 @@ def _notice(day: str, results: list[StepResult]) -> tuple[str, str]:
     return "unresolved", f"Close-day {day}: could not recover: {why}.{warning} {ACTION}"
 
 
+#: What history_gap.check can raise: HistoryCheckUnavailable is its own verdict "cannot be made";
+#: the others are an unreadable file or a malformed calendar or store row that escaped its wrapping.
+#: Recover must not crash on a failed check (it would skip the outstanding close-day steps), so
+#: these are said and skipped; any other exception is a programming error and propagates.
+HISTORY_CHECK_ERRORS = (
+    history_gap.HistoryCheckUnavailable,
+    OSError,
+    ValueError,
+    KeyError,
+    TypeError,
+    AttributeError,
+)
+
+
+def _history_gap(check, now: datetime, today: str, say: Callable[[str], None]):
+    """The history_gap.Gap of the previous completed session, or None (no check wired, or it
+    could not be made: said in one line, and the recovery goes on exactly as before)."""
+    if check is None:
+        return None
+    try:
+        return check(now)
+    except HISTORY_CHECK_ERRORS as exc:
+        say(
+            f"history check {today}: skipped, the price history could not be checked ({exc}). "
+            "Next: the 09:12 open-day check reports the price history."
+        )
+        return None
+
+
+def _gap_line(today: str, gap, fetch: bool) -> str:
+    """The one line that names what the history check found (ASCII, no step codes)."""
+    if fetch:
+        first = next(iter(gap.behind.values()))
+        return (
+            f"history check {today}: {len(gap.behind)} of {gap.total} stocks the engine trades miss "
+            f"{gap.session} ({history_gap.names(gap.behind)}; {first}); "
+            f"running {WORDS['backfill']}"
+        ) + (
+            f". {len(gap.needs_repair)} more have it only partly ({history_gap.names(gap.needs_repair)})"
+            " and the daily download cannot repair them"
+            if gap.needs_repair
+            else ""
+        )
+    return (
+        f"history check {today}: WARNING {len(gap.needs_repair)} of {gap.total} stocks have "
+        f"{gap.session} only partly stored ({history_gap.names(gap.needs_repair)}); the daily "
+        "download compares dates only and cannot repair them, so none was started. Next: fetch "
+        f"them by hand: python -m signal_engine.backtest.backfill --symbols <names> --interval 1m "
+        f"--start {gap.session} --end {gap.session}"
+    )
+
+
+def _history_after(check, gap, clock, today: str, results: list[StepResult], say) -> bool:
+    """Read the history again after the download and say the outcome. True when anything is
+    still missing (the run then exits 1). A read that fails is not a success: the step results
+    decide, and the line says the re-check could not be made."""
+    after = _history_gap(check, clock(), today, say)
+    if after is not None and after.complete:
+        say(
+            f"history check {today}: complete after recovery ({after.session} present for "
+            f"{after.total} of {after.total})"
+        )
+        return False
+    if after is None:
+        return any(r.result != RECOVERED for r in results)
+    why = "; ".join(f"{WORDS[r.step]}: {r.detail}" for r in results if r.result != RECOVERED)
+    say(
+        f"history check {today}: STILL MISSING {after.session} for {len(after.missing)} stocks "
+        f"({history_gap.names(after.missing)}) - {why or 'the download finished but the bars are not there'}"
+        "; the runners for them will not start. Next: before 09:15 (never during market hours), "
+        "with OpenAlgo logged in, run: python -m signal_engine.backtest.backfill --symbols <names> "
+        f"--interval 1m --start {after.session} --end {after.session}; the engine starts them on "
+        "its next 5-minute retry."
+    )
+    return True
+
+
 def recover_main(
     today: str | None = None,
     *,
@@ -1097,10 +1177,16 @@ def recover_main(
     snapshot_dir: str | None = None,
     db_path: str | None = None,
     say: Callable[[str], None] = print,
+    history_check: Callable[[datetime], history_gap.Gap] | None = None,
 ) -> int:
     """run_upkeep.sh recover (08:36). Retries only the outstanding steps of the previous trading
     day. Prints one notice line, and only when something was outstanding. Exit 0 when nothing was
-    open or all was recovered, 1 otherwise."""
+    open or all was recovered, 1 otherwise.
+
+    `history_check` (history_gap.check; ops/__main__.py passes it, tests pass a fake, None = no
+    check) reads the 1-minute history of the previous completed session. When stocks the engine
+    warms up are behind it, the existing backfill and value_areas steps run through run_plan even
+    when the day left no close-day record (written to this run's manifest only). Never today."""
     clock = clock or _clock
     folder = folder or REPORTS
     now = clock()
@@ -1119,13 +1205,20 @@ def recover_main(
         return 0
     day = previous_trading_day(today, db_path=db_path)
     found = outstanding(day, folder, now=now)
-    if found["state"] != "ok":
+    gap = None
+    if found["state"] in ("ok", "no_record"):  # a run still going is left alone
+        gap = _history_gap(history_check, now, today, say)
+    fetch = gap is not None and bool(gap.behind)
+    if gap is not None and not gap.complete:
+        say(_gap_line(today, gap, fetch))
+    if found["state"] != "ok" and not fetch:
         say(f"{day}: no usable close-day record ({found['state']}) - nothing to recover.")
-        return 0
-    todo = [s for s in RECOVER_ORDER if s in found["steps"]]
+        return 1 if gap is not None and gap.needs_repair else 0
+    wanted = set(found["steps"]) | ({"backfill", "value_areas"} if fetch else set())
+    todo = [s for s in RECOVER_ORDER if s in wanted]
     if not todo:
         say(f"{day}: nothing outstanding.")
-        return 0
+        return 1 if gap is not None and gap.needs_repair else 0
     if login_ready is None:
         login_ready = lambda: broker_login_ready(today)  # noqa: E731
     ctx = Ctx(
@@ -1142,6 +1235,7 @@ def recover_main(
         run_command=run_command,
         login_ready=login_ready,
         snapshot_dir=snapshot_dir or SNAPSHOTS,
+        data_only=found["state"] == "no_record",
     )
     say(
         f"=== close-day recover {day} (today {today}) {now.strftime('%H:%M:%S')}: {', '.join(todo)} ==="
@@ -1160,6 +1254,13 @@ def recover_main(
             )  # fmt: skip
         outcome, text = _notice(day, results)
         say(f"recovery {outcome}: {text}")
+        left = (
+            _history_after(history_check, gap, clock, today, results, say)
+            if fetch
+            else bool(gap is not None and gap.needs_repair)
+        )
+    if left:
+        return 1
     return 0 if outcome == "recovered" else 1
 
 
