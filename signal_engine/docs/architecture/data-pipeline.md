@@ -17,7 +17,7 @@ TaskScheduler/Operational event log), the scripts themselves, their logs, and re
 | `breakingTradeAutoStart` / `Watchdog` / `AutoStop` | Windows tasks | 09:10 / every 5 min 09:15-15:15 / 15:35 | `breakingtradectl.ps1` -> `analysis/breakingtrade/poller.sh` -> `python -m signal_engine.analysis.breakingtrade --watch` | Ran 2026-10-22; `logs/breakingtrade_poller.log` current |
 | `eod.sh` | user crontab | 15:25 Mon-Fri | tradebook snapshot (only source of fill prices), ledger, BreakingTrade review, errors, pages-vs-fills check, `eod_review` (Telegram digest) | `logs/eod_cron.log`: 2026-10-22 report written |
 | `backfill_cron.sh` | user crontab | 15:35 Mon-Fri | `backtest.backfill` extend 1m and D, then `--verify` | `logs/backfill_cron.log`: 2026-10-22 |
-| `eod_claude_review.sh` | user crontab | 15:40 Mon-Fri | `claude` CLI, report-only review following `.claude/skills/eod` | `logs/eod_claude_cron.log`: 2026-10-22, exit 0 |
+| `eod_claude_review.sh` | user crontab | 15:40 Mon-Fri | `claude` CLI, report-only review following `.claude/skills/smi-eod` | `logs/eod_claude_cron.log`: 2026-10-22, exit 0 |
 | `weekly.sh` | none | header documents Saturday 09:00 cron, but no crontab entry exists | weekly review report | newest report `weekly-2026-09-24*.md`: effectively retired |
 | `watchlist_screen.sh` | none (manual) | normal path is in-process, step 6 of `openalgoscheduler startup` | weekly watchlist refresh + Telegram digest | in-process path logs to `openalgoctl.log` |
 | `scan.sh` | `breakingtradectl.ps1 audit` (manual) | on demand | BreakingTrade collection audit | n/a |
