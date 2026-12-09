@@ -50,6 +50,22 @@ Implemented (stage, change, SHA) / Proposed (stage, change, effort, why not done
 - Restart to load committed fixes: `.\openalgoctl.ps1 restart` (nothing a fix changed is running until then)
 - Approvals needed (list), crontab/Windows task lines to apply (exact line), ops scripts edited (path), or "None."
 
+## HUMAN
+(layman summary so far: everyday words, no jargon, file names, hashes or test counts; 4-8 short bullets.)
+
+## LLM
+(copy-ready, self-contained fenced text block for the external reviewer, with these fixed sub-headings:)
+```text
+Context
+Verified facts
+Constraints and decisions already made
+Questions for the reviewer
+Inputs requested
+Approvals or decisions to validate
+Requests
+Attachments to share
+```
+
 ## In plain words
 (4-8 sentences for a trader: what the system did today, and what it made or lost after charges on
 a Rs 1,00,000 sandbox account, for example "On a Rs 1,00,000 sandbox account the day made about

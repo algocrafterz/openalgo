@@ -213,6 +213,8 @@ Strategy performance analysis, mode <PAPER|LIVE|BOTH>, cut-off <date> (IST)
 8. Recommendations         ranked: action, strategy, impact, confidence, frozen check, overfit risk
 9. Limitations             see section 10
 10. Plain-words summary    4-8 sentences for a trader with no coding background
+HUMAN                     layman summary so far (before LLM)
+LLM                       copy-ready block for the external reviewer (before Bottom Line)
 Bottom Line               last section of the chat reply
 ```
 
@@ -222,7 +224,7 @@ Mode section (item 5):
 - live: actual realised performance, actual costs where available, execution quality (fills, slippage, rejects, reconciliation) and operational risk first. Put this section before the strategy metrics when the live data is large enough to matter.
 - both: the paper assessment, the live assessment, then the comparison: rates and execution differences only, cost basis (estimated vs actual) and fill quality (sandbox feed vs broker). No combined totals.
 
-The chat reply must end with `Bottom Line`:
+The chat reply must end with HUMAN, then LLM, then `Bottom Line`:
 
 - Plain English. 3 to 5 bullets or under 100 words.
 - Cover: effect on trading, signals, sandbox and live; decisions needed from the owner; next steps; risk (harmless / operational / trading).

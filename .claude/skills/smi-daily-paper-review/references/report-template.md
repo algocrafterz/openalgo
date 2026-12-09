@@ -21,6 +21,8 @@ Scope and status        read-only, data cut-off time, sources, engine version/fi
 5. Cross-strategy       same-symbol overlaps, correlation of the day, concentration (market regime: not available if no source)
 Limitations             sandbox feed fills, estimated charges, small samples
 Summary in plain words  4-8 sentences for a trader with no coding background, Rs 1,00,000 account example
+HUMAN                   layman summary so far; 4-8 short bullets; no jargon or file names
+LLM                     copy-ready self-contained block for the external reviewer
 Bottom Line             3-5 bullets or under 100 words; no hashes, file names or test counts
 ```
 

@@ -188,7 +188,7 @@ name the event that would prove it. `verified` is never set in the session that 
 
 Format: `references/report-template.md` (At a glance, stage scorecard, findings, fixes committed,
 fixes proposed, improvements, verified/closed, deferred, remaining HIGH, acceptable-warnings
-changes, User action required, plain words with a Rs 1,00,000 example, Bottom Line). Words:
+changes, User action required, HUMAN, LLM, plain words with a Rs 1,00,000 example, Bottom Line). Words:
 sandbox/analyzer mode, never "paper trading"; no emojis; no secrets (mask values; never source
 `signal_engine/.env`, it is CRLF; use `dotenv_values`; workers deny model Read/Edit on `.env`).
 A worker saves the report to `~/.hermes/trackers/daily-workflow-audit/reports/<day>.md` and

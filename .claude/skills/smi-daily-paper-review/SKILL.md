@@ -71,6 +71,8 @@ Sections in this order. Each opens with one plain sentence. File template: `refe
 13. **Ranked recommendations**: Keep / Investigate / Fix / Optimise-proposal, ranked by INR impact then confidence. Frozen check first, per `smi-strategy-performance-analyst` section 8 (frozen = bug fixes and investigation only; no freeze record is NOT permission to change anything: write "no freeze record found" and ask the owner). Every Optimise item gives sample size and overfit risk, names the area only (no parameter values), and is never proposed from fewer than 20 own sessions.
 14. **Limitations**: fills come from the sandbox price feed (live differs in slippage, queueing, rejections); charges are estimates (the `pages_vs_fills` schedule, no contract notes); samples are small; R needs a matched signal stop; no regime tag is stored; shadow reports add 4 bps per side, so name the basis when quoting them.
 15. **Plain-words summary**: 4 to 8 sentences for a trader, with a Rs 1,00,000 account example (what the day made or lost after charges on that account).
+15a. **HUMAN** (for the owner): plain layman summary of the work so far on this topic, everyday words, no jargon, file names, hashes or test counts, 4-8 short bullets.
+15b. **LLM** (for the external reviewer): copy-ready, self-contained fenced text block. Spec: Hermes skill orchestrator-policy, references/closing-sections.md. Final decisions stay with the owner.
 16. **Bottom Line** (last): plain English, 3 to 5 bullets or under 100 words: effect on trading, signals, sandbox and live; decisions needed; next steps; risk (harmless / operational / trading). No hashes, file names or test counts.
 
 ## 3. Edge cases

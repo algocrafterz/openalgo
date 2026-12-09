@@ -167,7 +167,7 @@ Open questions / next trigger:  monthly, or after N sessions
 5. Attribute the difference (section 5).
 6. Check the predictions (section 6).
 7. Append the entry (section 7), only if the owner asked for the run.
-8. Reply in chat with a summary and the Bottom Line.
+8. Reply in chat with a summary, then User action required, HUMAN, LLM and the Bottom Line.
 
 If a prior evaluation is REPORTED only, do not call it verified. Re-verification is optional and must be labelled VERIFIED with its command.
 
@@ -185,5 +185,7 @@ Every record and reply states the limits that apply. Include SPA section 10 limi
 - Small samples: the verdict is often INCONCLUSIVE. That is a valid result.
 - Parts interact. The residual is not an error bound.
 - Several looks at the same experiment (monthly) raise the chance of a false positive. Do not stop the experiment, or choose a result, because one month looks good.
+
+HUMAN and LLM sections go before the Bottom Line; spec in Hermes orchestrator-policy references/closing-sections.md.
 
 Bottom Line: same format as SPA section 9. Include the verdict and the decision needed from the owner.
