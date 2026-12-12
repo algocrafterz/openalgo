@@ -124,8 +124,8 @@ Persistence note: the entry row is written last, after network calls; see [gaps.
 
 ```mermaid
 flowchart TD
-    A["_handle_exit: per (symbol, strategy) asyncio lock"] --> B{"time exit active?"}
-    B -->|yes| Z1["skip"]
+    A["_handle_exit: per (symbol, strategy) asyncio lock"] --> B{"time exit active and leg is a confirmed NSE+MIS leg?"}
+    B -->|yes| Z1["skip (CNC and user exits are not skipped; unknown product is refused before any cancel)"]
     B --> C{"tracked position? exit already pending?"}
     C -->|none| C1["_recover_position_from_broker"]
     C1 -->|none| Z2["no position, return"]
@@ -156,6 +156,10 @@ flowchart TD
     E --> G["_retry_missing_sl"]
     G --> H["no-progress gates: break-even stop or market exit"]
 ```
+
+## 6b. Product rules
+
+The strategy profile product (else the global one) is resolved once (`config.resolved_product`) and used for the entry order, stop, tracked position, margin check, bad-fill close, exits and untracked-exit recovery; a conflicting signal product is rejected (CRITICAL, no order). In analyze mode the off-hours override changes the product to CNC and the tracked position, stop, margin and bad-fill paths then use that product. An unknown product ('') matches no position-book row, is never MIS, never read as flat, and causes no cancel, close, stop retry or no-progress action (one CRITICAL per position). CNC no-progress is off unless the profile sets `no_progress_enabled`. The former restart limitation (CNC restored as MIS) is fixed by the product-consistency change set (restore and runtime sides).
 
 ## 7. Time exit (14:45 IST, `TimeExitScheduler` -> `time_exit_all`)
 

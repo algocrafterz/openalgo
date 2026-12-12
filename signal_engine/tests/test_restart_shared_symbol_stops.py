@@ -43,6 +43,7 @@ def _stop(order_id, strategy, action="SELL", quantity=50, status="trigger pendin
         "order_status": status,
         "strategy": strategy,
         "quantity": quantity,
+        "product": "MIS",
     }
 
 
@@ -77,7 +78,7 @@ async def _restore(
     extra = {} if ambiguous_symbols is None else {"ambiguous_symbols": ambiguous_symbols}
     tracker = tracker or PositionTracker(_make_engine(trade_mode="analyze"))
     profiles = {s: {} for _sym, s in rows}
-    broker = [{"symbol": symbol, "quantity": net_qty, "average_price": 700.0, "exchange": "NSE"}]
+    broker = [{"symbol": symbol, "quantity": net_qty, "average_price": 700.0, "exchange": "NSE", "product": "MIS"}]
     unmatched: list = []
     still_open = [{"strategy": s, "symbol": symbol} for s in open_legs or []]
     with (
@@ -648,7 +649,9 @@ class TestAmbiguousPositionsReportedUnderTheirOwnCause:
             rows, [], 70, open_legs=[EVWAP, CAP4], ambiguous_symbols=ambiguous
         )
         assert (n, unmatched, ambiguous) == (0, [(SYM, 70)], {SYM})
-        with _logged("CRITICAL") as records:
+        # Fix round 3: the RESTART summary lines are WARNING (was CRITICAL): they only aggregate
+        # rows already reported individually.
+        with _logged("WARNING") as records:
             startup._log_unmatched_positions(unmatched + [("SBIN", 40)], ambiguous)
         missing = [m for _lvl, m in records if "no entry trade" in m]
         several = [m for _lvl, m in records if "several strategies" in m]

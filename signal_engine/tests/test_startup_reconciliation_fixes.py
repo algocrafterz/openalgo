@@ -347,7 +347,9 @@ class TestMultiLegRestoreSplitsEachEntry:
                 self.registered.append(pos)
 
         tracker = _Tracker()
-        broker_positions = [{"symbol": "APLAPOLLO", "quantity": 84, "average_price": 2179.0}]
+        broker_positions = [
+            {"symbol": "APLAPOLLO", "quantity": 84, "average_price": 2179.0, "product": "MIS"}
+        ]
         legs = [
             (
                 "BREAKINGTRADE-WATCHLIST",
@@ -377,7 +379,7 @@ class TestMultiLegRestoreSplitsEachEntry:
                 tracker,
                 broker_positions,
                 "MIS",
-                sl_orders={"APLAPOLLO": "SL-WL"},
+                sl_orders={"APLAPOLLO|MIS": "SL-WL"},
             )
 
         assert restored == 2
@@ -432,14 +434,14 @@ class TestRestoredLegKeepsItsOwnFill:
 
     def test_single_leg_uses_its_recorded_fill_not_the_broker_average(self):
         restored = self._restore(
-            [{"symbol": "HDFCBANK", "quantity": 131, "average_price": 678.6}],
+            [{"symbol": "HDFCBANK", "quantity": 131, "average_price": 678.6, "product": "MIS"}],
             [self._leg("BREAKINGTRADE", 131, 675.15)],
         )
         assert restored["BREAKINGTRADE"].fill_price == 675.15
 
     def test_each_split_leg_keeps_its_own_fill(self):
         restored = self._restore(
-            [{"symbol": "APOLLOHOSP", "quantity": 4, "average_price": 8036.75}],
+            [{"symbol": "APOLLOHOSP", "quantity": 4, "average_price": 8036.75, "product": "MIS"}],
             [self._leg("BREAKINGTRADE", 2, 8038.0), self._leg("BREAKINGTRADE-RI", 2, 8035.5)],
         )
         assert restored["BREAKINGTRADE"].fill_price == 8038.0
@@ -447,7 +449,7 @@ class TestRestoredLegKeepsItsOwnFill:
 
     def test_a_leg_with_no_recorded_fill_falls_back_to_the_broker_average(self):
         restored = self._restore(
-            [{"symbol": "HDFCBANK", "quantity": 131, "average_price": 678.6}],
+            [{"symbol": "HDFCBANK", "quantity": 131, "average_price": 678.6, "product": "MIS"}],
             [self._leg("BREAKINGTRADE", 131, 0.0)],
         )
         assert restored["BREAKINGTRADE"].fill_price == 678.6

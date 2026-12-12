@@ -176,7 +176,7 @@ class TestTheEntryWriteFails:
             patch.object(startup, "settings", SimpleNamespace(exchange="NSE", strategy_profiles={})),
         ):
             restored = startup._restore_tracker_positions(
-                tracker, [{"symbol": "RELIANCE", "quantity": 10, "exchange": "NSE"}], "MIS",
+                tracker, [{"symbol": "RELIANCE", "quantity": 10, "exchange": "NSE", "product": "MIS"}], "MIS",
                 unmatched=unmatched,
             )
         assert restored == 0 and unmatched == [("RELIANCE", 10)]
@@ -190,9 +190,9 @@ class TestTheEntryWriteFails:
                 await _handle_entry(_entry_signal())
         tracker = MagicMock()
         tracker.find_position.return_value = None
-        with patch.object(startup, "settings", SimpleNamespace(exchange="NSE", strategy_profiles={"ORB": {}})):
+        with patch.object(startup, "settings", SimpleNamespace(product="MIS", exchange="NSE", strategy_profiles={"ORB": {}})):
             restored = startup._restore_tracker_positions(
-                tracker, [{"symbol": "RELIANCE", "quantity": 1, "exchange": "NSE", "average_price": 2500.5}], "MIS",
+                tracker, [{"symbol": "RELIANCE", "quantity": 1, "exchange": "NSE", "average_price": 2500.5, "product": "MIS"}], "MIS",
             )
         assert restored == 1
         pos = tracker.register.call_args.args[0]
@@ -210,15 +210,17 @@ class TestRestartReportsAnUnmatchedBrokerPosition:
             patch.object(startup, "fetch_last_entry_trade", return_value=None),
         ):
             restored = startup._restore_tracker_positions(
-                tracker, [{"symbol": "SBIN", "quantity": 40, "exchange": "NSE"}], "MIS",
+                tracker, [{"symbol": "SBIN", "quantity": 40, "exchange": "NSE", "product": "MIS"}], "MIS",
                 unmatched=unmatched,
             )
         assert restored == 0
         assert unmatched == [("SBIN", 40)]
 
-    def test_reconcile_logs_one_critical_line(self, logged):
+    def test_reconcile_logs_one_warning_line(self, logged):
+        # Fix round 3: the RESTART summary of unattributed canonical rows is WARNING (was CRITICAL).
         startup._log_unmatched_positions([("SBIN", 40), ("INFY", -25)])
-        lines = logged.messages("CRITICAL")
+        assert logged.messages("CRITICAL") == []
+        lines = logged.messages("WARNING")
         assert len(lines) == 1
         assert "SBIN +40" in lines[0] and "INFY -25" in lines[0]
 

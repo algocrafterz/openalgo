@@ -20,6 +20,7 @@ from types import SimpleNamespace
 
 from loguru import logger
 
+from signal_engine import executor as _executor
 from signal_engine import freshness, order_reconcile, startup
 from signal_engine.api_client import (
     MarginAPIError,
@@ -30,14 +31,16 @@ from signal_engine.api_client import (
     fetch_order_fill_price,
     fetch_order_status,
     fetch_orderbook,
+    fetch_positionbook,
     fetch_realised_pnl,
     fetch_trading_mode,
 )
-from signal_engine.config import settings
+from signal_engine.config import resolved_product, settings
 from signal_engine.db import (
     EXIT_ENTRY_REJECTED_SLIPPAGE,
     EXIT_ENTRY_REJECTED_STOP_BREACHED,
     EXIT_ENTRY_REJECTED_TP_OVERSHOT,
+    fetch_all_open_positions,
     fetch_entry_fill_directions,
     fetch_last_entry_trade,
     fetch_order_ids_today,
@@ -47,10 +50,14 @@ from signal_engine.db import (
     update_entry_fill,
 )
 from signal_engine.executor import (
+    UNRESOLVED_BROKER_IDENTITIES,
+    unresolved_identity_key,
     adopted_stop_level,
     build_exit_order,
     build_order,
     cancel_live_protective_orders,
+    is_mis_eod_leg,
+    log_unknown_product_once,
     place_sl_order,
     route_refusal,
     sandbox_stop_rules,
@@ -212,7 +219,7 @@ async def _derivative_margin_qty(signal, raw_qty: int, live_capital: float) -> i
         exchange=signal.exchange or settings.exchange,
         action="BUY" if signal.direction == Direction.LONG else "SELL",
         quantity=raw_qty,
-        product=signal.product or settings.product,
+        product=signal.product or resolved_product(settings, signal.strategy),
     )
 
     if actual_margin <= live_capital:
@@ -400,7 +407,7 @@ async def _handle_exit_locked(signal) -> None:
         # smaller, and a tracked-size exit would then open a short. Trust the broker's quantity.
         pos.stop_filled_in_cancel = False
         own = await tracker.fetch_own_position(
-            pos.symbol, pos.strategy, pos.exchange or settings.exchange, pos.product or settings.product
+            pos.symbol, pos.strategy, pos.exchange or settings.exchange, pos.product
         )
         if own == 0:
             logger.warning(f"EXIT: {pos.symbol} stop executed during cancel, broker flat; reconciling, no order sent")
@@ -459,6 +466,16 @@ def _exit_blocked_by_time_exit(signal) -> bool:
     would try to cancel the same SL (already gone) and place a duplicate exit order.
     """
     if not tracker._time_exit_active:
+        return False
+    # Only a confirmed NSE+MIS leg is part of the square-off pass. A CNC leg (or an unknown one,
+    # refused later before any cancel) is not closed by it, so its exit is not dropped here.
+    pos = tracker.find_position(signal.symbol, signal.strategy)
+    if pos is not None:
+        exchange, product = getattr(pos, "exchange", ""), getattr(pos, "product", "")
+    else:
+        exchange = signal.exchange or settings.exchange
+        product = signal.product or resolved_product(settings, signal.strategy)
+    if not is_mis_eod_leg(exchange, product):
         return False
     logger.info(
         f"EXIT skipped for {signal.symbol}: time_exit_all() in progress, positions closing via time exit"
@@ -534,7 +551,32 @@ async def _recover_position_from_broker(signal) -> "TrackedPosition | None":
         "checking broker API (engine restart fallback)"
     )
     exchange = signal.exchange or settings.exchange
-    product = signal.product or settings.product
+    if not _executor.UNRESOLVED_REGISTRY_READY:
+        # No startup run has validated a positionbook yet, so the registry below cannot be
+        # trusted to be complete: refuse before any read.
+        _refuse_untracked_exit(signal, exchange, "positionbook not reconciled at startup", {})
+        return None
+    if unresolved_identity_key(signal.symbol, exchange) in UNRESOLVED_BROKER_IDENTITIES:
+        # Startup found a broker row on this symbol it could not attribute or track. Rebuilding
+        # from a broker read would size the exit from rows that may include another strategy's
+        # shares: refuse, send nothing.
+        logger.critical(
+            f"EXIT: {signal.symbol} exchange={exchange} strategy={signal.strategy} not recovered: "
+            "unresolved broker position (startup could not attribute or track it); no read, "
+            "no order sent, close it by hand"
+        )
+        return None
+    # The profile product is the source of truth. A product that is missing or that conflicts
+    # with it is unknown: no broker row may be guessed and no position rebuilt.
+    product = resolved_product(settings, signal.strategy)
+    refusal = route_refusal(exchange, product)
+    if refusal is not None or (signal.product and signal.product != product):
+        logger.critical(
+            f"EXIT: {signal.symbol} [{signal.strategy}] not recovered, product unknown (not "
+            f"confirmed MIS): configured={product!r} signal={signal.product!r} "
+            f"exchange={exchange!r}; no order sent, close it by hand if the broker holds it"
+        )
+        return None
     if tracker.other_strategy_exit_in_flight(signal.symbol, exchange, product, signal.strategy):
         # The attribution below is only valid when no other strategy's fill is half-booked.
         logger.warning(
@@ -542,32 +584,150 @@ async def _recover_position_from_broker(signal) -> "TrackedPosition | None":
             "mid-exit on the same broker position, so its share cannot be derived yet; no order sent"
         )
         return None
-    # The broker nets by symbol across strategies, so take only this strategy's share: a Pine
-    # TP alert must not sell shares that belong to BREAKOUT-PY (TCS, 2026-10-01).
-    api_qty = await tracker.fetch_own_position(signal.symbol, signal.strategy, exchange, product)
-    if api_qty is None or api_qty == 0:
-        logger.warning(f"EXIT: no open position for {signal.symbol} (strategy={signal.strategy})")
+    # The broker nets by symbol across strategies, so the net quantity alone proves nothing
+    # about who owns it (a Pine TP alert must not sell shares that belong to BREAKOUT-PY, TCS,
+    # 2026-10-01). Rebuild only on evidence of this strategy's ownership AND product.
+    entry, row_qty, refusal_reason, evidence = await _untracked_exit_evidence(
+        signal, exchange, product
+    )
+    if entry is None:
+        if refusal_reason is None:  # a flat row of the right product: nothing to exit
+            logger.warning(f"EXIT: no open position for {signal.symbol} (strategy={signal.strategy})")
+        else:
+            _refuse_untracked_exit(signal, exchange, refusal_reason, evidence)
         return None
 
-    # Negative qty from broker means SHORT position; positive means LONG.
-    # Use the absolute value for quantity and set direction accordingly.
-    fallback_direction = Direction.SHORT if api_qty < 0 else Direction.LONG
-
-    entry_price, sl_price, tp_price, entry_order_id = _recover_entry_context(signal)
+    # Negative qty from broker means SHORT position; positive means LONG. The quantity is the
+    # entry's own, never more than the broker net.
+    fallback_direction = Direction.SHORT if row_qty < 0 else Direction.LONG
 
     return TrackedPosition(
         symbol=signal.symbol,
         strategy=signal.strategy,
         exchange=exchange,
         product=product,
-        entry_price=entry_price,
-        quantity=abs(api_qty),
-        sl=sl_price,
-        tp=tp_price,
+        entry_price=entry["entry"],
+        quantity=min(entry["quantity"], abs(row_qty)),
+        sl=entry["sl"],
+        tp=entry["tp"],
         direction=fallback_direction,
-        entry_order_id=entry_order_id,
+        entry_order_id=entry["order_id"],
         sl_order_id="",
     )
+
+
+def _refuse_untracked_exit(signal, exchange, reason: str, evidence: dict) -> None:
+    """The ONE CRITICAL for an untracked exit that is refused: nothing is read further, sent or
+    cancelled by the caller after this."""
+    logger.critical(
+        f"EXIT: {signal.symbol} exchange={exchange} strategy={signal.strategy} not recovered: "
+        f"{reason}; evidence={evidence}; no order sent, nothing cancelled, close it by hand"
+    )
+
+
+def _entry_date_ist(executed_at):
+    """The IST calendar date of a trades.db executed_at stamp, or None when unreadable.
+
+    The stamp is a naive IST isoformat string; a tz-aware one is converted to IST.
+    """
+    try:
+        stamp = datetime.fromisoformat(str(executed_at))
+    except (TypeError, ValueError):
+        return None
+    return (stamp.astimezone(IST) if stamp.tzinfo else stamp).date()
+
+
+async def _untracked_exit_evidence(signal, exchange: str, product: str):
+    """Check that the broker net quantity on (symbol, exchange, product) is this strategy's.
+
+    Returns (entry, broker_row_qty, "", {}) when every check holds, (None, 0, None, evidence) when
+    the broker row is flat, else (None, 0, reason, evidence) naming the check that failed.
+    Checks: (b) the positionbook has exactly one row for symbol/exchange whose raw product
+    equals the resolved product; (c) trades.db has an open entry of exactly this strategy on the
+    symbol, on the row's side, and for MIS dated today in IST (CNC: any day, see the limitation
+    note at the check); (d) no other strategy has an open entry (trades.db, or tracked)
+    on the symbol and exchange. Any read that fails or returns nothing usable is a refusal.
+    Reuses fetch_positionbook, fetch_last_entry_trade(any_day=True) (the restore lookup),
+    fetch_all_open_positions and tracker.tracked_positions.
+    """
+    symbol_key = signal.symbol.upper()
+    strategy_key = signal.strategy.upper()
+    evidence: dict = {"product": product}
+    try:
+        book = await fetch_positionbook()
+    except Exception as exc:  # noqa: BLE001 - any failure is "unreadable", never a flat book
+        return None, 0, "positionbook unreadable", {**evidence, "error": type(exc).__name__}
+    if not isinstance(book, list):
+        return None, 0, "positionbook unreadable", evidence
+    rows = [
+        p for p in book
+        if isinstance(p, dict) and str(p.get("symbol", "")).upper() == symbol_key
+        and (not p.get("exchange") or str(p.get("exchange")).upper() == str(exchange).upper())
+        and p.get("product") == product
+    ]
+    evidence["broker_rows"] = [(p.get("product"), p.get("quantity")) for p in rows]
+    if len(rows) != 1:
+        which = "no broker row" if not rows else "ambiguous broker rows"
+        return None, 0, f"{which} for the symbol with product {product!r} (row product must equal it)", evidence
+    try:
+        row_qty = int(rows[0].get("quantity", 0))
+    except (TypeError, ValueError):
+        return None, 0, "broker row quantity unreadable", evidence
+    if row_qty == 0:
+        return None, 0, None, evidence
+    try:
+        entry = fetch_last_entry_trade(signal.symbol, signal.strategy, any_day=True)
+        open_entries = fetch_all_open_positions()
+        others = {
+            str(o.get("strategy", "")) for o in open_entries
+            if str(o.get("symbol", "")).upper() == symbol_key
+            and str(o.get("strategy", "")).upper() != strategy_key
+        }
+        for name in (getattr(settings, "strategy_profiles", None) or {}):
+            if str(name).upper() != strategy_key and fetch_last_entry_trade(
+                signal.symbol, name, any_day=True
+            ) is not None:
+                others.add(str(name))
+        others |= {
+            p.strategy for p in tracker.tracked_positions()
+            if p.symbol.upper() == symbol_key and p.strategy.upper() != strategy_key
+            and str(p.exchange or "").upper() == str(exchange).upper()
+        }
+    except Exception as exc:  # noqa: BLE001 - unreadable trades.db / tracker is no evidence
+        return None, 0, "trades.db or tracker unreadable", {**evidence, "error": type(exc).__name__}
+    evidence["own_entry"] = None if entry is None else (entry["direction"].name, entry["quantity"])
+    evidence["other_strategies_on_symbol"] = sorted(others)
+    if entry is None or entry["quantity"] <= 0:
+        return None, 0, "no open entry trade in trades.db for this strategy on the symbol", evidence
+    if (entry["direction"] == Direction.LONG) != (row_qty > 0):
+        return None, 0, "entry direction does not match the broker row side", evidence
+    if product == "MIS":
+        # A MIS position cannot outlive its trading day (the broker squares it off), so an open
+        # entry from an earlier day cannot own today's MIS net. executed_at is a NAIVE IST
+        # isoformat string (db.py), so its calendar date is compared with today's IST date; a
+        # tz-aware stamp is converted to IST first. any_day=True is kept because it also
+        # carries the "no later closing EXIT" check, which a today-only lookup would lose.
+        entry_day = _entry_date_ist(entry.get("executed_at"))
+        evidence["entry_date"] = str(entry_day) if entry_day else str(entry.get("executed_at"))
+        if entry_day != datetime.now(IST).date():
+            return (
+                None, 0,
+                "MIS entry is not from today; ownership not established "
+                f"(entry dated {entry_day or 'unreadable'})",
+                evidence,
+            )
+    # KNOWN LIMITATION (CNC, not changed): a CNC entry may be from an earlier day, and nothing
+    # here can show it is still the live position (it may have been closed or re-bought by
+    # hand, and reliable broker trade history is not available). Recovery trusts the strategy's
+    # latest open entry in trades.db, with checks (b) and (d) above and below.
+    if others:
+        return (
+            None, 0,
+            f"another strategy ({', '.join(sorted(others))}) has an open entry or position on the "
+            "same symbol and exchange, so ownership of the broker net cannot be established",
+            evidence,
+        )
+    return entry, row_qty, "", {}
 
 
 def _recover_entry_context(signal) -> tuple[float, float, float, str]:
@@ -632,8 +792,11 @@ async def _sl_hit_is_proven(pos) -> bool:
             return True
         if status and status not in ("cancelled", "cancel", "rejected"):
             return False
+    if not pos.product:
+        log_unknown_product_once(pos, "stop-hit proof")
+        return False  # an unknown product is never proof of a closed position
     own = await tracker.fetch_own_position_proven(
-        pos.symbol, pos.strategy, pos.exchange or settings.exchange, pos.product or settings.product
+        pos.symbol, pos.strategy, pos.exchange or settings.exchange, pos.product
     )
     return own == 0
 
@@ -774,8 +937,12 @@ async def _resolve_failed_missed_stop_cancel(signal, pos) -> None:
     Otherwise (still held, or unknown) abort this exit; the runner retries on the next bar.
     Only the MISSED_STOP_SAFETY label takes this path, so every other exit is unchanged.
     """
+    if not pos.product:
+        log_unknown_product_once(pos, "missed-stop close")
+        pos.exit_pending = False
+        return  # unknown product: not proof of a flat position, and no second close
     own = await tracker.fetch_own_position(
-        pos.symbol, pos.strategy, pos.exchange or settings.exchange, pos.product or settings.product
+        pos.symbol, pos.strategy, pos.exchange or settings.exchange, pos.product
     )
     if own == 0:
         logger.warning(f"EXIT: {pos.symbol} stop already executed at the broker; reconciling, no order sent")
@@ -2039,6 +2206,8 @@ async def _handle_entry(signal) -> None:
     The risk gate reserves a position slot for this entry. The reservation is released on
     every exit, and converted into a recorded trade just before _establish_position.
     """
+    if await _entry_product_conflict(signal):
+        return
     if await _entry_halted(signal):
         return
     if await _entry_after_time_exit(signal):
@@ -2140,6 +2309,27 @@ def _now_ist() -> datetime:
     return datetime.now(IST)
 
 
+async def _entry_product_conflict(signal) -> bool:
+    """True (entry declined, no order) when the signal names a product other than the strategy's.
+
+    The strategy profile's product (else the global one) is the single source for the entry
+    order, its stop, tracking, margin and cleanup. A signal that carries a different product
+    (a Pine "Product:" line, a runner signal) is refused, never silently overridden. Otherwise
+    the resolved product is stamped on the signal so every later step uses the same one.
+    """
+    configured = resolved_product(settings, signal.strategy)
+    if isinstance(signal.product, str) and signal.product and signal.product != configured:
+        reason = (
+            f"product conflict: strategy={signal.strategy} symbol={signal.symbol} "
+            f"configured_product={configured!r} signal_product={signal.product!r}"
+        )
+        logger.critical(f"ENTRY REFUSED, {reason}; no order sent")
+        await _decline(signal, stage="product_conflict", reason=reason)
+        return True
+    signal.product = configured or None
+    return False
+
+
 async def _entry_after_time_exit(signal) -> bool:
     """True if a new intraday (MIS) entry arrives while or after the time exit runs.
 
@@ -2151,7 +2341,7 @@ async def _entry_after_time_exit(signal) -> bool:
     """
     if not getattr(settings, "time_exit_enabled", False) or settings.allow_off_hours_testing:
         return False
-    if (signal.product or settings.product) != "MIS":
+    if (signal.product or resolved_product(settings, signal.strategy)) != "MIS":
         return False
     now = _now_ist()
     boundary = (settings.time_exit_hour, settings.time_exit_minute)
@@ -2168,7 +2358,7 @@ async def _entry_after_time_exit(signal) -> bool:
 
 async def _entry_rejected_by_symbol_rules(signal) -> bool:
     """True if the symbol itself makes this entry impossible at the broker."""
-    product = signal.product or settings.product
+    product = signal.product or resolved_product(settings, signal.strategy)
     if product != "MIS":
         return False
 
@@ -2499,14 +2689,18 @@ def _build_entry_order(signal, quantity: int, is_analyze: bool):
     sandbox after-hours restriction (sandbox blocks new MIS orders outside the
     09:00–squareoff window).
     """
+    product = signal.product or resolved_product(settings, signal.strategy)
     off_hours_product_override = (
         is_analyze
         and settings.allow_off_hours_testing
-        and (signal.product or settings.product) == "MIS"
+        and product == "MIS"
     )
     if off_hours_product_override:
         logger.info(f"Off-hours testing: overriding product MIS→CNC for {signal.symbol}")
-    return build_order(signal, quantity, product="CNC" if off_hours_product_override else "")
+        product = "CNC"
+    # The product really sent is the one the position is tracked, stopped and cleaned up under.
+    signal.product = product
+    return build_order(signal, quantity, product=product)
 
 
 async def _recover_ambiguous_entry_timeout(
@@ -2862,7 +3056,10 @@ async def _absent_exit_decision(pending, now: datetime) -> str:
     """
     pos = tracker.find_position(pending.symbol, pending.strategy)
     exchange = getattr(pos, "exchange", "") or settings.exchange
-    product = getattr(pos, "product", "") or settings.product
+    if pos is not None and not pos.product:
+        log_unknown_product_once(pos, "absent-exit decision")
+        return "hold"  # unknown product: never flat, never restore a stop
+    product = getattr(pos, "product", "")
     own = await tracker.fetch_own_position(pending.symbol, pending.strategy, exchange, product)
     if pos is None:
         logger.warning(
@@ -3034,7 +3231,7 @@ async def _establish_position(signal, order, quantity: int, trade_result, entry_
             symbol=signal.symbol,
             strategy=signal.strategy,
             exchange=signal.exchange or settings.exchange,
-            product=signal.product or settings.product,
+            product=signal.product or resolved_product(settings, signal.strategy),
             entry_price=signal.entry,
             quantity=quantity,
             sl=signal.sl,
@@ -3060,7 +3257,7 @@ async def _place_entry_bracket(signal, quantity: int, entry_order_id: str) -> st
     CNC: SL-M cancelled at EOD by NSE, no GTT in OpenAlgo — skip bracket entirely.
     CNC exits rely on TradingView EXIT alerts (close < 200 SMA, max hold days).
     """
-    product = signal.product or settings.product
+    product = signal.product or resolved_product(settings, signal.strategy)
     skip_cnc_bracket = product == "CNC" and not settings.bracket_cnc_sl_enabled
     if skip_cnc_bracket:
         logger.info(
@@ -3184,7 +3381,7 @@ async def _auto_close_on_bad_fill(
         symbol=signal.symbol,
         exchange=signal.exchange or settings.exchange,
         quantity=quantity,
-        product=signal.product or settings.product,
+        product=signal.product or resolved_product(settings, signal.strategy),
         strategy_tag=signal.strategy,
         direction=signal.direction,
     )

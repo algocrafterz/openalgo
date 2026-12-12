@@ -766,7 +766,7 @@ tracking:
 broker:
   # CRITICAL: must match your broker account setup. Changing exchange affects margin estimation.
   exchange: NSE
-  product: MIS                   # MIS (intraday) or CNC (delivery). The order sender accepts exactly NSE+MIS and NSE+CNC and refuses everything else (BSE, NRML, other exchanges/products, lower-case or padded values); startup aborts on any other value. The generic end-of-day time exit closes MIS legs only: CNC: the engine MIS time exit never closes or cancels orders of CNC positions. NOTE: the separate account-wide 14:55 scheduler task (scripts/openalgoscheduler.py squareoff: cancel_all_orders + close_all_positions) still closes every open position and cancels all orders, including CNC, until it is retired. Also, after an engine restart a same-day CNC position is restored with product from settings (MIS) and is then handled as an MIS leg (known limitation). The guard does not distinguish equity from ETF or special series.
+  product: MIS                   # MIS (intraday) or CNC (delivery). The order sender accepts exactly NSE+MIS and NSE+CNC and refuses everything else (BSE, NRML, other exchanges/products, lower-case or padded values); startup aborts on any other value. The generic end-of-day time exit closes MIS legs only: CNC: the engine MIS time exit never closes or cancels orders of CNC positions. NOTE: the separate account-wide 14:55 scheduler task (scripts/openalgoscheduler.py squareoff: cancel_all_orders + close_all_positions) still closes every open position and cancels all orders, including CNC, until it is retired. A strategy profile's product is the entry source of truth (this global product is used only when the profile has none); a signal that names a different product is rejected. A restored position whose product is unknown stays unknown and is never treated as MIS: the former restart limitation (a CNC position restored as MIS) is fixed by the product-consistency change set (restore and runtime sides). The guard does not distinguish equity from ETF or special series.
   order_type: MARKET             # MARKET (recommended) or LIMIT — affects slippage_factor calibration
 
   # [tune] Testing only. In analyze mode every MIS entry is changed to CNC, whatever the hour
@@ -1006,9 +1006,13 @@ mode_profiles:
 #             closes MIS legs only: the engine MIS time exit never closes or cancels orders of CNC
 #             positions. NOTE: the separate account-wide 14:55 scheduler task (scripts/openalgoscheduler.py
 #             squareoff: cancel_all_orders + close_all_positions) still closes every open position and
-#             cancels all orders, including CNC, until it is retired. After an engine restart a same-day
-#             CNC position is restored with product from settings (MIS) and is then handled as an MIS
-#             leg (known limitation).
+#             cancels all orders, including CNC, until it is retired. The profile product is the entry
+#             source of truth for the order, stop, tracking, margin and exits; a signal that names a
+#             different product is rejected. An unknown product is never MIS: no cancel, close,
+#             stop or flat verdict, one CRITICAL. The former restart limitation (CNC restored as
+#             MIS) is fixed by the product-consistency change set (restore and runtime sides).
+# no_progress_enabled: optional. CNC legs: no-progress is OFF unless this is true (it also needs the
+#             global no_progress.enabled). MIS legs: unchanged (the global setting decides).
 # min_sl_pct: overrides risk.min_sl_pct for this strategy. Omit to inherit the global floor;
 #             0.0 disables the check for this strategy only.
 # If a strategy is absent here, every TP HIT exits 100% of position.

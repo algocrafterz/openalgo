@@ -67,9 +67,11 @@ class TestLivePooledCorrection:
     async def test_nothing_open_anywhere_is_a_no_op(self):
         risk = _risk(isolates=False, stored=0)
         with patch("signal_engine.db.fetch_all_open_positions", return_value=[]), \
-             patch("signal_engine.api_client.fetch_positionbook", AsyncMock()) as book:
+             patch("signal_engine.api_client.fetch_positionbook", AsyncMock(return_value=[])) as book:
             await startup.reconcile_open_positions(risk, _tracker())
-        book.assert_not_awaited()
+        # Round 2: the book is read even with nothing open locally; a flat book changes nothing.
+        book.assert_awaited_once()
+        risk.set_open_positions.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_an_unreachable_positionbook_changes_nothing(self):

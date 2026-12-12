@@ -195,6 +195,14 @@ Adds the position to an in-memory tracker and starts polling the broker every 5s
 - **Chop tightener (2026-05-05):** after 2 no-progress firings in today's session, the early gate shrinks from 45min/5% to 30min/5%. Main 90min/20% gate is unchanged so slow-developing winners still get room.
 - Is it 15:00 IST? → "time exit" — close all MIS positions before broker auto-square-off.
 
+**Product rules (CNC / unknown):**
+- The strategy profile's `product` is the entry source of truth (the global `broker.product` only when the profile has none). The same product is used for the entry order, the stop, tracking, margin, bad-fill close, exits and recovery. A signal that names a different product (Pine `Product:` or a runner signal) is rejected with a CRITICAL log and no order; runner signals take the profile product.
+- No-progress is OFF for CNC legs unless the profile sets `no_progress_enabled: true` (it also needs the global `no_progress.enabled`). MIS legs are unchanged. A CNC stop is retried only when `bracket.cnc_sl_enabled` is true.
+- An unknown product (empty) is never MIS: it matches no broker row, causes no cancel, close, stop or no-progress action, is never read as flat, and logs one CRITICAL per position. Untracked-exit recovery refuses it.
+- During the MIS time-exit pass only exits of confirmed NSE+MIS legs are held back; CNC strategy and user exits are processed normally (stop cancelled first, then the exit).
+- The former restart limitation (a CNC position restored as MIS) is fixed by the product-consistency change set (restore and runtime sides).
+- Untracked-exit recovery (an exit for a position the tracker lost) rebuilds it only from evidence of ownership. A MIS position is recovered only when the strategy's open entry in trades.db is dated today (IST); a MIS entry from an earlier day is refused with one CRITICAL. Known limitation (CNC): a CNC entry from an earlier day may be stale, because the position may have been closed or re-bought by hand since, and reliable broker trade history is not available to check; recovery trusts the strategy's latest open entry.
+
 ### Step 9 — Handle TP Alerts (`main.py:_handle_exit`)
 
 When PineScript sends `TP1 HIT`:
@@ -252,6 +260,8 @@ That's the full loop.
 | `tracker.py` | Polls broker, handles no-progress + time exits |
 | `config.yaml` | All tunables (risk %, max positions, blacklist, etc.) |
 | `data/trades.db` | Audit log |
+
+Known limitation (live mode): the pooled open-position counter counts every non-flat broker row, so it can include manual CNC and unrelated NRML rows and reduce entry capacity. It is deliberately not changed; unresolved rows are listed in the single ERROR "Unresolved broker positions" line at startup.
 
 ---
 

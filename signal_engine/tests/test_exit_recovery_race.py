@@ -6,6 +6,7 @@ Pine BREAKOUT exit reached recovery: net 0 minus other-strategy +320 = -320, rea
 320 went out. It opened an unmanaged long that only the 14:45 flatten closed, for -752.
 """
 
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -14,7 +15,13 @@ import pytest
 from signal_engine.main import _recover_position_from_broker
 from signal_engine.models import Direction, Signal
 from signal_engine.risk import RiskEngine
+from signal_engine.timeutils import IST
 from signal_engine.tracker import PositionTracker, TrackedPosition
+
+
+def _today_stamp() -> str:
+    """trades.db executed_at (naive IST isoformat) of an entry made today: a MIS recovery needs it."""
+    return datetime.now(IST).replace(tzinfo=None).isoformat()
 
 
 def _tracker_with_py_position(exit_pending: bool) -> PositionTracker:
@@ -52,15 +59,21 @@ def _exit_signal():
                   tp=0.0, raw_message="BREAKOUT TP3 HIT", sig_id="HINDALCO-20261013-1000")
 
 
+_HIND_ROW = {"symbol": "HINDALCO", "exchange": "NSE", "product": "MIS"}
+
+
 @pytest.mark.asyncio
 class TestRecoveryReplay:
+    # Fix 5: recovery reads the positionbook row and the strategy's own open entry (never the
+    # net quantity alone) and needs the startup readiness flag; the tests set both up.
     async def test_mid_exit_window_derives_nothing_so_no_buy_320_is_sent(self):
         # Net already 0 (the SELL 320 filled); tracker still holds +320 and is mid-exit.
         t = _tracker_with_py_position(exit_pending=True)
         with (
             patch("signal_engine.main.tracker", t),
             patch("signal_engine.main.settings", SimpleNamespace(exchange="NSE", product="MIS")),
-            patch("signal_engine.tracker.fetch_net_position", AsyncMock(return_value=0))
+            patch("signal_engine.executor.UNRESOLVED_REGISTRY_READY", True),
+            patch("signal_engine.main.fetch_positionbook", AsyncMock(return_value=[{**_HIND_ROW, "quantity": 0}]))
         ):
             assert await _recover_position_from_broker(_exit_signal()) is None
 
@@ -69,17 +82,22 @@ class TestRecoveryReplay:
         with (
             patch("signal_engine.main.tracker", t),
             patch("signal_engine.main.settings", SimpleNamespace(exchange="NSE", product="MIS")),
-            patch("signal_engine.tracker.fetch_net_position", AsyncMock(return_value=0))
+            patch("signal_engine.executor.UNRESOLVED_REGISTRY_READY", True),
+            patch("signal_engine.main.fetch_positionbook", AsyncMock(return_value=[{**_HIND_ROW, "quantity": 0}]))
         ):
             assert await _recover_position_from_broker(_exit_signal()) is None
 
     async def test_a_genuine_restart_recovery_with_no_one_exiting_still_works(self):
         t = PositionTracker(MagicMock(spec=RiskEngine))
+        entry = {"entry": 890.0, "sl": 880.0, "tp": 0.0, "quantity": 320, "order_id": "E1",
+                 "direction": Direction.LONG, "executed_at": _today_stamp()}
         with (
             patch("signal_engine.main.tracker", t),
             patch("signal_engine.main.settings", SimpleNamespace(exchange="NSE", product="MIS")),
-            patch("signal_engine.tracker.fetch_net_position", AsyncMock(return_value=320)),
-            patch("signal_engine.main._recover_entry_context", return_value=(890.0, 880.0, 0.0, "E1"))
+            patch("signal_engine.executor.UNRESOLVED_REGISTRY_READY", True),
+            patch("signal_engine.main.fetch_positionbook", AsyncMock(return_value=[{**_HIND_ROW, "quantity": 320}])),
+            patch("signal_engine.main.fetch_last_entry_trade", return_value=entry),
+            patch("signal_engine.main.fetch_all_open_positions", return_value=[]),
         ):
             pos = await _recover_position_from_broker(_exit_signal())
         assert pos is not None and pos.quantity == 320 and pos.direction == Direction.LONG

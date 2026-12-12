@@ -6,16 +6,23 @@ rather than imported, so this module holds no global state of its own.
 """
 
 import asyncio
+import math
 import signal as signal_module
 import sys
 from datetime import datetime
 
 from loguru import logger
 
+from signal_engine import executor as _executor
 from signal_engine import ingest_outbox, mode_guard, order_reconcile
 from signal_engine.api_client import fetch_available_capital, fetch_trading_mode
-from signal_engine.config import settings
+from signal_engine.config import resolved_product, settings
 from signal_engine.db import fetch_last_entry_trade, set_trade_mode
+from signal_engine.executor import (
+    ALLOWED_ORDER_PRODUCTS,
+    UNRESOLVED_BROKER_IDENTITIES,
+    unresolved_identity_key,
+)
 from signal_engine.listener import drain_inflight, start_listener
 from signal_engine.logger_setup import set_mode as set_log_mode
 from signal_engine.models import Direction
@@ -228,6 +235,55 @@ def _configured_products() -> set:
     return products | {_BROKER_PRODUCT_CODES[p] for p in products if p in _BROKER_PRODUCT_CODES}
 
 
+def _row_product(row: dict) -> str:
+    """The broker row's product when it is exactly MIS or CNC, else "" (unknown)."""
+    product = row.get("product")
+    return product if isinstance(product, str) and product in ALLOWED_ORDER_PRODUCTS else ""
+
+
+def _open_broker_rows(positions, unmanaged: list | None = None) -> list:
+    """The non-flat broker rows this engine must restore.
+
+    A row whose product is exactly MIS or CNC is always kept (configured or not): it goes to the
+    restore path, which attributes it or reports it as unattributed. Any other non-flat row (a
+    missing/empty/raw broker code, NRML) is kept only when its symbol relates to an entry
+    trade of ours (today, or a still-open earlier one), so it stays in the open-position
+    evidence and is reported; it is never tracked. A row with no such relation is appended to
+    `unmanaged` so the caller can flag and count it. Flat rows are skipped silently.
+    """
+    kept = []
+    for p in positions:
+        if int(p.get("quantity", 0)) == 0:
+            continue
+        if _row_product(p):
+            # MIS or CNC, configured or not: an open row of ours or someone's must reach the
+            # restore path, where attribution finds an owner or reports it (never silent).
+            kept.append(p)
+        elif _gather_candidate_entries(p.get("symbol", ""), overnight=True):
+            kept.append(p)
+        elif unmanaged is not None and not _row_product(p):
+            unmanaged.append(p)
+    return kept
+
+
+def _book_is_valid(positions) -> bool:
+    """True for a list of dict rows whose quantity parses as an integer (an empty list is valid).
+
+    Anything else (None, a non-list, a list with a non-dict row or an unparseable quantity) is
+    an unusable book: nothing is reconciled and the readiness flag is not set.
+    """
+    if not isinstance(positions, list):
+        return False
+    try:
+        for p in positions:
+            if not isinstance(p, dict):
+                return False
+            int(p.get("quantity", 0))
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
 async def reconcile_open_positions(risk_engine, tracker) -> None:
     """Reconcile stored open_positions against the broker and restore tracker state.
 
@@ -248,45 +304,107 @@ async def reconcile_open_positions(risk_engine, tracker) -> None:
     from signal_engine import db
 
     locally_open = db.fetch_all_open_positions()
-    if risk_engine.total_open_positions() <= 0 and not locally_open:
-        return
+    nothing_known = risk_engine.total_open_positions() <= 0 and not locally_open
 
     from signal_engine.api_client import fetch_positionbook
 
+    # The positionbook is read even when the risk counters and trades.db show nothing open: a
+    # broker position of ours that neither knows about (empty trades.db, CNC or raw product)
+    # must still be reported. Unreachable OpenAlgo: same warning and skip as before.
+    # fetch_positionbook returns None on ANY failure (exception after its bounded retries, or a
+    # non-success status) and a list - possibly empty - only for a book it really read. A
+    # failure is therefore never an empty/flat book: nothing below runs on it, so no close is
+    # booked from absent rows and no counter is reset.
     positions = await fetch_positionbook()
-    if positions is None:
+    if not _book_is_valid(positions):
         logger.warning("Position reconciliation: could not fetch positionbook, skipping")
         return
+    # In-memory registry for main._recover_position_from_broker: rebuilt from this run only.
+    # Cleared once the book is known good (an unreadable book keeps the previous run's set and
+    # the previous readiness value). Readiness is set only AFTER the registry is filled below
+    # (or at the nothing-known return, where an empty registry is the complete answer): the
+    # fill follows awaits, and a reader must not see "ready" over a half-built registry. A
+    # failure between the clear and the fill leaves the previous readiness value.
+    UNRESOLVED_BROKER_IDENTITIES.clear()
+    if nothing_known and not any(int(p.get("quantity", 0)) != 0 for p in positions):
+        _executor.UNRESOLVED_REGISTRY_READY = True  # valid book, nothing unresolved: empty set
+        return
 
-    configured_product = settings.product  # MIS or CNC — the default for restored positions
-    products = _configured_products()
-    open_broker_positions = [
-        p
-        for p in positions
-        if int(p.get("quantity", 0)) != 0 and p.get("product", "").upper() in products
-    ]
+    configured_product = settings.product  # no longer a default: the broker row's product wins
+    unmanaged: list = []
+    open_broker_positions = _open_broker_rows(positions, unmanaged)
+    # Every non-flat row whose product is not exactly MIS/CNC is reported once, here, and is
+    # never tracked (_restore_tracker_positions skips it): unknown stays unknown.
+    unresolved: list = []  # rows kept visible, never tracked (see _log_unresolved_summary)
+    for row in unmanaged + [p for p in open_broker_positions if not _row_product(p)]:
+        _log_unknown_product_row(row)
+        unresolved.append(_unresolved_entry(row, "unknown product"))
     open_broker_symbols = {p.get("symbol", "") for p in open_broker_positions}
-    by_symbol = {p.get("symbol", ""): p for p in positions}
+    booked: set = set()  # id() of the local legs closed below; the hidden-leg pass skips them
 
     for pos in locally_open:
         symbol = pos["symbol"]
-        if symbol in open_broker_symbols:
+        # The exclusion is by identity (symbol, exchange, product), not by symbol alone.
+        leg_prod = resolved_product(settings, pos["strategy"])
+        same = [
+            p for p in positions
+            if p.get("symbol", "") == symbol
+            and (not p.get("exchange") or p.get("exchange") == settings.exchange)
+        ]
+        open_same = [p for p in same if int(p.get("quantity", 0)) != 0]
+        if any(not _row_product(p) for p in open_same):
+            # An open row of unrecognised product on this symbol could be this very leg: never
+            # book a close, whatever the other rows say. It stays unresolved.
+            logger.warning(
+                f"Reconciliation: {symbol} ({pos['strategy']}) is open in trades.db and the broker "
+                "shows an open row of unrecognised product on the same symbol that could be it - "
+                "no close is booked, left unresolved"
+            )
+            continue
+        # A leg whose own product is unknown has no identity to compare: any row speaks for it.
+        if any(not leg_prod or _row_product(p) == leg_prod for p in open_same):
             continue  # still genuinely open - handled by the restore path below
-        broker_row = by_symbol.get(symbol)
+        # Only a flat row of this leg's own product (or of no recognised product) can speak for
+        # it; an open row of another product on the symbol neither hides nor authorizes a close.
+        flat = [
+            p for p in same
+            if int(p.get("quantity", 0)) == 0 and (not leg_prod or _row_product(p) in (leg_prod, ""))
+        ]
+        flat = [p for p in flat if _row_product(p) == leg_prod] or flat
+        if len(flat) > 1:
+            logger.warning(
+                f"Reconciliation: {symbol} ({pos['strategy']}) is open in trades.db and "
+                f"{len(flat)} flat broker rows could be it - cannot tell which, no close booked"
+            )
+            continue
+        broker_row = flat[0] if flat else None
+        if broker_row is None and open_same:
+            logger.warning(
+                f"Reconciliation: {symbol} ({pos['strategy']}) is open in trades.db, the broker "
+                f"shows no {leg_prod} row for it and the symbol is open under another product - "
+                "no close is booked, left as-is"
+            )
+            continue
         if broker_row is None:
             logger.warning(
                 f"Reconciliation: {symbol} ({pos['strategy']}) is open in trades.db but the "
                 "broker has no record of it at all - cannot recover a P&L, leaving as-is"
             )
             continue
-        if sum(1 for other in locally_open if other["symbol"] == symbol) > 1:
-            # The broker's realised figure is for the whole symbol: with two strategies on it,
-            # booking it for each would count it twice and charge one with the other's result.
+        same_identity_legs = sum(
+            1 for other in locally_open
+            if other["symbol"] == symbol
+            and resolved_product(settings, other["strategy"]) == leg_prod
+        )
+        if same_identity_legs > 1:
+            # The broker's realised figure is for one (symbol, product) row: with two strategies
+            # of the SAME product on it, booking it for each would count it twice and charge
+            # one with the other's result. Legs of another product do not take part.
             logger.critical(
-                f"Reconciliation: {symbol} is flat at the broker but {pos['strategy']} and at least "
-                "one other strategy both show it open in trades.db; the broker's P&L is for the "
-                "whole symbol, so no close is booked for it. Check the trade book and the risk "
-                "counters."
+                f"Reconciliation: {symbol} ({leg_prod or 'unknown product'}) has a flat broker row "
+                f"but {pos['strategy']} and at least one other strategy both show it open in "
+                "trades.db under the same product; the broker's P&L is for the whole row, so "
+                "no close is booked for it. Check the trade book and the risk counters."
             )
             continue
         pnl = float(broker_row.get("today_realized_pnl", broker_row.get("pnl", 0)) or 0)
@@ -313,8 +431,13 @@ async def reconcile_open_positions(risk_engine, tracker) -> None:
         risk_engine.record_close(
             pnl - pos.get("legs_pnl", 0.0), strategy=pos["strategy"], symbol=symbol
         )
+        booked.add(id(pos))
 
-    actual_open = len(open_broker_positions)
+    # Rows no strategy can own (unrecognised product, no entry of ours on the symbol) still
+    # occupy a broker position: they count in the pooled live total.
+    # KNOWN LIMITATION (not changed): this pooled count is every non-flat broker row, so it can
+    # include manual CNC and unrelated NRML rows and then reduce entry capacity.
+    actual_open = len(open_broker_positions) + len(unmanaged)
 
     if risk_engine.isolates_per_strategy:
         # ANALYZE: each strategy's own open_positions counter is corrected independently.
@@ -379,6 +502,7 @@ async def reconcile_open_positions(risk_engine, tracker) -> None:
     sl_orders = await _recover_sl_order_ids(open_broker_positions)
     unmatched: list = []
     ambiguous_symbols: set = set()
+    mismatched: set = set()
     restored = _restore_tracker_positions(
         tracker,
         open_broker_positions,
@@ -386,18 +510,76 @@ async def reconcile_open_positions(risk_engine, tracker) -> None:
         sl_orders,
         unmatched=unmatched,
         ambiguous_symbols=ambiguous_symbols,
+        unresolved=unresolved,
+        mismatched=mismatched,
     )
     _log_unmatched_positions(unmatched, ambiguous_symbols)
+    UNRESOLVED_BROKER_IDENTITIES.update(
+        unresolved_identity_key(u["symbol"], u["exchange"]) for u in unresolved
+    )
+    _executor.UNRESOLVED_REGISTRY_READY = True  # the registry is complete only from here
     if restored > 0:
         logger.info(f"Tracker restoration complete: {restored}/{actual_open} position(s) restored")
     risk_engine.seed_concentration((p.strategy, p.symbol) for p in tracker.tracked_positions())
     await _book_legs_hidden_by_another_strategy(
-        locally_open, open_broker_symbols, tracker, risk_engine
+        [leg for leg in locally_open if id(leg) not in booked],
+        open_broker_symbols, tracker, risk_engine, mismatched,
+    )
+    _log_unresolved_summary(unresolved)
+
+
+def _pnl_text(row: dict) -> str:
+    """The broker row's own unrealised P&L as text, or 'unrealised P&L unavailable'.
+
+    Only a value that parses as a finite number counts (a genuine 0 is reported as 0); a
+    missing, None, non-numeric, NaN or infinite value is unavailable - never shown as 0.
+    """
+    raw = row.get("pnl")
+    if raw is None or isinstance(raw, bool):
+        return "unrealised P&L unavailable"
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return "unrealised P&L unavailable"
+    if not math.isfinite(value):
+        return "unrealised P&L unavailable"
+    return f"broker unrealised P&L {value:.2f}"
+
+
+def _unresolved_entry(row: dict, reason: str) -> dict:
+    """What the unresolved-positions summary keeps of a broker row (a snapshot, no ownership)."""
+    return {
+        "symbol": row.get("symbol", ""), "exchange": row.get("exchange"),
+        "product": row.get("product"), "quantity": row.get("quantity", 0),
+        "reason": reason, "pnl_text": _pnl_text(row),
+    }
+
+
+def _log_unresolved_summary(unresolved: list) -> None:
+    """ONE summary line per startup of the broker rows the engine holds no ownership of.
+
+    Unknown-product, product-mismatch and unattributed rows are still open at the broker and
+    in the pooled count, but are never tracked and never part of strategy P&L or the risk
+    counters. The line only aggregates (ERROR, replacing the earlier WARNING so there is ONE
+    summary line): each row's own CRITICAL, where it has one, is logged where the row is found,
+    so no row is reported at CRITICAL twice.
+    """
+    if not unresolved:
+        logger.info("Unresolved broker positions: count=0")
+        return
+    listed = "; ".join(
+        f"{u['symbol']} exchange={u['exchange']!r} product={u['product']!r} qty={u['quantity']} "
+        f"reason={u['reason']} {u['pnl_text']}"
+        for u in unresolved
+    )
+    logger.error(
+        f"Unresolved broker positions: count={len(unresolved)}, not tracked, not in strategy "
+        f"P&L: {listed}"
     )
 
 
 async def _book_legs_hidden_by_another_strategy(
-    locally_open, open_broker_symbols, tracker, risk_engine
+    locally_open, open_broker_symbols, tracker, risk_engine, mismatched=frozenset()
 ) -> None:
     """Book the close of a leg that the broker's net position hides behind another strategy's.
 
@@ -415,6 +597,8 @@ async def _book_legs_hidden_by_another_strategy(
         leg for leg in locally_open
         if leg["symbol"] in open_broker_symbols
         and tracker.find_position(leg["symbol"], leg["strategy"]) is None
+        # A product-mismatch leg is deliberately untracked and already reported: never booked.
+        and (leg["symbol"].upper(), leg["strategy"].upper()) not in mismatched
     ]
     if not hidden:
         return
@@ -505,9 +689,29 @@ async def _recover_sl_order_ids(open_broker_positions) -> dict:
     # A stop that carries a strategy tag belongs to that strategy only, so it is keyed by its
     # owner; only an untagged stop (empty tag on the row) stays keyed by symbol.
     untagged = [o for o in orderbook or [] if isinstance(o, dict) and not _stop_owner(o)]
-    matched = _match_open_sl_orders(untagged)
     open_symbols = {str(p.get("symbol", "")).upper() for p in open_broker_positions}
-    recovered = {sym: oid for sym, oid in matched.items() if sym in open_symbols}
+    # An untagged stop is adopted by symbol AND product (the row's own, MIS or CNC): a CNC stop
+    # must not land on a MIS leg or the reverse, and a stop row with an empty/unknown product
+    # is adopted by nobody. Key: "SYMBOL|PRODUCT".
+    recovered = {}
+    for p in open_broker_positions:
+        sym, prod = str(p.get("symbol", "")).upper(), _row_product(p)
+        group = [
+            o for o in untagged
+            if str(o.get("symbol") or "").upper() == sym and o.get("product") == prod
+        ]
+        order_id = _match_open_sl_orders(group).get(sym) if prod else None
+        if order_id:
+            recovered[f"{sym}|{prod}"] = order_id
+    # Entry-order products, for the restore's optional cross-check ("ENTRY|<order id>").
+    for o in orderbook or []:
+        if not isinstance(o, dict) or _is_working_stop(o):
+            continue
+        order_id = str(o.get("orderid") or o.get("order_id") or "")
+        if order_id and str(o.get("symbol") or "").upper() in open_symbols and (
+            o.get("product") in ALLOWED_ORDER_PRODUCTS
+        ):
+            recovered[f"ENTRY|{order_id}"] = o["product"]
     owned = {k: v for k, v in _match_owned_sl_orders(orderbook).items() if k[0] in open_symbols}
     # Only a stop on the exit side of the broker's position protects it: an entry-side tagged
     # stop does not clear the warning. Per leg, _restore_tracker_positions warns for a leg whose
@@ -517,11 +721,12 @@ async def _recover_sl_order_ids(open_broker_positions) -> dict:
         for p in open_broker_positions
     }
     covered = {k[0] for k in owned if k[2] in (exit_side.get(k[0]), "")}
-    missing = open_symbols - set(recovered) - covered
-    if recovered or owned:
+    recovered_symbols = {k.split("|")[0] for k in recovered if not k.startswith("ENTRY|")}
+    missing = open_symbols - recovered_symbols - covered
+    if recovered_symbols or owned:
         logger.info(
             "SL recovery: matched working stop orders for "
-            f"{sorted(set(recovered) | {k[0] for k in owned})}"
+            f"{sorted(recovered_symbols | {k[0] for k in owned})}"
         )
     recovered.update(owned)
     if missing:
@@ -669,6 +874,8 @@ def _restore_tracker_positions(
     tracker, open_broker_positions, configured_product, sl_orders: dict = None,
     unmatched: list | None = None,
     ambiguous_symbols: set | None = None,
+    unresolved: list | None = None,
+    mismatched: set | None = None,
 ) -> int:
     """Rebuild tracker entries from trades.db so exit paths see real entry/sl/tp values.
 
@@ -705,19 +912,52 @@ def _restore_tracker_positions(
     restored = 0
     # SYMBOL -> (exit action, strategies holding a leg), for _log_orphan_owned_stops.
     held: dict = {}
-    for bp in open_broker_positions:
+    # Settled in order: MIS rows, then CNC rows (which look for an owner among the strategies
+    # not yet restored), then rows of unknown product LAST. An unknown row never claims an
+    # owner, so it can never take a strategy a canonical row of the same symbol needs.
+    def _order(row):
+        return {"MIS": 0, "CNC": 1}.get(_row_product(row), 2)
+
+    for bp in sorted(open_broker_positions, key=_order):
         bsymbol = bp.get("symbol", "")
         if not bsymbol:
             continue
         bqty = abs(int(bp.get("quantity", 0)))
         bdir = Direction.LONG if int(bp.get("quantity", 0)) > 0 else Direction.SHORT
         bexch = bp.get("exchange", settings.exchange)
-        bprod = configured_product
+        # The broker row is authoritative for the product; settings.product is never used.
+        bprod = _row_product(bp)
+        if not bprod:
+            # Reported once by reconcile_open_positions (_log_unknown_product_row). Never
+            # tracked: no TrackedPosition with product '', so the engine manages nothing on
+            # it. It stays in the pooled count and claims no owner.
+            continue
 
         is_long = bdir == Direction.LONG
         ambiguous: list = []
-        legs = _lookup_entry_legs(bsymbol, broker_qty=bqty, is_long=is_long, ambiguous=ambiguous)
+        extra = {}
+        if bprod == "CNC":
+            extra["overnight"] = True
+        taken = held.get(bsymbol.upper(), (None, set()))[1]
+        if taken:
+            extra["skip"] = tuple(taken)
+        skipped: list = []
+        if bprod:
+            extra["product"] = bprod
+            extra["skipped"] = skipped
+        legs = _lookup_entry_legs(
+            bsymbol, broker_qty=bqty, is_long=is_long, ambiguous=ambiguous, **extra
+        )
         exit_action = "SELL" if is_long else "BUY"
+        if ambiguous and not bprod:
+            logger.critical(
+                f"Tracker restore [{bsymbol}]: unknown-product row qty={int(bp.get('quantity', 0))} "
+                f"could belong to several strategies ({', '.join(s for s, _ in ambiguous)}) - "
+                "not tracked"
+            )
+            if unmatched is not None:
+                unmatched.append((bsymbol, int(bp.get("quantity", 0))))
+            continue
         if ambiguous:
             legs = _resolve_ambiguous_legs(bsymbol, ambiguous, bqty, sl_orders, exit_action)
             if not legs:
@@ -730,24 +970,71 @@ def _restore_tracker_positions(
                 )
                 if unmatched is not None:
                     unmatched.append((bsymbol, int(bp.get("quantity", 0))))
+                if unresolved is not None:
+                    unresolved.append(_unresolved_entry(bp, "unattributed"))
                 if ambiguous_symbols is not None:
                     ambiguous_symbols.add(bsymbol)
                 continue
         if not legs:
-            logger.critical(
-                f"Tracker restore [{bsymbol}]: broker holds {int(bp.get('quantity', 0))} but there is "
-                "no entry trade in trades.db today - not tracked, no time exit from the engine"
+            why = ""
+            if skipped:
+                why = (
+                    f" Candidates skipped (row product {bprod}): "
+                    + "; ".join(
+                        f"{s} configured {p or 'unknown'}" for s, p in dict.fromkeys(skipped)
+                    )
+                    + "."
+                )
+            # A canonical MIS/CNC row no SE strategy owns: WARNING (the unresolved summary and
+            # the RESTART line keep it visible); CRITICAL is for unknown product and mismatch.
+            logger.warning(
+                f"Tracker restore [{bsymbol}]: broker holds {int(bp.get('quantity', 0))} "
+                f"(product {bp.get('product')!r}) but there is "
+                f"no entry trade in trades.db today for it - not tracked, no time exit from the engine.{why}"
             )
             if unmatched is not None:
                 unmatched.append((bsymbol, int(bp.get("quantity", 0))))
+            if unresolved is not None:
+                unresolved.append(_unresolved_entry(bp, "unattributed"))
             continue
 
-        recovered_sl = sl_orders.get(bsymbol.upper(), "")
-        owners = held.setdefault(bsymbol.upper(), (exit_action, set()))[1]
+        # Optional cross-check: the product of each leg's own entry order, when the orderbook
+        # still has it. A disagreement is never resolved by picking one: the row is not tracked
+        # as a strategy leg (unknown stays unknown), stays in the pooled count and in the
+        # unresolved summary, and is reported once. Its strategies stay in the held set.
+        mism = [
+            (s, f.get("order_id"), sl_orders.get(f"ENTRY|{f.get('order_id')}"))
+            for s, f in legs
+            if sl_orders.get(f"ENTRY|{f.get('order_id')}")
+            and sl_orders.get(f"ENTRY|{f.get('order_id')}") != bprod
+        ]
+        if mism:
+            held_owners = held.setdefault(bsymbol.upper(), (exit_action, set()))[1]
+            for s, _ in legs:
+                held_owners.add(s.upper())
+            if mismatched is not None:
+                mismatched.update((bsymbol.upper(), s.upper()) for s, _, _ in mism)
+            logger.critical(
+                f"Tracker restore [{bsymbol}]: PRODUCT MISMATCH - broker row product {bprod} "
+                f"(exchange {bexch!r}) vs entry order product: "
+                + "; ".join(f"{s} order {oid} {eprod}" for s, oid, eprod in mism)
+                + f"; qty {int(bp.get('quantity', 0))} - not tracked, no stop adopted, no order "
+                "or cancel sent, never booked closed; check it at the broker"
+            )
+            if unresolved is not None:
+                unresolved.append(_unresolved_entry(bp, "product mismatch"))
+            continue
+
+        recovered_sl = sl_orders.get(f"{bsymbol.upper()}|{bprod}", "") if bprod else ""
+        # An unknown-product row owns nothing: its strategy is not added to the held set.
+        owners = held.setdefault(bsymbol.upper(), (exit_action, set()))[1] if bprod else set()
         for i, (strategy_for_pos, found) in enumerate(legs):
             owners.add(strategy_for_pos.upper())
             if tracker.find_position(bsymbol, strategy_for_pos) is not None:
                 continue
+
+            # The leg's product is the broker row's (a disagreeing entry order was handled above).
+            leg_prod = bprod
 
             # Single-entry case (the common one): the broker's whole netted quantity is
             # this leg's. Split case: each leg gets its OWN recorded quantity, not the
@@ -755,10 +1042,11 @@ def _restore_tracker_positions(
             leg_qty = found["quantity"] if len(legs) > 1 else bqty
             # The leg's own tagged exit-side stop first. An untagged stop (empty tag on the
             # row) keeps the old rule: the first leg only, in a multi-leg book too. Another
-            # strategy's stop, or this leg's own entry-side stop, is never taken.
-            own = _owned_stop(sl_orders, bsymbol, strategy_for_pos, exit_action)
-            leg_sl = own[0] if own else (recovered_sl if i == 0 else "")
-            if not leg_sl and _other_strategy_stop(
+            # strategy's stop, or this leg's own entry-side stop, is never taken. A leg of
+            # unknown product takes no stop at all.
+            own = _owned_stop(sl_orders, bsymbol, strategy_for_pos, exit_action) if leg_prod else None
+            leg_sl = own[0] if own else (recovered_sl if i == 0 and leg_prod else "")
+            if leg_prod and not leg_sl and _other_strategy_stop(
                 sl_orders, bsymbol, strategy_for_pos, exit_action
             ):
                 # _recover_sl_order_ids counted the symbol as covered by that stop.
@@ -774,7 +1062,7 @@ def _restore_tracker_positions(
                     symbol=bsymbol,
                     strategy=strategy_for_pos,
                     exchange=bexch,
-                    product=bprod,
+                    product=leg_prod,
                     entry_price=found["entry"],
                     quantity=leg_qty,
                     sl=prior.pop("sl", None) or found["sl"],
@@ -827,6 +1115,23 @@ def _log_orphan_owned_stops(sl_orders: dict, held: dict) -> None:
             )
 
 
+def _log_unknown_product_row(row: dict) -> None:
+    """ONE CRITICAL for a non-flat broker row whose product is not exactly MIS or CNC.
+
+    The row is not tracked, not cancelled, not exited: it stays in the pooled live count and
+    the evidence below is all the engine keeps of it.
+    """
+    symbol = row.get("symbol", "")
+    candidates = sorted({s for s, _ in _gather_candidate_entries(symbol, overnight=True)}) if symbol else []
+    logger.critical(
+        f"Tracker restore [{symbol}]: broker row quantity={int(row.get('quantity', 0))} "
+        f"product={row.get('product')!r} exchange={row.get('exchange')!r} - unrecognised "
+        f"product, not restored, position is NOT managed by SE (no stop, no time exit); "
+        f"strategy candidates with an entry on the symbol: {candidates or 'none'}; "
+        "check it at the broker"
+    )
+
+
 def _log_unmatched_positions(unmatched: list, ambiguous_symbols=()) -> None:
     """One log line for broker positions the restart could not match to an entry row, and one
     for those several strategies could have held (`ambiguous_symbols`).
@@ -838,38 +1143,74 @@ def _log_unmatched_positions(unmatched: list, ambiguous_symbols=()) -> None:
     missing = [(sym, qty) for sym, qty in unmatched or [] if sym not in set(ambiguous_symbols)]
     if missing:
         listed = ", ".join(f"{sym} {qty:+d}" for sym, qty in missing)
-        logger.critical(
+        logger.warning(
             f"RESTART: broker positions with no entry trade in trades.db today: {listed}. "
             "The engine does not track them (no stop management, no time exit). Check the broker now."
         )
     if ambiguous:
         listed = ", ".join(f"{sym} {qty:+d}" for sym, qty in ambiguous)
-        logger.critical(
+        # Each row already logged its own CRITICAL (the several-strategies line): this only
+        # aggregates, so a row is never CRITICAL twice.
+        logger.warning(
             f"RESTART: broker positions several strategies could hold, not told apart: {listed}. "
             "The engine does not track them (no stop management, no time exit). Check the broker now."
         )
 
 
-def _gather_candidate_entries(bsymbol: str) -> list:
+def _fits_product(strategy: str, product: str, skipped: list | None) -> bool:
+    """True when `strategy` is configured for `product` (or no row product is being matched).
+
+    A broker row of product P belongs only to a strategy whose resolved product is P. A
+    strategy that does not fit is recorded in `skipped` as (strategy, its product).
+    """
+    if not product:
+        return True
+    configured = resolved_product(settings, strategy)
+    if configured == product:
+        return True
+    if skipped is not None:
+        skipped.append((strategy, configured))
+    return False
+
+
+def _gather_candidate_entries(
+    bsymbol: str, overnight: bool = False, skip=(), product: str = "", skipped: list | None = None
+) -> list:
     """Today's most recent SUCCESS entry row for every known strategy that traded `bsymbol`.
 
     Returns a list of (strategy, row) tuples, one per strategy with a matching row — shared
     by _lookup_entry_trade (single best match) and _lookup_entry_legs (multi-leg restore).
+
+    With `overnight`, when today holds no candidate at all, the most recent still-open entry of
+    each strategy on the symbol from an earlier day is used instead (an overnight CNC
+    position; the caller decides whether that evidence is unique). `skip` names strategies
+    already restored on this symbol from another broker row. With `product`, only a strategy
+    configured for that product is a candidate (see _fits_product); the others are listed in
+    `skipped`.
     """
     candidates = []
-    seen = set()
-    for strategy in ["ORB", *settings.strategy_profiles.keys()]:
-        key = strategy.upper()
-        if key in seen:
-            continue
-        seen.add(key)
-        row = fetch_last_entry_trade(bsymbol, strategy)
-        if row is not None:
-            candidates.append((strategy, row))
+    for any_day in (False, True) if overnight else (False,):
+        seen = {str(s).upper() for s in skip}
+        for strategy in ["ORB", *settings.strategy_profiles.keys()]:
+            key = strategy.upper()
+            if key in seen:
+                continue
+            seen.add(key)
+            row = (
+                fetch_last_entry_trade(bsymbol, strategy, any_day=True)
+                if any_day
+                else fetch_last_entry_trade(bsymbol, strategy)
+            )
+            if row is not None and _fits_product(strategy, product, skipped):
+                candidates.append((strategy, row))
+        if candidates:
+            break
     return candidates
 
 
-def _unconfirmed_entry_legs(bsymbol: str, broker_qty: int, is_long: bool) -> list:
+def _unconfirmed_entry_legs(
+    bsymbol: str, broker_qty: int, is_long: bool, product: str = "", skipped: list | None = None
+) -> list:
     """A broker position that no confirmed entry explains, matched to an entry whose response timed out.
 
     NTPC 2026-10-15: the entry timed out, the order filled seconds later, and nothing tracked it.
@@ -889,6 +1230,7 @@ def _unconfirmed_entry_legs(bsymbol: str, broker_qty: int, is_long: bool) -> lis
             row is not None
             and str(getattr(row.get("direction"), "value", row.get("direction", ""))).upper() == wanted_direction
             and int(row.get("quantity", 0) or 0) == int(broker_qty)
+            and _fits_product(strategy, product, skipped)
         ):
             legs.append((strategy, row))
     if len(legs) == 1:
@@ -900,7 +1242,10 @@ def _unconfirmed_entry_legs(bsymbol: str, broker_qty: int, is_long: bool) -> lis
     return []  # none, or ambiguous between strategies: never guess
 
 
-def _lookup_entry_trade(bsymbol: str, broker_qty: int = 0, is_long: bool = True):
+def _lookup_entry_trade(
+    bsymbol: str, broker_qty: int = 0, is_long: bool = True, skip=(),
+    product: str = "", skipped: list | None = None,
+):
     """Find today's SINGLE best-matching entry trade for a symbol.
 
     Returns (trade_row_or_None, strategy_name). This used to try "ORB" first and then
@@ -920,7 +1265,10 @@ def _lookup_entry_trade(bsymbol: str, broker_qty: int = 0, is_long: bool = True)
     single-result form is what it falls back to when a clean multi-leg split isn't possible,
     and is kept directly callable for its own coverage.
     """
-    candidates = _gather_candidate_entries(bsymbol)
+    extra = {"skip": skip} if skip else {}
+    if product:
+        extra.update(product=product, skipped=skipped)
+    candidates = _gather_candidate_entries(bsymbol, **extra)
     if not candidates:
         return None, "ORB"
 
@@ -944,7 +1292,8 @@ def _lookup_entry_trade(bsymbol: str, broker_qty: int = 0, is_long: bool = True)
 
 
 def _lookup_entry_legs(
-    bsymbol: str, broker_qty: int = 0, is_long: bool = True, ambiguous: list | None = None
+    bsymbol: str, broker_qty: int = 0, is_long: bool = True, ambiguous: list | None = None,
+    overnight: bool = False, skip=(), product: str = "", skipped: list | None = None,
 ) -> list:
     """Find today's entry trade(s) for a symbol, split per strategy leg when the broker
     position is really the sum of several.
@@ -966,11 +1315,46 @@ def _lookup_entry_legs(
     each with exactly two entries (BREAKINGTRADE + BREAKINGTRADE-WATCHLIST) whose quantities
     summed exactly to the broker's reported total.
     """
-    candidates = _gather_candidate_entries(bsymbol)
+    extra = {"skip": skip} if skip else {}
+    if product:
+        # The row's product must equal the candidate strategy's configured product.
+        extra.update(product=product, skipped=skipped)
+    candidates = _gather_candidate_entries(bsymbol, **extra)
+    earlier = False
+    if not candidates and overnight:
+        candidates = _gather_candidate_entries(bsymbol, overnight=True, **extra)
+        earlier = bool(candidates)
     if not candidates:
-        return _unconfirmed_entry_legs(bsymbol, broker_qty, is_long)
+        return _unconfirmed_entry_legs(
+            bsymbol, broker_qty, is_long,
+            **({"product": product, "skipped": skipped} if product else {}),
+        )
 
     wanted_direction = "LONG" if is_long else "SHORT"
+    if earlier:
+        # Previous-day evidence (only gathered for an overnight CNC row, when today has none):
+        # attributed only when it is the one candidate, on the broker's side, with the broker's
+        # exact quantity, which must equal the ENTRY quantity of that row. A partly exited
+        # overnight leg is therefore not restored (unattributed with CRITICAL), and there is
+        # no age limit on the entry row.
+        if (
+            len(candidates) == 1
+            and _direction_name(candidates[0][1].get("direction")) == wanted_direction
+            and int(candidates[0][1].get("quantity", 0) or 0) == int(broker_qty)
+        ):
+            logger.info(
+                f"Tracker restore [{bsymbol}]: overnight CNC position attributed to "
+                f"{candidates[0][0]} from its still-open entry of "
+                f"{candidates[0][1].get('executed_at')} (qty {broker_qty})"
+            )
+            return candidates
+        logger.warning(
+            f"Tracker restore [{bsymbol}]: overnight CNC position qty={broker_qty} "
+            f"side={wanted_direction} cannot be attributed uniquely - candidates: "
+            f"{[(s, r.get('quantity'), _direction_name(r.get('direction'))) for s, r in candidates]}"
+            " - left unattributed, no stop or exit action from the engine"
+        )
+        return []
     same_direction = [
         (s, r) for s, r in candidates if _direction_name(r.get("direction")) == wanted_direction
     ]
@@ -994,7 +1378,7 @@ def _lookup_entry_legs(
         # (_resolve_ambiguous_legs); merging under the single best match below would give one
         # strategy the others' shares.
         ambiguous.extend(sorted(same_direction, key=lambda item: item[1].get("executed_at") or ""))
-    row, strategy = _lookup_entry_trade(bsymbol, broker_qty=broker_qty, is_long=is_long)
+    row, strategy = _lookup_entry_trade(bsymbol, broker_qty=broker_qty, is_long=is_long, **extra)
     return [(strategy, row)] if row is not None else []
 
 

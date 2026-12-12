@@ -20,6 +20,7 @@ from signal_engine.api_client import (
     fetch_realised_pnl,
     find_recent_complete_order_id,
 )
+from signal_engine.config import no_progress_applies
 from signal_engine.config import settings as _cfg
 from signal_engine.executor import (
     _EPISODE_START,
@@ -36,6 +37,7 @@ from signal_engine.executor import (
     escalations,
     flag_duplicate_stop_groups,
     is_mis_eod_leg,
+    log_unknown_product_once,
     place_sl_order,
     resolve_pending_duplicate_stops,
     resolve_stray_stops,
@@ -247,7 +249,8 @@ def _entry_for_position(book_data: dict, pos) -> "BookEntry | None":
     The book can hold several rows for one symbol (a CNC row and a MIS row, or two exchanges).
     The row for a position is the one with the same exchange and product. A row that carries no
     exchange or product (a book that omits them) matches any position, and a position with no
-    exchange or product matches any row. Among several matches an open row wins: a flat row
+    exchange matches any row. A position with NO product matches no row at all: unknown stays
+    unknown. Among several matches an open row wins: a flat row
     must never hide a position the broker still holds.
     """
     top = book_data.get(pos.symbol)
@@ -255,11 +258,13 @@ def _entry_for_position(book_data: dict, pos) -> "BookEntry | None":
         return None
     exchange = (pos.exchange or "").upper()
     product = (pos.product or "").upper()
+    if not product:
+        return None  # unknown product: it must never be matched to some row that happens to exist
     matches = [
         row
         for row in (top, *getattr(top, "siblings", ()))
         if (not getattr(row, "exchange", "") or not exchange or row.exchange == exchange)
-        and (not getattr(row, "product", "") or not product or row.product == product)
+        and (not getattr(row, "product", "") or row.product == product)
     ]
     if not matches:
         return None
@@ -1360,6 +1365,11 @@ class PositionTracker:
         for key, pos in list(self._positions.items()):
             if pos.sl_order_id or pos.exit_pending or pos.quantity <= 0:
                 continue
+            if not pos.product:
+                log_unknown_product_once(pos, "stop retry")
+                continue
+            if pos.product == "CNC" and not getattr(_settings, "bracket_cnc_sl_enabled", False):
+                continue  # the strategy's CNC stop configuration says no stop for a CNC leg
             if pos.time_exit_left_open and _before_failsafe_window_end():
                 # The time exit left it open on purpose: only the 14:55 square-off acts on it, and
                 # a stop placed in between would race that square-off. Retries resume at 15:00.
@@ -2119,6 +2129,13 @@ class PositionTracker:
                 continue
             if pos.time_exit_left_open:
                 continue
+            if not pos.product:
+                log_unknown_product_once(pos, "no-progress check")
+                continue
+            if route_refusal(pos.exchange, pos.product) is None and not no_progress_applies(
+                _settings, pos.strategy, pos.product
+            ):
+                continue  # CNC is off unless its profile opts in; anything else never acts
 
             fired = self._evaluate_no_progress(pos, now, gates, book_data, _settings)
             if fired is None:
@@ -2554,6 +2571,13 @@ class PositionTracker:
                     f"Time exit: keeping {key} open, not an MIS leg: strategy={kept.strategy} "
                     f"symbol={kept.symbol} product={kept.product!r}; its stop and orders are not "
                     "cancelled and no close is sent"
+                )
+            elif not kept.product:
+                logger.critical(
+                    f"Time exit: keeping {key} open, product unknown (not confirmed MIS): "
+                    f"strategy={kept.strategy} symbol={kept.symbol} exchange={kept.exchange!r} "
+                    f"product={kept.product!r}; its stop is not cancelled and no close is sent; "
+                    "close it by hand"
                 )
             else:
                 logger.critical(

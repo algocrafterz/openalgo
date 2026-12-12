@@ -179,13 +179,18 @@ class TestClosedWhileDown:
         risk_engine = _engine_with_open(0)
         tracker = _tracker()
 
+        # Round 2: the positionbook is read even then (a broker position nobody knows of must
+        # be reported); a flat book changes nothing and books nothing.
         with (
             patch("signal_engine.db.fetch_all_open_positions", return_value=[]),
-            patch("signal_engine.api_client.fetch_positionbook", new=AsyncMock()) as mock_fetch,
+            patch("signal_engine.db.save_reconciled_exit") as mock_save,
+            patch("signal_engine.api_client.fetch_positionbook", new=AsyncMock(return_value=[])) as mock_fetch,
         ):
             await reconcile_open_positions(risk_engine, tracker)
 
-        mock_fetch.assert_not_called()
+        mock_fetch.assert_awaited_once()
+        mock_save.assert_not_called()
+        assert tracker.tracked_positions() == []
 
     @pytest.mark.asyncio
     async def test_positionbook_unreachable_skips_without_crashing(self):

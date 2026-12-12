@@ -12,7 +12,7 @@ import httpx
 from loguru import logger
 
 from signal_engine import mode_guard
-from signal_engine.config import settings
+from signal_engine.config import resolved_product, settings
 from signal_engine.features.instruments import safe_tick
 from signal_engine.models import Action, Direction, Order, OrderStatus, Signal, TradeResult
 from signal_engine.timeutils import IST
@@ -725,7 +725,7 @@ def build_order(
         quantity=quantity,
         price=price,
         order_type=otype,
-        product=product or signal.product or settings.product,
+        product=product or signal.product or resolved_product(settings, signal.strategy),
         strategy_tag=signal.strategy,
     )
 
@@ -739,9 +739,50 @@ _NOT_SENT_MESSAGE = "could not reach OpenAlgo, so the order was not sent"
 ALLOWED_ORDER_EXCHANGE = "NSE"
 ALLOWED_ORDER_PRODUCTS = ("MIS", "CNC")
 
+# (SYMBOL, EXCHANGE) of every broker row the startup restore declined to track (unknown
+# product, product mismatch, ambiguous or unattributed). In-memory only: it is rebuilt by each
+# startup reconcile run and is empty until one has run. main._recover_position_from_broker
+# refuses to rebuild a position for any identity listed here.
+UNRESOLVED_BROKER_IDENTITIES: set = set()
+
+# True once a startup run has read and validated a positionbook (a genuinely empty list counts)
+# and rebuilt the registry above from it. False initially, and it stays False while no run has
+# had a good book (fetch failed, malformed data, exception, early return). A LATER bad book
+# keeps the previous value on purpose: the registry then still holds the last good run, so a
+# transient read failure must not turn a good state false. main._recover_position_from_broker
+# refuses every untracked exit while this is False.
+UNRESOLVED_REGISTRY_READY: bool = False
+
+
+def unresolved_identity_key(symbol, exchange) -> tuple:
+    """Key of an unresolved broker row: symbol and exchange upper-case (configured exchange if none)."""
+    return (str(symbol or "").upper(), str(exchange or settings.exchange or "").upper())
+
 #: The one product the MIS end-of-day (time exit) closes. CNC is valid for the sender but is
 #: never closed by the generic end of day.
 MIS_EOD_PRODUCT = "MIS"
+
+
+_UNKNOWN_PRODUCT_ALERTED: set[tuple] = set()
+
+
+def log_unknown_product_once(pos, action: str) -> None:
+    """CRITICAL, once per position, for a tracked position whose product is unknown ('').
+
+    An unknown product is never treated as MIS: nothing is cancelled, closed or placed for the
+    leg, and the leg is never read as flat. The line carries the evidence the engine has.
+    """
+    key = (getattr(pos, "strategy", ""), getattr(pos, "symbol", ""), getattr(pos, "entry_order_id", ""))
+    if key in _UNKNOWN_PRODUCT_ALERTED:
+        return
+    _UNKNOWN_PRODUCT_ALERTED.add(key)
+    logger.critical(
+        f"PRODUCT UNKNOWN (not confirmed MIS): {pos.symbol} [{pos.strategy}] "
+        f"exchange={getattr(pos, 'exchange', '')!r} qty={getattr(pos, 'quantity', '?')} "
+        f"entry_order_id={getattr(pos, 'entry_order_id', '')!r} "
+        f"sl_order_id={getattr(pos, 'sl_order_id', '')!r}: {action} not attempted, no order "
+        "is cancelled, placed or sent for it and it is not treated as closed; close it by hand"
+    )
 
 
 def route_refusal(exchange, product) -> str | None:
@@ -2185,7 +2226,7 @@ async def send_bracket_legs(
         direction=signal.direction,
         quantity=quantity,
         sl_price=signal.sl,
-        product=signal.product or settings.product,
+        product=signal.product or resolved_product(settings, signal.strategy),
         strategy_tag=signal.strategy,
         owner=entry_order_id or "",
     )

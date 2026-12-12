@@ -60,7 +60,7 @@ def test_restore_sets_realized_pnl_from_the_legs():
     cfg = SimpleNamespace(
         product="MIS", exchange="NSE", strategy_profiles={"BREAKOUT": {}}
     )
-    broker = [{"symbol": "SBIN", "exchange": "NSE", "quantity": 5, "average_price": 2500.0}]
+    broker = [{"symbol": "SBIN", "exchange": "NSE", "quantity": 5, "average_price": 2500.0, "product": "MIS"}]
     with patch.object(startup, "settings", cfg):
         startup._restore_tracker_positions(tracker, broker, "MIS")
     pos = tracker.find_position("SBIN", "BREAKOUT")
@@ -90,7 +90,7 @@ def _restore_entry_at(when):
     db.save(make_signal(strategy="BREAKOUT", symbol="SBIN"), _order(Action.BUY), result)
     tracker = PositionTracker(_make_engine())
     cfg = SimpleNamespace(product="MIS", exchange="NSE", strategy_profiles={"BREAKOUT": {}})
-    broker = [{"symbol": "SBIN", "exchange": "NSE", "quantity": 10, "average_price": 2500.0}]
+    broker = [{"symbol": "SBIN", "exchange": "NSE", "quantity": 10, "average_price": 2500.0, "product": "MIS"}]
     with patch.object(startup, "settings", cfg):
         startup._restore_tracker_positions(tracker, broker, "MIS")
     return tracker.find_position("SBIN", "BREAKOUT")
@@ -165,7 +165,7 @@ def test_restore_puts_back_the_runner_stop_the_exit_labels_and_the_entry_context
     db.save(leg, _order(Action.SELL), _ok("X1"))
     tracker = PositionTracker(_make_engine())
     cfg = SimpleNamespace(product="MIS", exchange="NSE", strategy_profiles={"BREAKOUT": {}})
-    broker = [{"symbol": "SBIN", "exchange": "NSE", "quantity": 5, "average_price": 2500.0}]
+    broker = [{"symbol": "SBIN", "exchange": "NSE", "quantity": 5, "average_price": 2500.0, "product": "MIS"}]
     with patch.object(startup, "settings", cfg):
         startup._restore_tracker_positions(tracker, broker, "MIS")
     pos = tracker.find_position("SBIN", "BREAKOUT")

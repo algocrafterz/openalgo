@@ -603,6 +603,10 @@ def _parse_strategy_profiles(yml: dict) -> dict[str, dict]:
             entry["min_entry_price"] = float(profile["min_entry_price"])
         if profile.get("max_entry_price") is not None:
             entry["max_entry_price"] = float(profile["max_entry_price"])
+        # Optional per-strategy no-progress switch. Absent means "inherit": MIS legs follow the
+        # global no_progress.enabled, CNC legs default to OFF (see no_progress_applies).
+        if profile.get("no_progress_enabled") is not None:
+            entry["no_progress_enabled"] = bool(profile["no_progress_enabled"])
         profiles[strategy_key.upper()] = entry
     return profiles
 
@@ -901,6 +905,38 @@ def _build_settings() -> Settings:
 
 
 settings = _build_settings()
+
+
+def resolved_product(cfg, strategy: str, fallback: "str | None" = None) -> str:
+    """The product a strategy's entry is placed, tracked and protected under.
+
+    The strategy profile's product is the source of truth; the global broker.product (or `fallback`
+    when given) is used only when the profile has none. Never invents MIS: an empty result is
+    unknown and callers must refuse rather than guess.
+    """
+    profiles = getattr(cfg, "strategy_profiles", None)
+    profile = profiles.get((strategy or "").strip().upper()) if isinstance(profiles, dict) else None
+    product = profile.get("product") if isinstance(profile, dict) else None
+    if isinstance(product, str) and product:
+        return product
+    own = fallback if fallback is not None else getattr(cfg, "product", "")
+    return own if isinstance(own, str) else ""
+
+
+def no_progress_applies(cfg, strategy: str, product: str) -> bool:
+    """False when the no-progress check must not act on a leg held under `product`.
+
+    CNC: off unless the strategy profile sets no_progress_enabled true. An unknown (empty)
+    product: never. MIS and every other product: unchanged (a leg the sender refuses is still
+    reported by the check's own refusal path).
+    """
+    if not product:
+        return False
+    if product == "CNC":
+        profiles = getattr(cfg, "strategy_profiles", None)
+        profile = profiles.get((strategy or "").strip().upper()) if isinstance(profiles, dict) else None
+        return isinstance(profile, dict) and profile.get("no_progress_enabled") is True
+    return True
 
 
 def has_no_take_profit(strategy: str) -> bool:

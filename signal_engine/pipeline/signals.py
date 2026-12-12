@@ -6,6 +6,7 @@ import math
 
 import pandas as pd
 
+from signal_engine.config import resolved_product, settings
 from signal_engine.models import Direction, Signal
 from signal_engine.pipeline.strategy import Fire
 from signal_engine.timeutils import IST
@@ -36,6 +37,8 @@ def sig_id(symbol: str, bar_time: pd.Timestamp, strategy: str = PINE_TAG) -> str
 def fire_to_signal(
     fire: Fire, product: str, exchange: str = "NSE", strategy: str = "BREAKOUT"
 ) -> Signal:
+    # The strategy profile's product wins; the caller's product is used only when it has none.
+    product = resolved_product(settings, strategy, fallback=product)
     no_target = fire.context.get("take_profit") == "none"
     if not fire.targets and not no_target:
         raise ValueError(f"{fire.symbol}: fire has no targets")

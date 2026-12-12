@@ -216,6 +216,11 @@ async def fetch_net_position(symbol: str, strategy: str, exchange: str, product:
     the caller's share. A failure is None, never -1, so a one-share short (-1) is not
     mistaken for an error (the removed fetch_open_position used -1 for both).
     """
+    if not product:
+        # Unknown product: openposition would answer 0 for a row under another product, which is
+        # not proof of a flat position. Unknown stays unknown.
+        logger.warning(f"Position read for {symbol} skipped: product unknown")
+        return None
     payload = _auth(strategy=strategy, symbol=symbol, exchange=exchange, product=product)
     try:
         data = await _post_json("openposition", payload)
@@ -230,7 +235,8 @@ async def fetch_net_position(symbol: str, strategy: str, exchange: str, product:
 async def fetch_positionbook():
     """Fetch all open positions in a single API call.
 
-    Returns list of position dicts on success, None on failure.
+    Returns list of position dicts on success (a real empty list is []), None on failure or when
+    the success answer carries no list (unknown, never an empty book).
     Each dict has: symbol, exchange, product, quantity, pnl, average_price, ltp.
     Retries up to 3 times with 2s backoff to ride out transient broker disconnects.
     """
@@ -243,7 +249,12 @@ async def fetch_positionbook():
             if data.get("status") != "success":
                 logger.warning(f"Positionbook API returned non-success: {data}")
                 return None
-            return data.get("data", [])
+            book = data.get("data")
+            if not isinstance(book, list):
+                # A success answer with no usable book is UNKNOWN, never an empty (flat) book.
+                logger.warning(f"Positionbook API returned no position list: {data}")
+                return None
+            return book
         except Exception as e:
             logger.warning(f"Positionbook fetch attempt {attempt}/{max_retries}: {e}")
             if attempt < max_retries:

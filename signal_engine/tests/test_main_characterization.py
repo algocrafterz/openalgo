@@ -10,6 +10,7 @@ If one of these fails during a refactor, behaviour changed — that is the signa
 """
 
 from contextlib import ExitStack
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -25,6 +26,7 @@ from signal_engine.models import (
     TradeResult,
 )
 from signal_engine.tests.log_capture import capture
+from signal_engine.timeutils import IST
 from signal_engine.tracker import PositionTracker, TrackedPosition
 
 # --------------------------------------------------------------------------
@@ -298,30 +300,47 @@ class TestExitGuards:
 # --------------------------------------------------------------------------
 
 
+def _with_ownership_evidence(h, row_qty):
+    """Fix 5: untracked-exit recovery needs the startup readiness flag, a positionbook row of
+    the resolved product (MIS) and the strategy's own open entry. This sets up the first two and
+    that no other strategy holds the symbol; the entry comes from h.fetch_last_entry_trade."""
+    row = {"symbol": "RELIANCE", "exchange": "NSE", "product": "MIS", "quantity": row_qty}
+    h.stack.enter_context(patch("signal_engine.executor.UNRESOLVED_REGISTRY_READY", True))
+    h.stack.enter_context(
+        patch("signal_engine.main.fetch_positionbook", AsyncMock(return_value=[row]))
+    )
+    h.stack.enter_context(patch("signal_engine.main.fetch_all_open_positions", return_value=[]))
+
+
 class TestExitRestartRecovery:
     @pytest.mark.asyncio
     async def test_recovers_entry_context_from_trades_db(self):
         """Tracker lost state: entry/sl/tp/order_id come from the audit trail."""
-        recovered = {"entry": 2500.0, "sl": 2485.0, "tp": 2540.0, "order_id": "E9"}
+        recovered = {"entry": 2500.0, "sl": 2485.0, "tp": 2540.0, "order_id": "E9",
+                     "quantity": 40, "direction": Direction.LONG,
+                     "executed_at": datetime.now(IST).replace(tzinfo=None).isoformat()}
         h = harness(
             tracker=_real_tracker(),
-            fetch_open_position=AsyncMock(return_value=40),
             fetch_last_entry_trade=MagicMock(return_value=recovered),
         )
+        _with_ownership_evidence(h, 40)
         with h.stack:
             await _handle_exit(_exit_signal(tp_level="TP1"))
-            h.fetch_last_entry_trade.assert_called_once_with("RELIANCE", "ORB")
+            h.fetch_last_entry_trade.assert_called_once_with("RELIANCE", "ORB", any_day=True)
             # exit sized from the broker's reported quantity
             assert h.build_exit_order.call_args.kwargs["quantity"] == 40
 
     @pytest.mark.asyncio
     async def test_negative_broker_qty_recovers_as_short(self):
         """A negative positionbook qty means SHORT; qty is the absolute value."""
+        short = {"entry": 2500.0, "sl": 2515.0, "tp": 2460.0, "order_id": "E9",
+                 "quantity": 30, "direction": Direction.SHORT,
+                 "executed_at": datetime.now(IST).replace(tzinfo=None).isoformat()}
         h = harness(
             tracker=_real_tracker(),
-            fetch_open_position=AsyncMock(return_value=-30),
-            fetch_last_entry_trade=MagicMock(return_value=None),
+            fetch_last_entry_trade=MagicMock(return_value=short),
         )
+        _with_ownership_evidence(h, -30)
         with h.stack:
             await _handle_exit(_exit_signal(tp_level="TP1"))
             kwargs = h.build_exit_order.call_args.kwargs
@@ -329,16 +348,20 @@ class TestExitRestartRecovery:
             assert kwargs["direction"] == Direction.SHORT
 
     @pytest.mark.asyncio
-    async def test_missing_audit_trail_falls_back_to_signal_prices(self):
-        """No trades.db row: the (zero) signal prices are used, exit still proceeds."""
+    async def test_missing_audit_trail_refuses_the_untracked_exit(self):
+        """Fix 5 (was: falls back to the zero signal prices and exits): with no open entry of
+        this strategy in trades.db there is no evidence the broker quantity is ITS, so nothing
+        is sent."""
         h = harness(
             tracker=_real_tracker(),
-            fetch_open_position=AsyncMock(return_value=25),
             fetch_last_entry_trade=MagicMock(return_value=None),
         )
+        _with_ownership_evidence(h, 25)
         with h.stack:
             await _handle_exit(_exit_signal(tp_level="TP1"))
-            h.send_order.assert_awaited()
+            h.send_order.assert_not_awaited()
+            h.cancel_order.assert_not_awaited()
+            assert h.logged.count("not recovered", "CRITICAL") == 1
 
 
 # --------------------------------------------------------------------------

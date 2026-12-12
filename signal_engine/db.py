@@ -891,7 +891,7 @@ def fetch_strategy_closes(strategy: str, trade_mode: str, day: str) -> dict[str,
 
 
 def fetch_last_entry_trade(
-    symbol: str, strategy: str, include_unconfirmed: bool = False
+    symbol: str, strategy: str, include_unconfirmed: bool = False, any_day: bool = False
 ) -> dict | None:
     """Look up the most recent SUCCESS entry trade for symbol+strategy on today (IST).
 
@@ -903,12 +903,41 @@ def fetch_last_entry_trade(
     when the in-memory tracker has been wiped. Only returns LONG/SHORT entries
     (never EXIT rows). Returns None if no matching trade is found.
 
+    With any_day (an overnight CNC position, startup restore only), the date filter is dropped
+    and the row is returned only while it is still the strategy's OPEN entry on the symbol: the
+    latest non-partial SUCCESS row for symbol+strategy, of any date, must be that entry (a later
+    closing EXIT row means None). Unconfirmed rows are not looked back at.
+
     Returns a dict with: entry, sl, tp, quantity, order_id, direction, executed_at, sig_id,
     fill_price (0.0 when no fill was recorded).
     """
     try:
         today = datetime.now(IST).strftime("%Y-%m-%d")
         conn = _get_connection()
+        if any_day:
+            history = conn.execute(
+                """
+                SELECT id, direction, context, message
+                FROM trades
+                WHERE upper(symbol) = upper(?) AND upper(strategy) = upper(?)
+                  AND status = 'SUCCESS' AND direction IN ('LONG', 'SHORT', 'EXIT')
+                ORDER BY id DESC
+                """,
+                (symbol, strategy),
+            ).fetchall()
+            latest = None
+            for row_id, direction, context, message in history:
+                if direction == "EXIT":
+                    try:
+                        payload = json.loads(context) if context else {}
+                    except (TypeError, ValueError):
+                        payload = {}
+                    if _is_partial_leg(payload, message):
+                        continue
+                latest = (row_id, direction)
+                break
+            if latest is None or latest[1] == "EXIT":
+                return None
         cur = conn.execute(
             """
             SELECT entry, sl, tp, quantity, order_id, direction, executed_at, sig_id,
@@ -918,11 +947,11 @@ def fetch_last_entry_trade(
               AND upper(strategy) = upper(?)
               AND (status = 'SUCCESS' OR (? = 1 AND status = 'TIMEOUT'))
               AND direction IN ('LONG', 'SHORT')
-              AND date(executed_at) = ?
+              AND (? = 1 OR date(executed_at) = ?)
             ORDER BY (status = 'SUCCESS') DESC, id DESC
             LIMIT 1
             """,
-            (symbol, strategy, 1 if include_unconfirmed else 0, today),
+            (symbol, strategy, 1 if include_unconfirmed else 0, 1 if any_day else 0, today),
         )
         row = cur.fetchone()
         if not row:

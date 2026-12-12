@@ -79,10 +79,14 @@ class TestRestoredPositionsCarryTheirSl:
                 self.registered.append(pos)
 
         tracker = _Tracker()
-        broker_positions = [{"symbol": "SBIN", "quantity": 100, "average_price": 800.0}]
+        broker_positions = [
+            {"symbol": "SBIN", "quantity": 100, "average_price": 800.0, "product": "MIS"}
+        ]
         entry = {"entry": 800.0, "sl": 796.0, "tp": 810.0, "order_id": "E-1"}
         with patch("signal_engine.startup._lookup_entry_legs", return_value=[("ORB", entry)]):
-            _restore_tracker_positions(tracker, broker_positions, "MIS", sl_orders={"SBIN": "SL-9"})
+            _restore_tracker_positions(
+                tracker, broker_positions, "MIS", sl_orders={"SBIN|MIS": "SL-9"}
+            )
         assert tracker.registered[0].sl_order_id == "SL-9"
 
     def test_no_recovered_id_leaves_it_blank(self):
@@ -99,7 +103,9 @@ class TestRestoredPositionsCarryTheirSl:
                 self.registered.append(pos)
 
         tracker = _Tracker()
-        broker_positions = [{"symbol": "SBIN", "quantity": 100, "average_price": 800.0}]
+        broker_positions = [
+            {"symbol": "SBIN", "quantity": 100, "average_price": 800.0, "product": "MIS"}
+        ]
         entry = {"entry": 800.0, "sl": 796.0, "tp": 810.0, "order_id": "E-1"}
         with patch("signal_engine.startup._lookup_entry_legs", return_value=[("ORB", entry)]):
             _restore_tracker_positions(tracker, broker_positions, "MIS", sl_orders={})

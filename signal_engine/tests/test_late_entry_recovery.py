@@ -294,7 +294,8 @@ class TestRestartRestoresAnUnconfirmedEntry:
             return {k: v for k, v in row.items() if k != "unconfirmed"}
 
         broker = [
-            {"symbol": "NTPC", "exchange": "NSE", "quantity": broker_qty, "average_price": 315.3}
+            {"symbol": "NTPC", "exchange": "NSE", "quantity": broker_qty, "average_price": 315.3,
+             "product": "MIS"}
         ]
         with patch.object(startup, "fetch_last_entry_trade", side_effect=fake):
             n = startup._restore_tracker_positions(tracker, broker, "MIS", sl_orders={})
@@ -320,7 +321,9 @@ class TestRestartRestoresAnUnconfirmedEntry:
         assert n == 1
         pos = tracker.register.call_args.args[0]
         assert pos.symbol == "NTPC" and pos.strategy == "BREAKOUT-PY" and pos.quantity == 961
-        assert pos.sl_order_id == ""  # the poll loop's missing-stop retry places the stop
+        # No stop id is known at restore (empty sl_orders). The row is MIS, so the poll loop's
+        # missing-stop retry places one; an unknown-product leg would get none.
+        assert pos.sl_order_id == ""
 
     def test_a_confirmed_row_is_preferred_and_the_timeout_row_is_ignored(self):
         rows = {
