@@ -163,10 +163,10 @@ flowchart TD
 flowchart TD
     A["TimeExitScheduler loop (5 s)"] --> B{"time reached, not fired today?"}
     B --> C["_fire (audit fix: exception logged, TIME EXIT ERROR alert, loop survives)"]
-    C --> D["time_exit_all: selects tracked MIS positions<br/>(CNC kept in the tracker only; see gaps G15)"]
-    D --> E["_square_off_strategies: cancel_all_orders, close_all_positions<br/>both ACCOUNT-WIDE: every order, every position, every product"]
+    C --> D["time_exit_all: selects tracked NSE+MIS positions only<br/>(NSE+CNC legs are kept: the MIS time exit never closes or cancels them, stop and orders untouched, no CRITICAL; the separate account-wide 14:55 scheduler task still closes every open position and cancels all orders, CNC included; a leg the sender would refuse, e.g. BSE or NRML, is kept with a CRITICAL log; the sender accepts exactly NSE+MIS and NSE+CNC and does not distinguish equity from ETF or special series; see gaps G15)"]
+    D --> E["_square_off_strategies: per strategy, cancel its own working orders by id, then close each of its legs (position-based)<br/>NOT account-wide: cancel_all_orders + close_all_positions exist only in the separate 14:55 scheduler task (scripts/openalgoscheduler.py squareoff)"]
     E --> F["_verify_positions_closed: fetch_net_position, up to 3 attempts"]
-    F -->|"non-zero incl. -1 (audit fix)"| F1["retry cancel + close (account-wide again);<br/>after 3: TIME EXIT FAILED alert"]
+    F -->|"non-zero incl. -1 (audit fix)"| F1["retry per-strategy cancel + close;<br/>after 3: TIME EXIT FAILED alert"]
     F -->|"None, unreadable (audit fix)"| F2["treated as closed (unchanged policy) + TIME EXIT UNVERIFIED alert"]
     F --> G["_confirm_orders_cancelled: order book, cancel by id, CRITICAL alert if still working"]
     G --> H["_book_time_exit_trades: per-leg P&L, TIME rows, risk.record_close"]

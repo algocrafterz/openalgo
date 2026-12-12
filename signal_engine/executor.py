@@ -734,8 +734,89 @@ _OUTCOME_UNKNOWN = "the server did not confirm whether the order was placed"
 _NOT_SENT_MESSAGE = "could not reach OpenAlgo, so the order was not sent"
 
 
+#: The only exchange and products the order sender accepts: exactly NSE+MIS and NSE+CNC.
+#: Hard-coded on purpose: not configurable.
+ALLOWED_ORDER_EXCHANGE = "NSE"
+ALLOWED_ORDER_PRODUCTS = ("MIS", "CNC")
+
+#: The one product the MIS end-of-day (time exit) closes. CNC is valid for the sender but is
+#: never closed by the generic end of day.
+MIS_EOD_PRODUCT = "MIS"
+
+
+def route_refusal(exchange, product) -> str | None:
+    """Return a short ASCII reason when (exchange, product) may not be sent, else None.
+
+    This is an exchange + product guard and nothing more: exactly two combinations pass, NSE+MIS
+    and NSE+CNC. Both values must be str and EXACTLY equal (case-sensitive, no strip, no
+    upper-casing). It does NOT distinguish equity from ETF or special series, and it makes no
+    instrument-type check. None, empty, blank, ' NSE', 'nse', 'BSE', 'cnc', 'NRML' and non-str
+    values are all refused.
+    """
+    if (
+        isinstance(exchange, str) and exchange == ALLOWED_ORDER_EXCHANGE
+        and isinstance(product, str) and product in ALLOWED_ORDER_PRODUCTS
+    ):
+        return None
+    return (
+        f"only {ALLOWED_ORDER_EXCHANGE} exchange + {' or '.join(ALLOWED_ORDER_PRODUCTS)} product "
+        f"is allowed (exchange={exchange!r}, product={product!r})"
+    )
+
+
+def is_mis_eod_leg(exchange, product) -> bool:
+    """True only for an exact NSE+MIS leg: the only legs the MIS end-of-day close handles.
+
+    NSE+CNC (valid for the sender) and any leg the sender would refuse are both "kept" by the
+    time exit: never closed, none of their orders cancelled. Pure, exact match, no normalising.
+    """
+    return (
+        isinstance(exchange, str) and exchange == ALLOWED_ORDER_EXCHANGE
+        and isinstance(product, str) and product == MIS_EOD_PRODUCT
+    )
+
+
+def validate_order_scope_config(broker_exchange, broker_product, profile_products) -> None:
+    """Fail-fast startup check that the configuration can only ever produce NSE+MIS or NSE+CNC orders.
+
+    broker_exchange must equal the allowed exchange exactly and broker_product must be one of the
+    allowed products; every value in profile_products (a mapping of profile name -> product, or
+    an iterable of (name, product)) must be empty or one of the allowed products. Raises
+    ValueError naming the key and value.
+    """
+    allowed = " or ".join(repr(p) for p in ALLOWED_ORDER_PRODUCTS)
+    if not isinstance(broker_exchange, str) or broker_exchange != ALLOWED_ORDER_EXCHANGE:
+        raise ValueError(
+            f"invalid config: broker.exchange={broker_exchange!r}; only "
+            f"{ALLOWED_ORDER_EXCHANGE!r} is allowed (NSE+MIS and NSE+CNC order guard)"
+        )
+    if not isinstance(broker_product, str) or broker_product not in ALLOWED_ORDER_PRODUCTS:
+        raise ValueError(
+            f"invalid config: broker.product={broker_product!r}; only {allowed} is allowed "
+            "(NSE+MIS and NSE+CNC order guard)"
+        )
+    items = profile_products.items() if hasattr(profile_products, "items") else profile_products
+    for name, product in items:
+        if product is None or product == "":
+            continue
+        if not isinstance(product, str) or product not in ALLOWED_ORDER_PRODUCTS:
+            raise ValueError(
+                f"invalid config: strategy_profiles.{name}.product={product!r}; only empty or "
+                f"{allowed} is allowed (NSE+MIS and NSE+CNC order guard)"
+            )
+
+
 async def send_order(order: Order) -> TradeResult:
-    """Send order to OpenAlgo REST API asynchronously."""
+    """Send order to OpenAlgo REST API asynchronously.
+
+    Final enforcement of the NSE+MIS / NSE+CNC guard: anything else is refused before a payload
+    is built or an HTTP client is created.
+    """
+    refusal = route_refusal(order.exchange, order.product)
+    if refusal is not None:
+        message = f"order blocked: {refusal}"
+        logger.error(f"{message} symbol={order.symbol!r} strategy={order.strategy_tag!r}")
+        return TradeResult(status=OrderStatus.REJECTED, message=message)
     url = f"{settings.openalgo_base_url}/api/v1/placeorder"
     payload = _placeorder_payload(order)
 

@@ -52,10 +52,12 @@ from signal_engine.executor import (
     build_order,
     cancel_live_protective_orders,
     place_sl_order,
+    route_refusal,
     sandbox_stop_rules,
     send_bracket_legs,
     send_order,
     stop_outcome_unknown,
+    validate_order_scope_config,
 )
 from signal_engine.logger_setup import setup_logger
 from signal_engine.models import Direction, OrderStatus, Signal, TradeResult, ValidationStatus
@@ -378,6 +380,19 @@ async def _handle_exit_locked(signal) -> None:
         f"EXIT: {pos.symbol} tp_level={tp_level} exit_qty={exit_qty}/{pos.quantity} "
         f"full_exit={is_full_exit}"
     )
+
+    # The sender accepts only NSE+MIS and NSE+CNC. Decide that BEFORE the stop is cancelled: a
+    # cancelled stop followed by a refused exit would leave the position unprotected.
+    refusal = route_refusal(pos.exchange, pos.product)
+    if refusal is not None:
+        logger.critical(
+            f"EXIT not attempted for {pos.symbol} [{pos.strategy}] exchange={pos.exchange!r} "
+            f"product={pos.product!r}: {refusal}; its stop (if any) was left untouched and the position "
+            "is still tracked; close it by hand"
+        )
+        pos.claimed_exit = ""
+        pos.exit_pending = False
+        return
 
     sl_cancelled = await _cancel_sl_before_exit(pos)
     if pos.stop_filled_in_cancel is True:
@@ -3486,9 +3501,27 @@ async def dispatch_signal(signal: Signal) -> None:
             await _handle_entry(signal)
 
 
+def _check_order_scope_config() -> None:
+    """Abort startup when the configuration could ever produce an order other than NSE+MIS / NSE+CNC.
+
+    allow_off_hours_testing is not validated here: its MIS-to-CNC override is a runtime path, and
+    the sender accepts that NSE+CNC order.
+    """
+    profile_products = {
+        name: (profile or {}).get("product", "")
+        for name, profile in (settings.strategy_profiles or {}).items()
+    }
+    try:
+        validate_order_scope_config(settings.exchange, settings.product, profile_products)
+    except ValueError as exc:
+        logger.critical(f"Startup aborted: {exc}")
+        raise SystemExit(f"Startup aborted: {exc}") from exc
+
+
 def main() -> None:
     """Entry point — start the signal engine with position tracker."""
     setup_logger()
+    _check_order_scope_config()
 
     if startup.run_health_check_cli(sys.argv):
         return

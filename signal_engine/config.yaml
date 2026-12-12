@@ -766,11 +766,15 @@ tracking:
 broker:
   # CRITICAL: must match your broker account setup. Changing exchange affects margin estimation.
   exchange: NSE
-  product: MIS                   # MIS (intraday, 5x leverage) or CNC (delivery, 1x)
+  product: MIS                   # MIS (intraday) or CNC (delivery). The order sender accepts exactly NSE+MIS and NSE+CNC and refuses everything else (BSE, NRML, other exchanges/products, lower-case or padded values); startup aborts on any other value. The generic end-of-day time exit closes MIS legs only: CNC: the engine MIS time exit never closes or cancels orders of CNC positions. NOTE: the separate account-wide 14:55 scheduler task (scripts/openalgoscheduler.py squareoff: cancel_all_orders + close_all_positions) still closes every open position and cancels all orders, including CNC, until it is retired. Also, after an engine restart a same-day CNC position is restored with product from settings (MIS) and is then handled as an MIS leg (known limitation). The guard does not distinguish equity from ETF or special series.
   order_type: MARKET             # MARKET (recommended) or LIMIT — affects slippage_factor calibration
 
-  # [tune] Testing only: place CNC orders in analyze mode outside market hours.
-  # Bypasses sandbox MIS restriction without touching live capital. Keep false in production.
+  # [tune] Testing only. In analyze mode every MIS entry is changed to CNC, whatever the hour
+  # (main.py _build_entry_order has no time check). The sender ACCEPTS NSE+CNC, so those entries
+  # are not refused by the order guard. (The position is still tracked under the signal's own
+  # product, MIS.) Setting it true ALSO turns off the refusal of new MIS entries after the time
+  # exit (main.py _entry_after_time_exit), in analyze AND live mode, so it is not harmless.
+  # Keep false in production.
   allow_off_hours_testing: false
 
   # CRITICAL: must match your broker's actual NSE equity MIS margin percentage.
@@ -844,6 +848,8 @@ bracket:
 
   # CRITICAL: CNC SL-M orders are cancelled at EOD by NSE — no overnight protection.
   # GTT not supported by OpenAlgo. CNC exits are driven by TradingView EXIT signals only.
+  # NOTE: the order sender accepts NSE+CNC, so this key works as before; CNC positions are never
+  # closed by the MIS time exit.
   cnc_sl_enabled: false
 
   # CRITICAL: SL-M (market) is safer than SL (limit) — always fills on gap-down.
@@ -995,7 +1001,14 @@ mode_profiles:
 # ── Strategy Profiles ───────────────────────────────────────
 # [tune] Per-strategy TP exit fractions, product type and stop-distance floor.
 # tp_levels:  TP label -> fraction of position to exit at that level (e.g. TP1: 0.5 = exit 50%).
-# product:    overrides broker.product for this strategy (MIS or CNC).
+# product:    empty, MIS or CNC (startup aborts on anything else). The order sender accepts exactly
+#             NSE+MIS and NSE+CNC and refuses everything else. The generic end-of-day time exit
+#             closes MIS legs only: the engine MIS time exit never closes or cancels orders of CNC
+#             positions. NOTE: the separate account-wide 14:55 scheduler task (scripts/openalgoscheduler.py
+#             squareoff: cancel_all_orders + close_all_positions) still closes every open position and
+#             cancels all orders, including CNC, until it is retired. After an engine restart a same-day
+#             CNC position is restored with product from settings (MIS) and is then handled as an MIS
+#             leg (known limitation).
 # min_sl_pct: overrides risk.min_sl_pct for this strategy. Omit to inherit the global floor;
 #             0.0 disables the check for this strategy only.
 # If a strategy is absent here, every TP HIT exits 100% of position.

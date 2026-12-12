@@ -38,7 +38,7 @@ main.py (_handle_entry / _handle_exit)
 1. `check_exposure()` — daily/weekly/monthly loss + portfolio heat + open positions
 2. `fetch_available_capital()` → live capital; skip if below `min_capital_for_entry` floor
 3. Day-start cached capital → `calculate_quantity()` → risk-based qty
-4. `adjust_qty_for_margin()` [LIVE only]: NSE/BSE — binary reject if full-risk qty doesn't fit live capital (never scales down); derivatives — SpanCalc margin check, scales if needed
+4. `adjust_qty_for_margin()` [LIVE only]: NSE/BSE — binary reject if full-risk qty doesn't fit live capital (never scales down); derivatives — SpanCalc margin check, scales if needed. (The order sender accepts exactly NSE+MIS and NSE+CNC and refuses everything else, so BSE and derivatives are never sent.)
 5. Apply `test_qty_cap` if set
 6. `build_order()` + `send_order()` → `POST /api/v1/placeorder`
 7. `send_bracket_legs()` → SL-M order only (see OCO constraint below)
@@ -4151,7 +4151,7 @@ Before sizing, live capital is checked against `sizing.min_capital_for_entry`. I
 ### Margin check (Live only)
 After sizing, `adjust_qty_for_margin()` checks whether the full-risk qty fits in live capital:
 
-- **NSE/BSE equity** (SpanCalc API is derivatives-only): estimates margin as `qty × entry × mis_margin_pct`. **Binary reject** — if estimated margin > live capital, returns 0 (trade skipped). Never scales qty down; a scaled trade risks less than 1% and produces dwarf profits not worth commission cost.
+- **NSE/BSE equity** (SpanCalc API is derivatives-only): estimates margin as `qty × entry × mis_margin_pct`. **Binary reject** — if estimated margin > live capital, returns 0 (trade skipped). Never scales qty down; a scaled trade risks less than 1% and produces dwarf profits not worth commission cost. The order sender accepts only NSE exchange + MIS product and refuses everything else (BSE included).
 - **Derivatives (NFO etc.)**: `fetch_margin()` → SpanCalc API for exact margin. If `actual_margin > live_capital`: `qty = floor(raw_qty × live_capital / actual_margin)`.
 
 ### Capital vs Concurrent Slots
@@ -4287,7 +4287,7 @@ telegram:
 | Key | Description |
 |-----|-------------|
 | `enabled` | Place SL-M after entry fill |
-| `cnc_sl_enabled` | false = skip bracket for CNC (NSE cancels overnight) |
+| `cnc_sl_enabled` | false = skip bracket for CNC (NSE cancels overnight). Note: the order sender accepts NSE+CNC, so this key works as before; the engine MIS time exit never closes CNC positions (the separate account-wide 14:55 scheduler task still closes every open position, CNC included) |
 | `sl_order_type` | `SL-M` (default) |
 | `max_sl_retries` | Retry count for SL placement |
 | `retry_delay` | Seconds between retries |
@@ -4369,9 +4369,9 @@ tracking:
 ```yaml
 broker:
   exchange: NSE
-  product: MIS                   # MIS or CNC
+  product: MIS                   # MIS or CNC: startup aborts on anything else; the sender accepts exactly NSE+MIS and NSE+CNC; the engine MIS time exit never closes CNC (the 14:55 scheduler task still does)
   order_type: MARKET
-  allow_off_hours_testing: false  # MIS→CNC override in analyze mode (testing only)
+  allow_off_hours_testing: false  # MIS→CNC override in analyze mode (testing only); the sender accepts NSE+CNC, so that order is not refused
   mis_margin_pct: 0.20           # Must match broker's actual NSE equity MIS margin %
 ```
 
@@ -4455,7 +4455,7 @@ Update `REDIRECT_URL` + broker credentials in `.env`, then restart. TOTP brokers
 - Capital: `sandbox_capital` from config
 - Margin check: skipped
 - Orders: OpenAlgo sandbox (virtual ₹1Cr capital)
-- `allow_off_hours_testing: true` → MIS overridden to CNC for after-hours pipeline tests
+- `allow_off_hours_testing: true` → MIS overridden to CNC for after-hours pipeline tests; the order sender accepts NSE+CNC, so that order is not refused by the guard
 
 ---
 

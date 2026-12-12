@@ -35,11 +35,13 @@ from signal_engine.executor import (
     cancel_live_protective_orders,
     escalations,
     flag_duplicate_stop_groups,
+    is_mis_eod_leg,
     place_sl_order,
     resolve_pending_duplicate_stops,
     resolve_stray_stops,
     retire_episode,
     round_to_tick,
+    route_refusal,
     stray_watch_keys,
 )
 from signal_engine.models import Direction, OrderStatus
@@ -2236,6 +2238,17 @@ class PositionTracker:
         self, pos, now, age, ltp, progress, progress_base, fired_threshold, fired_label, _settings
     ) -> None:
         """The body of _apply_no_progress_action, run while the position is claimed."""
+        # The sender accepts only NSE+MIS and NSE+CNC. Decide before the counter moves and before
+        # the stop is cancelled: this covers both the market exit and the break-even replacement.
+        refusal = route_refusal(pos.exchange, pos.product)
+        if refusal is not None:
+            logger.critical(
+                f"No-progress action not attempted for {pos.symbol} [{pos.strategy}] "
+                f"exchange={pos.exchange!r} product={pos.product!r}: {refusal}; the stop was "
+                "left in place; close it by hand"
+            )
+            pos.be_stop_applied = True  # do not repeat on every poll
+            return
         base_entry = _break_even_base(pos)
         be_price = _profit_lock_price(pos, ltp, base_entry, _settings.no_progress_profit_lock_ratio)
         use_market_exit = self._should_market_exit(now, age, progress, _settings)
@@ -2521,20 +2534,34 @@ class PositionTracker:
         """Force-close MIS positions and cancel their pending bracket orders.
 
         Called by the TimeExitScheduler at the configured time (e.g., 15:00 IST).
-        CNC positions (swing strategies) are excluded — they survive overnight.
+        Only NSE+MIS positions are closed (executor.is_mis_eod_leg). Every other leg is kept: no
+        close is sent for it and none of its orders is cancelled. An NSE+CNC leg is a normal keep
+        (it may stay open overnight); a leg the sender would refuse (BSE, NRML, malformed) is
+        also kept, with a CRITICAL log, because nothing could close it.
         Uses strategy-level close/cancel APIs for reliability.
         """
         from signal_engine.config import settings as _settings
 
-        # Separate MIS (intraday) from CNC (swing) positions
-        mis_positions = {k: v for k, v in self._positions.items() if v.product == "MIS"}
-        cnc_positions = {k: v for k, v in self._positions.items() if v.product != "MIS"}
+        # Split MIS end-of-day legs from kept legs (one predicate, is_mis_eod_leg, used here, in
+        # _close_strategy and in _working_orders).
+        mis_positions = {k: v for k, v in self._positions.items() if is_mis_eod_leg(v.exchange, v.product)}
 
-        if cnc_positions:
-            logger.info(
-                f"Time exit: keeping {len(cnc_positions)} CNC position(s) open: "
-                + ", ".join(p.symbol for p in cnc_positions.values())
-            )
+        for key, kept in self._positions.items():
+            if key in mis_positions:
+                continue
+            if route_refusal(kept.exchange, kept.product) is None:
+                logger.info(
+                    f"Time exit: keeping {key} open, not an MIS leg: strategy={kept.strategy} "
+                    f"symbol={kept.symbol} product={kept.product!r}; its stop and orders are not "
+                    "cancelled and no close is sent"
+                )
+            else:
+                logger.critical(
+                    f"Time exit: keeping {key} open, the order sender would refuse it: "
+                    f"strategy={kept.strategy} symbol={kept.symbol} exchange={kept.exchange!r} "
+                    f"product={kept.product!r}; its stop is not cancelled and no close is sent; "
+                    "close it by hand"
+                )
 
         if not mis_positions:
             logger.info("Time exit: no MIS positions to close")
@@ -2708,7 +2735,7 @@ class PositionTracker:
         if book is None:
             logger.warning(f"Time exit: order book unreadable, nothing cancelled for strategy={strategy}")
             return False, [], None, 0
-        working = self._working_orders(book, {strategy}, symbols)
+        working = self._working_orders(book, {strategy}, symbols, positions=self._positions)
         complete, filled = await self._cancel_working_by_id(working, {strategy})
         return complete, filled, book, len(working)
 
@@ -3068,7 +3095,11 @@ class PositionTracker:
         from signal_engine.main import _get_exit_lock, _send_exit_with_retries
 
         for key, pos in list(self._positions.items()):
-            if pos.strategy != strategy or pos.symbol not in symbols or pos.product != "MIS":
+            if pos.strategy != strategy or pos.symbol not in symbols:
+                continue
+            if not is_mis_eod_leg(pos.exchange, pos.product):
+                # A kept leg (CNC, or one the sender would refuse). Already logged once by
+                # time_exit_all when it left this leg out.
                 continue
             # A signal exit may be mid-flight for this leg (it holds the leg's exit lock while it
             # cancels, sends and books). Selling beside it can sell the position twice and leave
@@ -3238,24 +3269,46 @@ class PositionTracker:
 
     @staticmethod
     def _working_orders(
-        book, strategies: set[str], symbols: set[str], held: frozenset = frozenset()
+        book, strategies: set[str], symbols: set[str], held: frozenset = frozenset(),
+        positions: dict | None = None,
     ) -> list[dict]:
         """Orders still working at the broker for the squared-off strategies.
 
         Matches the order's strategy tag; a row without one counts when it is an MIS order on a
         squared-off symbol (a stop we cannot attribute is treated as ours, the safe direction).
         `held` is {(strategy, SYMBOL)} of legs whose exit order may still fill: their orders are
-        never listed, so they are never cancelled.
+        never listed, so they are never cancelled. `positions` (the tracked legs) adds the same
+        protection for every kept leg, i.e. one that is not NSE+MIS (NSE+CNC or a leg the sender
+        would refuse): the MIS time exit never closes it, so none of its tagged orders (stop, TP,
+        any) is listed or cancelled.
         """
         working = []
+        # Untagged rows: only the caller's own `held` pairs protect them.
         held_symbols = {sym for _, sym in held}
+        # Untagged-stop trade-off (accepted by the owner). Untagged rows are listed only when their
+        # product is MIS, and an untagged MIS row is attributed to the calling strategy (unchanged
+        # from before Phase S). So the risk applies only to a kept leg whose BROKER ROW product is
+        # MIS (for example BSE+MIS): if its stop is untagged, the calling strategy's pass can
+        # cancel that stop, and the kept leg is then left with no stop and no exit. A kept NSE+CNC
+        # leg's stop row has product CNC and is never listed by the untagged clause. The owner
+        # accepted the BSE+MIS case as the lesser risk versus leaving the calling strategy's own
+        # stop beside its exit.
+        # Tagged orders: skipped only when the tagging strategy itself keeps a leg on that symbol.
+        held = frozenset(held) | frozenset(
+            (p.strategy, p.symbol.upper())
+            for p in (positions or {}).values()
+            if not is_mis_eod_leg(p.exchange, p.product)
+        )
         for o in book or []:
             if not isinstance(o, dict):
                 continue
             if held:
                 row_symbol = str(o.get("symbol") or "").upper()
                 row_tag = str(o.get("strategy") or "").strip()
-                if (row_tag, row_symbol) in held or (not row_tag and row_symbol in held_symbols):
+                if row_tag:
+                    if (row_tag, row_symbol) in held:
+                        continue
+                elif row_symbol in held_symbols:
                     continue
             status = str(o.get("order_status") or o.get("status") or "").lower()
             if status not in _WORKING_ORDER_STATUSES:
@@ -3316,7 +3369,7 @@ class PositionTracker:
                 budget_gone = True
                 break
             book = first_book if attempt == 0 and first_book is not None else await fetch_orderbook()
-            working = self._working_orders(book, strategies, symbols, held)
+            working = self._working_orders(book, strategies, symbols, held, self._positions)
             if book is not None and not working:
                 if attempt:
                     logger.info(f"Time exit: no working orders left for {', '.join(sorted(strategies))}")

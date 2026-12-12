@@ -170,7 +170,7 @@ This is where the rupee amount turns into a share count:
 3. **Risk per share** = `|entry − SL|`, padded by a 10% slippage buffer.
 4. **Quantity** = `floor(risk_amount / risk_per_share)`.
 5. **Margin floor**: the engine then estimates if the broker will accept the order:
-   - For NSE/BSE equity it uses a heuristic: `qty × entry × mis_margin_pct (0.20)`.
+   - For NSE/BSE equity it uses a heuristic: `qty × entry × mis_margin_pct (0.20)`. (The order sender accepts exactly NSE+MIS and NSE+CNC and refuses everything else.)
    - If the estimate is more than the live capital → **skip the trade** (don't scale down — a 1/3-size trade isn't worth the commission).
 
 If the qty comes out to 0 (stock too expensive for the risk budget) → skip.
