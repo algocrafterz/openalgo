@@ -66,6 +66,24 @@ def normalize_order_status(raw_status):
     return status.lower()
 
 
+def _normalise_product(order):
+    """Convert the Noren product code of one book row to the OpenAlgo name, in place.
+
+    C -> CNC on NSE/BSE, I -> MIS on any exchange, M -> NRML on NFO/MCX/BFO/CDS.
+    Any other code (including M on NSE/BSE, C on a derivative exchange, unknown
+    or empty codes) is left exactly as received. Used by the order, trade and
+    position book mappers so all three agree; independent of the symbol lookup.
+    """
+    if (order["exch"] == "NSE" or order["exch"] == "BSE") and order["prd"] == "C":
+        order["prd"] = "CNC"
+
+    elif order["prd"] == "I":
+        order["prd"] = "MIS"
+
+    elif order["exch"] in ["NFO", "MCX", "BFO", "CDS"] and order["prd"] == "M":
+        order["prd"] = "NRML"
+
+
 def map_order_data(order_data):
     """
     Processes and modifies a list of order dictionaries based on specific conditions.
@@ -104,14 +122,7 @@ def map_order_data(order_data):
             # symbol lookup, so map them unconditionally - otherwise a lookup
             # miss leaves raw Noren values (e.g. "SL-LMT") that the order book's
             # Modify dialog cannot match.
-            if (order["exch"] == "NSE" or order["exch"] == "BSE") and order["prd"] == "C":
-                order["prd"] = "CNC"
-
-            elif order["prd"] == "I":
-                order["prd"] = "MIS"
-
-            elif order["exch"] in ["NFO", "MCX", "BFO", "CDS"] and order["prd"] == "M":
-                order["prd"] = "NRML"
+            _normalise_product(order)
 
             price_type = str(order.get("prctyp") or "").upper()
             if price_type == "MKT":
@@ -291,18 +302,12 @@ def map_trade_data(trade_data):
             # Use the get_symbol function to fetch the symbol from the database
             symbol_from_db = get_oa_symbol(symbol, exchange)
 
+            # Product is independent of the symbol lookup: normalise it either way.
+            _normalise_product(order)
+
             # Check if a symbol was found; if so, update the trading_symbol in the current order
             if symbol_from_db:
                 order["tsym"] = symbol_from_db
-                if (order["exch"] == "NSE" or order["exch"] == "BSE") and order["prd"] == "C":
-                    order["prd"] = "CNC"
-
-                elif order["prd"] == "I":
-                    order["prd"] = "MIS"
-
-                elif order["exch"] in ["NFO", "MCX", "BFO", "CDS"] and order["prd"] == "M":
-                    order["prd"] = "NRML"
-
                 if order["trantype"] == "B":
                     order["trantype"] = "BUY"
                 elif order["trantype"] == "S":
@@ -379,17 +384,12 @@ def map_position_data(position_data):
             # Use the get_symbol function to fetch the symbol from the database
             symbol_from_db = get_oa_symbol(symbol, exchange)
 
+            # Product is independent of the symbol lookup: normalise it either way.
+            _normalise_product(order)
+
             # Check if a symbol was found; if so, update the trading_symbol in the current order
             if symbol_from_db:
                 order["tsym"] = symbol_from_db
-                if (order["exch"] == "NSE" or order["exch"] == "BSE") and order["prd"] == "C":
-                    order["prd"] = "CNC"
-
-                elif order["prd"] == "I":
-                    order["prd"] = "MIS"
-
-                elif order["exch"] in ["NFO", "MCX", "BFO", "CDS"] and order["prd"] == "M":
-                    order["prd"] = "NRML"
             else:
                 logger.warning(
                     f"Unable to find the symbol {symbol} and exchange {exchange}. Keeping original trading symbol."
