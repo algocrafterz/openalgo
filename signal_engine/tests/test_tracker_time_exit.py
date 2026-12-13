@@ -14,6 +14,12 @@ _AGED = datetime.now(_IST) - timedelta(minutes=5)  # past Guard 1 (30s min age)
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
 
 
+async def _fake_close(self, strategy, symbols, only_key=None):
+    """_close_strategy stand-in that counts as one exit sent (checkpoint 4: a leg with no exit
+    attempt and no reason is a blocked leg, never read as closed from a flat row)."""
+    self._eod_attempt_keys.add(only_key)
+
+
 class TestTimeExitCncAwareness:
     """time_exit_all() should only close MIS positions, not CNC swing positions."""
 
@@ -27,8 +33,9 @@ class TestTimeExitCncAwareness:
 
         with (
             patch("signal_engine.api_client.cancel_all_orders", new_callable=AsyncMock),
-            patch.object(PositionTracker, "_close_strategy", new_callable=AsyncMock),
-            patch("signal_engine.tracker.fetch_net_position", new_callable=AsyncMock, return_value=0),
+            patch.object(PositionTracker, "_close_strategy", _fake_close),
+            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
+            patch("signal_engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[]),
             patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
             patch("asyncio.sleep", new_callable=AsyncMock)
         ):
@@ -48,8 +55,9 @@ class TestTimeExitCncAwareness:
 
         with (
             patch("signal_engine.api_client.cancel_all_orders", new_callable=AsyncMock),
-            patch.object(PositionTracker, "_close_strategy", new_callable=AsyncMock),
-            patch("signal_engine.tracker.fetch_net_position", new_callable=AsyncMock, return_value=0),
+            patch.object(PositionTracker, "_close_strategy", _fake_close),
+            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
+            patch("signal_engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[]),
             patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
             patch("asyncio.sleep", new_callable=AsyncMock)
         ):
@@ -73,8 +81,9 @@ class TestTimeExitCncAwareness:
 
         with (
             patch("signal_engine.api_client.cancel_all_orders", new_callable=AsyncMock),
-            patch.object(PositionTracker, "_close_strategy", new_callable=AsyncMock),
-            patch("signal_engine.tracker.fetch_net_position", new_callable=AsyncMock, return_value=0),
+            patch.object(PositionTracker, "_close_strategy", _fake_close),
+            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
+            patch("signal_engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[]),
             patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=-500.0),
             patch("asyncio.sleep", new_callable=AsyncMock)
         ):
@@ -84,8 +93,15 @@ class TestTimeExitCncAwareness:
         assert engine.open_positions_for(ORB) == 0
 
 
+def _one_exit_sent(tracker):
+    """A _close_strategy stand-in that records the single exit attempt the EOD pass makes."""
+    async def _send(strategy, symbols, only_key=None):
+        tracker._eod_attempt_keys.add(only_key)
+    return AsyncMock(side_effect=_send)
+
+
 class TestTimeExitVerification:
-    """time_exit_all() should verify broker closure and retry if positions remain."""
+    """time_exit_all() sends one exit per leg, reads the position book once, and never retries."""
 
     @pytest.mark.asyncio
     async def test_confirmed_closed_first_attempt(self):
@@ -100,7 +116,8 @@ class TestTimeExitVerification:
         with (
             patch("signal_engine.api_client.cancel_all_orders", mock_cancel),
             patch.object(PositionTracker, "_close_strategy", mock_close),
-            patch("signal_engine.tracker.fetch_net_position", new_callable=AsyncMock, return_value=0),
+            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
+            patch("signal_engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[]),
             patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
             patch("asyncio.sleep", new_callable=AsyncMock)
         ):
@@ -110,106 +127,115 @@ class TestTimeExitVerification:
         assert mock_close.call_count == 1
 
     @pytest.mark.asyncio
-    async def test_retries_when_position_still_open(self):
-        """Close retried when broker still shows open position on first check."""
+    async def test_no_retry_when_position_still_open(self, logged):
+        """Frozen design: broker still shows the position -> ONE exit only, one book read, the
+        leg stays tracked and is reported still open (CRITICAL); no second close."""
         engine = _make_engine()
         engine._state(ORB).open_positions = 1
         tracker = PositionTracker(engine)
         tracker.register(_make_position(symbol="RELIANCE", strategy=ORB, product="MIS"))
 
-        # First verification: still open (qty=50). Second: closed (qty=0).
-        mock_open_pos = AsyncMock(side_effect=[50, 0])
-        mock_close = AsyncMock()
-        mock_cancel = AsyncMock()
+        mock_close = _one_exit_sent(tracker)
+        mock_book = AsyncMock(return_value=[{"symbol": "RELIANCE", "exchange": "NSE", "product": "MIS", "quantity": 50}])
         with (
-            patch("signal_engine.api_client.cancel_all_orders", mock_cancel),
+            patch("signal_engine.api_client.cancel_all_orders", new_callable=AsyncMock),
             patch.object(PositionTracker, "_close_strategy", mock_close),
-            patch("signal_engine.tracker.fetch_net_position", mock_open_pos),
+            patch("signal_engine.tracker.fetch_positionbook", mock_book),
+            # booking reads the book again for P&L; stub it so the count is the verification's
+            patch.object(PositionTracker, "_book_time_exit_trades", new_callable=AsyncMock),
+            patch("signal_engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[]),
             patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
             patch("asyncio.sleep", new_callable=AsyncMock)
         ):
             await tracker.time_exit_all()
 
-        # _close_strategy called twice: initial + one retry
-        assert mock_close.call_count == 2
-        assert tracker.tracked_count == 0
+        assert mock_close.call_count == 1  # no retry
+        assert mock_book.await_count == 1  # one final verification
+        assert tracker.tracked_count == 1  # nothing booked closed, nothing removed
+        assert logged.count("EOD still open", "CRITICAL") == 1
 
     @pytest.mark.asyncio
-    async def test_failure_logged_when_all_retries_fail(self, logged):
-        """An ERROR line names the position that remains open after all retry attempts."""
+    async def test_failure_logged_once_and_never_retried_when_position_stays_open(self, logged):
+        """A CRITICAL line names the position that remains open; no retry, no 'FAILED to close' loop."""
         engine = _make_engine()
         engine._state(ORB).open_positions = 1
         tracker = PositionTracker(engine)
         tracker.register(_make_position(symbol="RELIANCE", strategy=ORB, product="MIS"))
 
-        # Always still open
-        mock_open_pos = AsyncMock(return_value=50)
-        mock_close = AsyncMock()
+        mock_close = _one_exit_sent(tracker)
         with (
             patch("signal_engine.api_client.cancel_all_orders", new_callable=AsyncMock),
             patch.object(PositionTracker, "_close_strategy", mock_close),
-            patch("signal_engine.tracker.fetch_net_position", mock_open_pos),
+            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock,
+                  return_value=[{"symbol": "RELIANCE", "exchange": "NSE", "product": "MIS", "quantity": 50}]),
             patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
-            # readable order book with nothing working: isolates the close-failure alert from the
-            # order-cancel confirmation (covered in test_time_exit_cancel_failure.py) and from a
-            # live HTTP call to a local server
             patch("signal_engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[]),
             patch("asyncio.sleep", new_callable=AsyncMock),
         ):
             await tracker.time_exit_all()
 
-        assert mock_close.call_count == 3  # initial + two retries, then it gives up
-        assert logged.count("Time exit: FAILED to close RELIANCE", "ERROR") == 1
+        assert mock_close.call_count == 1  # one attempt, then it reports and stops
+        assert logged.count("EOD still open", "CRITICAL") == 1
+        assert logged.count("Time exit: FAILED to close RELIANCE", "ERROR") == 0
 
     @pytest.mark.asyncio
-    async def test_api_error_does_not_block_cleanup(self):
-        """Verification API error (None) does not count as still-open; cleanup proceeds."""
+    async def test_api_error_is_unverifiable_and_the_leg_stays_tracked(self, logged):
+        """Verification API error (None) is NOT read as closed: the leg is reported unverifiable
+        (CRITICAL) and stays tracked. No retry."""
         engine = _make_engine()
         engine._state(ORB).open_positions = 1
         tracker = PositionTracker(engine)
         tracker.register(_make_position(symbol="RELIANCE", strategy=ORB, product="MIS"))
 
+        mock_close = _one_exit_sent(tracker)
         with (
             patch("signal_engine.api_client.cancel_all_orders", new_callable=AsyncMock),
-            patch.object(PositionTracker, "_close_strategy", new_callable=AsyncMock),
-            patch("signal_engine.tracker.fetch_net_position", new_callable=AsyncMock, return_value=None),
+            patch.object(PositionTracker, "_close_strategy", mock_close),
+            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=None),
             patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
+            patch("signal_engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[]),
             patch("asyncio.sleep", new_callable=AsyncMock)
         ):
             await tracker.time_exit_all()
 
-        # Tracker still cleaned up despite unverifiable API response
-        assert tracker.tracked_count == 0
+        assert mock_close.call_count == 1
+        assert tracker.tracked_count == 1
+        assert logged.count("EOD unverifiable", "CRITICAL") == 1
 
 
 class TestTimeExitVerificationReadings:
-    """The square-off check must tell a one-share short from an API error.
+    """The final position-book read must tell a one-share remainder from an API error.
 
     fetch_open_position returned -1 for an API error, so a real one-share short still open after
-    the square-off (net -1) was read as an error and counted as closed: no retry, a closing row,
-    no alert.
+    the square-off (net -1) was read as an error and counted as closed. The EOD pass reads the
+    position book once and classifies every leg: partial, reversal, unverifiable, never "closed".
     """
 
     @pytest.mark.asyncio
-    async def test_a_one_share_short_still_open_is_retried_and_logged(self, logged):
+    @pytest.mark.parametrize("remaining,marker", [(1, "EOD partial"), (-1, "REVERSAL")])
+    async def test_a_one_share_remainder_is_reported_not_read_as_an_error_or_flat(self, logged, remaining, marker):
+        """A one-share broker row is a real reading: 1 of 50 long is partial, -1 against a long
+        leg is a reversal; neither is closed and neither is retried."""
         engine = _make_engine()
         engine._state(ORB).open_positions = 1
         tracker = PositionTracker(engine)
         tracker.register(_make_position(symbol="RELIANCE", strategy=ORB, product="MIS"))
 
-        mock_close = AsyncMock()
+        mock_close = _one_exit_sent(tracker)
         with (
             patch("signal_engine.api_client.cancel_all_orders", new_callable=AsyncMock),
             patch.object(PositionTracker, "_close_strategy", mock_close),
-            patch("signal_engine.tracker.fetch_net_position", new_callable=AsyncMock, return_value=-1),
+            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock,
+                  return_value=[{"symbol": "RELIANCE", "exchange": "NSE", "product": "MIS", "quantity": remaining}]),
             patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
             patch("signal_engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[]),
             patch("asyncio.sleep", new_callable=AsyncMock),
         ):
             await tracker.time_exit_all()
 
-        assert mock_close.call_count == 3  # initial + two retries
-        assert logged.count("Time exit: FAILED to close RELIANCE", "ERROR") == 1
+        assert mock_close.call_count == 1  # no retry
+        assert tracker.tracked_count == 1
+        assert logged.count(marker, "CRITICAL") == 1
 
     @pytest.mark.asyncio
     async def test_an_unreadable_position_is_reported_not_silently_counted_closed(self, logged):
@@ -220,14 +246,18 @@ class TestTimeExitVerificationReadings:
 
         with (
             patch("signal_engine.api_client.cancel_all_orders", new_callable=AsyncMock),
-            patch.object(PositionTracker, "_close_strategy", new_callable=AsyncMock),
-            patch("signal_engine.tracker.fetch_net_position", new_callable=AsyncMock, return_value=None),
+            patch.object(PositionTracker, "_close_strategy", _one_exit_sent(tracker)),
+            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock,
+                  return_value=[{"symbol": "RELIANCE", "exchange": "NSE", "product": "MIS", "quantity": "junk"}]),
             patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
             patch("signal_engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[]),
             patch("asyncio.sleep", new_callable=AsyncMock),
         ):
             await tracker.time_exit_all()
 
-        # Existing policy kept: cleanup proceeds. But the log says the close is unverified.
-        assert tracker.tracked_count == 0
-        assert logged.count("could not read the broker position for RELIANCE", "ERROR") == 1
+        # Frozen design: an unreadable row is "unverifiable": the leg is not booked closed (still
+        # tracked), one CRITICAL line says so, and the real booking path runs without raising.
+        assert tracker._positions
+        assert tracker._positions[next(iter(tracker._positions))].symbol == "RELIANCE"
+        assert tracker.tracked_count == 1
+        assert logged.count("EOD unverifiable", "CRITICAL") == 1

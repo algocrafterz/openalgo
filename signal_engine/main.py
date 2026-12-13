@@ -35,7 +35,7 @@ from signal_engine.api_client import (
     fetch_realised_pnl,
     fetch_trading_mode,
 )
-from signal_engine.config import resolved_product, settings
+from signal_engine.config import eod_time_for, resolved_product, settings
 from signal_engine import db as _db
 from signal_engine.db import (
     EXIT_ENTRY_REJECTED_SLIPPAGE,
@@ -139,6 +139,9 @@ _SL_HIT_UNPROVEN_ALERT_INTERVAL_S = 600.0
 #: pass's hard deadline. _send_exit_with_retries begins no new attempt it cannot finish in
 #: that time and shortens its wait to it. None (every other caller) changes nothing.
 _exit_time_left: contextvars.ContextVar = contextvars.ContextVar("exit_time_left", default=None)
+
+#: True while the EOD pass sends a leg's exit: exactly one send attempt, no resend, no replacement.
+_exit_single_attempt: contextvars.ContextVar = contextvars.ContextVar("exit_single_attempt", default=False)
 
 #: Message of the result _send_exit_with_retries returns when the time exit's deadline leaves no
 #: time for even one send. Nothing was sent; the time exit reads it as "not closed in time".
@@ -1060,7 +1063,9 @@ async def _send_exit_with_retries(exit_order, pos) -> TradeResult:
     trade_result = TradeResult(status=OrderStatus.ERROR, message="Not attempted")
     attempt_started = datetime.now(IST).replace(microsecond=0)  # broker stamps are whole seconds
     resent_after_absent = False  # a timed-out copy was proven absent and the exit went out again
-    for _attempt in range(1, settings.bracket_tp_exit_retries + 1):
+    # The EOD pass sends ONE attempt per leg (no replacement orders): _exit_single_attempt.
+    _max_attempts = 1 if _exit_single_attempt.get() else settings.bracket_tp_exit_retries
+    for _attempt in range(1, _max_attempts + 1):
         if time_left is not None and time_left() < settings.order_timeout:
             # A send's worst case is order_timeout: it must end before the deadline.
             logger.warning(
@@ -1075,7 +1080,7 @@ async def _send_exit_with_retries(exit_order, pos) -> TradeResult:
                 _watch_for_late_duplicate(exit_order, pos, attempt_started, trade_result.order_id)
             break
         logger.warning(
-            f"EXIT attempt {_attempt}/{settings.bracket_tp_exit_retries} failed for "
+            f"EXIT attempt {_attempt}/{_max_attempts} failed for "
             f"{pos.symbol}: {trade_result.message}"
         )
         # BUG-019: a core "identical order in flight" rejection means a copy of this exit is
@@ -1103,7 +1108,7 @@ async def _send_exit_with_retries(exit_order, pos) -> TradeResult:
             window_start = datetime.now(IST)
             outcome = await _reconcile_exit(
                 exit_order, pos, attempt_started, window_start=window_start,
-                attempt=_attempt, hold_if_clean=in_flight and _attempt >= settings.bracket_tp_exit_retries,
+                attempt=_attempt, hold_if_clean=in_flight and _attempt >= _max_attempts,
             )
             if outcome.status == OrderStatus.SUCCESS:
                 logger.info(
@@ -1116,7 +1121,7 @@ async def _send_exit_with_retries(exit_order, pos) -> TradeResult:
             if outcome.status == OrderStatus.TIMEOUT:
                 return outcome
             resent_after_absent = True  # the book stayed clean for the whole watch: resend
-        if _attempt < settings.bracket_tp_exit_retries:
+        if _attempt < _max_attempts:
             delay = settings.bracket_retry_delay
             if time_left is not None:
                 delay = min(delay, max(0.0, time_left()))
@@ -2477,7 +2482,7 @@ async def _entry_after_time_exit(signal) -> bool:
     if (signal.product or resolved_product(settings, signal.strategy)) != "MIS":
         return False
     now = _now_ist()
-    boundary = (settings.time_exit_hour, settings.time_exit_minute)
+    boundary = eod_time_for(settings, signal.strategy)  # the strategy's own EOD time
     if tracker._time_exit_active is not True and (now.hour, now.minute) < boundary:
         return False
     reason = (

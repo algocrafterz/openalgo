@@ -328,6 +328,8 @@ def _real_cancel_patches(fake):
             stack.enter_context(patch.object(tracker_module, "fetch_orderbook", fake.fetch_orderbook))
             stack.enter_context(patch.object(tracker_module, "cancel_order", fake.cancel_order))
             stack.enter_context(patch.object(tracker_module, "fetch_order_status", fake.fetch_order_status))
+            stack.enter_context(patch.object(tracker_module, "fetch_order_detail", AsyncMock(
+                return_value={"order_status": "cancelled", "filled_quantity": 0})))
             stack.enter_context(patch.object(main_module, "_send_exit_with_retries", _send))
             stack.enter_context(patch.object(PositionTracker, "_own_close_qty", AsyncMock(return_value=100)))
             stack.enter_context(patch.object(PositionTracker, "_can_begin", lambda self, *a, **k: True))
@@ -493,11 +495,13 @@ class TestTwoStrategiesSameSymbol:
             with patch.object(tracker_module, "cancel_order", _cancel), \
                  patch.object(main_module, "_send_exit_with_retries", _send):
                 await tracker.time_exit_all()
-        assert "U-A" in fake.cancelled  # A's untagged stop is cancelled, not skipped
+        # REVISED (EOD frozen design): only the leg's OWN stop id is cancelled; an untagged order
+        # on the book is never touched (was: A's untagged stop U-A cancelled before the exit).
+        assert "U-A" not in fake.cancelled
         assert "S-B" not in fake.cancelled  # B's tagged stop is never cancelled
         assert ("send", "SBIN", "STRAT-A") in events
         send_at = events.index(("send", "SBIN", "STRAT-A"))
-        assert ("cancel", "U-A") in events[:send_at]  # cancel happens before A's exit is sent
+        assert ("cancel", "S-A") in events[:send_at]  # A's own stop is cancelled before A's exit
         assert sent == [("SBIN", "NSE", "MIS")]
         assert b.sl_order_id == "S-B"
         assert tracker.find_position("SBIN", "STRAT-B") is b

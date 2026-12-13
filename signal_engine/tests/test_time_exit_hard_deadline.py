@@ -75,8 +75,11 @@ class Broker:
     """Order book and net positions with costed calls. `dead(world)` makes the book unreadable."""
 
     def __init__(self, world, rows, qty=50, dead=lambda w: False, cancel_cost=0.0,
-                 cancel_works=True, net_dead=lambda w: False, read_cost=0.0):
+                 cancel_works=True, net_dead=lambda w: False, read_cost=0.0,
+                 detail_dead=lambda w: False, detail_cost=5.0):
         self.w = world
+        self.detail_dead = detail_dead  # the stop-state read (fetch_order_detail) is unreadable
+        self.detail_cost = detail_cost
         self.rows = {r["orderid"]: dict(r) for r in rows}
         self.qty = qty if isinstance(qty, dict) else {"*": qty}
         self.dead = dead
@@ -127,6 +130,17 @@ class Broker:
         row = self.rows.get(order_id)
         return row["order_status"] if row else ""
 
+    async def detail(self, order_id, strategy):
+        """fetch_order_detail: the stop's own state, ONE read (status + filled quantity). None when dead."""
+        self.log.append(("detail", order_id))
+        if self.detail_dead(self.w):
+            self.w.advance(self.detail_cost)
+            return None
+        row = self.rows.get(order_id)
+        if row is None:
+            return None
+        return {"order_status": row["order_status"], "filled_quantity": 0}
+
     async def net(self, symbol, strategy, exchange, product):
         self.log.append(("net", symbol))
         if self.net_dead(self.w):
@@ -143,13 +157,15 @@ class Broker:
 
 
 def _tracker(*legs, sl_order_id="SL1"):
-    """legs: (symbol, strategy). One MIS leg each, holding its stop id."""
+    """legs: (symbol, strategy[, own stop id]). One MIS leg each, holding its stop id."""
     engine = _make_engine()
     tracker = PositionTracker(engine)
-    for symbol, strategy in legs:
+    for leg in legs:
+        symbol, strategy = leg[0], leg[1]
         engine._state(strategy).open_positions += 1
         tracker.register(
-            _make_position(symbol=symbol, strategy=strategy, product="MIS", sl_order_id=sl_order_id)
+            _make_position(symbol=symbol, strategy=strategy, product="MIS",
+                           sl_order_id=leg[2] if len(leg) > 2 else sl_order_id)
         )
     return tracker
 
@@ -193,6 +209,7 @@ class Harness:
         s.enter_context(patch("signal_engine.tracker.fetch_orderbook", AsyncMock(side_effect=b.orderbook)))
         s.enter_context(patch("signal_engine.tracker.cancel_order", AsyncMock(side_effect=b.cancel)))
         s.enter_context(patch("signal_engine.tracker.fetch_order_status", AsyncMock(side_effect=b.status)))
+        s.enter_context(patch("signal_engine.tracker.fetch_order_detail", AsyncMock(side_effect=b.detail)))
         s.enter_context(patch("signal_engine.tracker.fetch_net_position", AsyncMock(side_effect=b.net)))
         s.enter_context(patch("signal_engine.tracker.fetch_positionbook", AsyncMock(side_effect=b.positionbook)))
         s.enter_context(patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=0.0)))
@@ -249,71 +266,41 @@ def _positions_for(tracker):
 
 @pytest.mark.asyncio
 class TestAcceptedCancelBudgetGone:
-    async def test_a_budget_gone_after_accepted_cancel_confirmation_still_runs_and_closes(self):
-        """Soft budget (100 s here) ends during the cancel; the book is then unreadable for 70 s."""
+    async def test_an_unreadable_stop_state_after_the_accepted_cancel_sends_no_exit_and_no_new_stop(self):
+        """RETARGET of "budget gone after accepted cancel, confirmation still runs and closes". The cancel
+        is accepted (50 s, soft budget 100 s gone) and the stop's state is then unreadable: the single
+        state read is not retried, no exit goes out, and NO replacement stop is placed (no restore)."""
         w = World(14, 50, 0)
-        b = Broker(w, [_row("SL1")], qty=50, dead=lambda wd: 0 <= b.since_cancel() < 70,
+        b = Broker(w, [_row("SL1")], qty=50, detail_dead=lambda wd: b.since_cancel() >= 0,
                    cancel_cost=50.0)
         tracker = _tracker(("PFC", STRAT))
         with Harness(w, b, tracker, budget=100.0) as h:
             await tracker.time_exit_all()
-        # No close without a confirmed cancel: the send happened only after the book was read clean.
         sends = [i for i, (k, _) in enumerate(b.log) if k == "send"]
-        cancels = [i for i, (k, _) in enumerate(b.log) if k == "cancel"]
-        assert cancels and (not sends or sends[0] > cancels[0])
-        assert b.working() == []  # nothing is left working beside the close
-        # The position ends closed, or protected. Never open with its stop gone and no repair.
-        # Exact outcome: the position is still open (50 shares), no exit order went out, and the
-        # stop was placed again once, directly in the pass, and its id is tracked.
-        pos = tracker.find_position("PFC", STRAT)
+        assert sends == []  # no exit without a cancelled zero-fill stop
+        assert b.count("cancel") == 1 and b.count("detail") == 1  # no re-cancel, no retry read
         assert b.qty_of("PFC") == 50
-        assert b.count("send") == 0
-        assert h.place.await_count == 1
-        assert pos is not None and pos.sl_order_id == "NEWSTOP"
-        assert not any("keeps its stop" in a for a in h.alerts)
+        assert h.place.await_count == 0  # was 1: no stop restoration
+        pos = tracker.find_position("PFC", STRAT)
+        assert pos is not None  # still tracked
+        assert any("EOD unverifiable" in m and "SL1" in m for m in h.logged)
 
-    async def test_a_hard_deadline_with_the_stop_cancelled_hands_the_stop_to_the_retry(self):
-        """The book is dead through every confirmation attempt and readable again for the final
-        read; the position is open and its stop is gone: the stop is placed again by the
-        missing-stop retry, once, at the trigger and quantity of the cancelled stop."""
-        w = World(14, 52, 50)  # 100 s to 14:54:30
-        b = Broker(w, [_row("SL1")], qty=50, dead=lambda wd: 0 <= b.since_cancel() < 62)
+    async def test_a_hard_deadline_with_the_stop_cancelled_places_no_stop_and_flags_nothing(self):
+        """INVERT of "hands the stop to the missing-stop retry": 100 s to 14:54:30, the stop state is
+        unreadable after the cancel. No exit, no replacement stop (neither in the pass nor later), the
+        leg is reported unverifiable once."""
+        w = World(14, 52, 50)
+        b = Broker(w, [_row("SL1")], qty=50, detail_dead=lambda wd: b.since_cancel() >= 0)
         tracker = _tracker(("PFC", STRAT))
         pos = tracker.find_position("PFC", STRAT)
-        sl, qty = pos.sl, pos.quantity
         with Harness(w, b, tracker) as h:
             await tracker.time_exit_all()
-            assert b.count("send") == 0  # no close without a confirmed cancel
-            assert pos.sl_order_id == ""
-            assert pos.time_exit_left_open is True, "the leg is flagged: only the 14:55 square-off acts"
-            w.now = w.at(14, 54, 45)  # between 14:54:30 and 15:00 the missing-stop retry places nothing
-            await _poll_retry(tracker, b)
-            await _poll_retry(tracker, b)
+            assert b.count("send") == 0
             assert h.place.await_count == 0
-            w.now = w.at(15, 0, 5)  # after the failsafe window the retry resumes
-            await _poll_retry(tracker, b)
-            await _poll_retry(tracker, b)  # a second poll must not place a second stop
-        assert h.place.await_count == 1
-        kwargs = h.place.await_args.kwargs
-        assert (kwargs["sl_price"], kwargs["quantity"], kwargs["strategy_tag"]) == (sl, qty, STRAT)
-        assert pos.sl_order_id == "NEWSTOP"
-        assert len(h.skip_alerts(STRAT)) == 1
+        assert h.place.await_count == 0
+        assert sum("EOD unverifiable" in m for m in h.logged) == 1
+        assert tracker.tracked_count == 1
 
-    async def test_a_throttled_poll_does_not_leave_the_cancelled_stop_unplaced(self):
-        """What the poll does today: its dead-stop repair runs at most every 120 s. A pass that
-        ends right after an audit leaves the position open and stopless until the next one."""
-        w = World(14, 52, 50)
-        b = Broker(w, [_row("SL1")], qty=50, dead=lambda wd: 0 <= b.since_cancel() < 62)
-        tracker = _tracker(("PFC", STRAT))
-        with Harness(w, b, tracker) as h:
-            await tracker.time_exit_all()
-            tracker._last_stop_audit = tracker_mod.time.monotonic()  # an audit ran a moment ago
-            await tracker._reconcile_stops()
-            await _poll_retry(tracker, b)
-            assert h.place.await_count == 0, "no stop is placed before the failsafe window ends"
-            w.now = w.at(15, 0, 5)
-            await _poll_retry(tracker, b)
-        assert h.place.await_count == 1, "the first poll after 15:00 must restore the stop"
 
 
 async def _poll_retry(tracker, broker):
@@ -349,10 +336,12 @@ class TestTodayTheDeadStopRepair:
 class TestStartGate:
     @pytest.mark.parametrize(
         "start,budget",
-        [((14, 53, 30), None), ((14, 45, 0), 80.0)],
-        ids=["hard-deadline-60s-away", "soft-budget-80s"],
+        [((14, 54, 0), None), ((14, 45, 0), 0.0)],
+        ids=["hard-deadline-30s-away", "soft-budget-gone"],
     )
     async def test_too_little_budget_sends_no_cancel_and_leaves_the_stop_alone(self, start, budget):
+        # RETARGET: the pass now needs cancel + stop read + close-begin (40 s) before a leg is begun, so the
+        # 60 s / 80 s cases no longer fall short; the cases use 30 s to the hard deadline and a spent budget
         w = World(*start)
         b = Broker(w, [_row("SL1")], qty=50)
         tracker = _tracker(("PFC", STRAT))
@@ -362,7 +351,8 @@ class TestStartGate:
         assert b.count("send") == 0
         assert b.working() == ["SL1"]  # the stop is untouched
         assert tracker.tracked_count == 1
-        assert len(h.skip_alerts(STRAT)) == 1
+        assert sum("no time left before the deadline" in m and f"strategy={STRAT} " in m for m in h.logged) == 1
+        assert h.place.await_count == 0
         assert not any("keeps its stop" in a for a in h.alerts)
 
     def test_the_minimum_is_the_sum_of_the_worst_case_costs(self):
@@ -378,7 +368,7 @@ class TestStartGate:
 
 @pytest.mark.asyncio
 class TestHardDeadline:
-    async def test_a_pass_starting_after_14_54_30_does_nothing_and_alerts_once_per_strategy(self):
+    async def test_a_pass_starting_after_14_54_30_does_nothing_and_reports_once_per_strategy(self):
         w = World(14, 54, 31)
         b = Broker(w, [_row("A1", "A", "PFC"), _row("B1", "B", "TCS")], qty=50)
         tracker = _tracker(("PFC", "A"), ("TCS", "B"))
@@ -386,39 +376,41 @@ class TestHardDeadline:
             await tracker.time_exit_all()
         assert b.log == []  # no read, no cancel, no net position, no close
         assert h.sleeps == []
-        assert len(h.skip_alerts("A")) == 1 and len(h.skip_alerts("B")) == 1
+        for s in ("A", "B"):
+            assert sum("no time left before the deadline" in m and f"strategy={s} " in m for m in h.logged) == 1
         assert tracker.tracked_count == 2
 
     @pytest.mark.parametrize("n", [1, 3, 5])
-    async def test_catch_up_at_14_52_with_a_dead_book_ends_by_the_hard_deadline(self, n):
+    async def test_catch_up_at_14_52_with_dead_stop_reads_ends_by_the_hard_deadline(self, n):
+        # RETARGET: the order book is no longer read in the pass; what can be dead is the stop-state read
         w = World(14, 52, 0)
         syms = ["PFC", "TCS", "INFY", "SBIN", "ITC"][:n]
-        b = Broker(w, [_row(f"S{i}-1", f"S{i}", sym) for i, sym in enumerate(syms)], qty=50,
-                   dead=lambda wd: True)
-        tracker = _tracker(*[(sym, f"S{i}") for i, sym in enumerate(syms)])
+        b = Broker(w, [_row(f"S{i}-1", f"S{i}", sym) for i, sym in enumerate(syms)], qty=dict.fromkeys(syms, 50),
+                   detail_dead=lambda wd: True, detail_cost=READ_DEAD_S)
+        tracker = _tracker(*[(sym, f"S{i}", f"S{i}-1") for i, sym in enumerate(syms)])
         hard = w.hard
         with Harness(w, b, tracker) as h:
             await tracker.time_exit_all()
-        # stated worst case: one 19 s book read in flight at the deadline; the 14:55:00 failsafe
-        # keeps 30 - 19 = 11 s
+        # stated worst case: one 19 s read in flight at the deadline; the 14:55:00 failsafe keeps 30 - 19 = 11 s
         assert w.now <= hard + timedelta(seconds=READ_DEAD_S)
         assert w.now <= w.at(14, 55, 0) - timedelta(seconds=11)
-        assert b.count("cancel") == 0 and b.count("send") == 0
+        assert b.count("send") == 0
+        assert b.count("detail") == b.count("cancel") <= n  # one read per own stop: no retries
         assert tracker.tracked_count == n
         for i in range(n):
-            assert len(h.skip_alerts(f"S{i}")) == 1
+            assert sum(f"strategy=S{i} " in m and "EOD " in m for m in h.logged) == 1
 
     async def test_several_healthy_strategies_at_14_52_are_all_closed(self):
         w = World(14, 52, 0)
         syms = ["PFC", "TCS", "INFY"]
         b = Broker(w, [_row(f"S{i}-1", f"S{i}", sym) for i, sym in enumerate(syms)],
                    qty=dict.fromkeys(syms, 50))
-        tracker = _tracker(*[(sym, f"S{i}") for i, sym in enumerate(syms)])
+        tracker = _tracker(*[(sym, f"S{i}", f"S{i}-1") for i, sym in enumerate(syms)])
         with Harness(w, b, tracker) as h:
             await tracker.time_exit_all()
         assert b.count("send") == 3
         assert b.working() == []
-        assert h.skip_alerts() == []
+        assert not any("EOD still open" in m or "EOD unverifiable" in m for m in h.logged)
 
 
 @pytest.mark.asyncio
@@ -527,8 +519,14 @@ class TestEverySiteIsBounded:
 @pytest.mark.asyncio
 class TestAlertWording:
     def _bad_words(self, alert):
-        for word in ("keeps its stop", "arm", "Exception", "HTTP", "status code"):
-            assert word not in alert.replace("alarm", "").replace("warm", ""), word
+        for word in ("keeps its stop", "Exception", "HTTP", "status code"):
+            assert word not in alert, word
+
+    def _eod(self, h, kind):
+        lines = [m for m in h.logged if m.startswith(f"EOD {kind}")]
+        assert len(lines) == 1, h.logged
+        self._bad_words(lines[0])
+        return lines[0]
 
     async def test_stop_still_working_and_position_open(self):
         w = World(14, 52, 50)
@@ -536,58 +534,55 @@ class TestAlertWording:
         tracker = _tracker(("PFC", STRAT))
         with Harness(w, b, tracker) as h:
             await tracker.time_exit_all()
-        (alert,) = h.skip_alerts(STRAT)
-        assert "still working" in alert and "open" in alert
-        assert "cancelled and" not in alert and "new stop" not in alert
-        self._bad_words(alert)
+        line = self._eod(h, "still open")
+        assert "SL1" in line and "not cancelled" in line and "trigger pending" in line
+        assert "new stop" not in line
         assert h.place.await_count == 0  # never a second stop while one works
         assert tracker.find_position("PFC", STRAT).sl_order_id == "SL1"
-        assert b.count("send") == 0
+        assert b.count("send") == 0 and b.count("cancel") == 1
 
-    async def test_stop_cancelled_and_placed_again(self):
+    async def test_stop_cancelled_but_unreadable_is_not_placed_again(self):
+        # INVERT of "stop cancelled and placed again": no restoration; the unreadable state is reported
         w = World(14, 52, 50)
-        b = Broker(w, [_row("SL1")], qty=50, dead=lambda wd: 0 <= b.since_cancel() < 62)
+        b = Broker(w, [_row("SL1")], qty=50, detail_dead=lambda wd: b.since_cancel() >= 0)
         tracker = _tracker(("PFC", STRAT))
         with Harness(w, b, tracker) as h:
             await tracker.time_exit_all()
-        (alert,) = h.skip_alerts(STRAT)
-        assert "cancelled" in alert and "new stop" in alert
-        assert "still working" not in alert
-        self._bad_words(alert)
+        line = self._eod(h, "unverifiable")
+        assert "SL1" in line and "unreadable" in line
+        assert "new stop" not in line
+        assert h.place.await_count == 0
+        assert b.count("send") == 0
 
-    async def test_stop_cancelled_and_position_closed_places_no_stop(self):
+    async def test_stop_cancelled_and_position_flat_places_no_stop(self):
         w = World(14, 52, 50)
-        b = Broker(w, [_row("SL1")], qty=0, cancel_cost=55.0)  # flat; the close gate then fails
+        b = Broker(w, [_row("SL1")], qty=0, cancel_cost=55.0)  # flat position
         tracker = _tracker(("PFC", STRAT))
         with Harness(w, b, tracker) as h:
             await tracker.time_exit_all()
             await _poll_retry(tracker, b)
-        (alert,) = h.skip_alerts(STRAT)
-        assert "closed" in alert and "cancelled" in alert
-        assert "new stop" not in alert
-        self._bad_words(alert)
+        assert not any("new stop" in m for m in h.logged)
         assert h.place.await_count == 0  # never a stop for a flat position
         assert b.count("send") == 0
 
-    async def test_stop_could_not_be_confirmed(self):
+    async def test_stop_state_could_not_be_confirmed(self):
         w = World(14, 52, 50)
-        b = Broker(w, [_row("SL1")], qty=50, dead=lambda wd: b.since_cancel() >= 0)
+        b = Broker(w, [_row("SL1")], qty=50, detail_dead=lambda wd: b.since_cancel() >= 0)
         tracker = _tracker(("PFC", STRAT))
         with Harness(w, b, tracker) as h:
             await tracker.time_exit_all()
-        (alert,) = h.skip_alerts(STRAT)
-        assert "could not be confirmed" in alert
-        self._bad_words(alert)
-        assert h.place.await_count == 0  # unreadable book: no stop is placed blind
+        line = self._eod(h, "unverifiable")
+        assert "SL1" in line
+        assert h.place.await_count == 0  # unreadable stop: no stop is placed blind
         assert tracker.find_position("PFC", STRAT).sl_order_id == "SL1"
 
-    async def test_one_alert_per_strategy_per_pass_with_two_strategies(self):
+    async def test_one_report_per_strategy_per_pass_with_two_strategies(self):
         w = World(14, 54, 31)
         b = Broker(w, [], qty=50)
         tracker = _tracker(("PFC", "A"), ("TCS", "B"))
         with Harness(w, b, tracker) as h:
             await tracker.time_exit_all()
-        assert len(h.skip_alerts()) == 2
+        assert sum("no time left before the deadline" in m for m in h.logged) == 2
 
 
 # ---------------------------------------------------------------------------------------------
@@ -603,22 +598,24 @@ class TestHealthyPathUnchanged:
         rows = [_row("A-STOP", "A", "PFC"), _row("A-TP", "A", "PFC", status="open", pricetype="LIMIT"),
                 _row("B-STOP", "B", "TCS")]
         b = Broker(w, rows, qty={"PFC": 50, "TCS": 50})
-        tracker = _tracker(("PFC", "A"), ("TCS", "B"))
+        tracker = _tracker(("PFC", "A", "A-STOP"), ("TCS", "B", "B-STOP"))
         with Harness(w, b, tracker) as h:
             await tracker.time_exit_all()
         seq = [(k, d if k != "orderbook" else None) for k, d in b.log]
         assert seq == EXPECTED_HEALTHY_SEQUENCE
-        assert h.sleeps == [3]
+        assert h.sleeps == []  # no confirmation wait any more (was [3])
         assert h.sends == [("PFC", 50), ("TCS", 50)]
-        assert h.skip_alerts() == []
+        assert b.working() == ["A-TP"]  # only the legs' own stops were cancelled; the target order is untouched
+        assert not any("EOD still open" in m or "EOD unverifiable" in m for m in h.logged)
 
 
 EXPECTED_HEALTHY_SEQUENCE: list = [
-    ("orderbook", None), ("cancel", "A-STOP"), ("cancel", "A-TP"), ("orderbook", None),
-    ("net", "PFC"), ("send", "PFC"),
-    ("orderbook", None), ("cancel", "B-STOP"), ("orderbook", None),
-    ("net", "TCS"), ("send", "TCS"),
-    ("orderbook", None), ("positionbook", None), ("orderbook", None),
+    # per leg: cancel its OWN stop, read that stop once, net position, ONE MARKET exit; no order-book
+    # read before the exits (was: orderbook, cancels, orderbook, wait). Then the one final positionbook
+    # read, the working-stops count (orderbook), and the booking reads (positionbook, orderbook).
+    ("cancel", "A-STOP"), ("detail", "A-STOP"), ("net", "PFC"), ("send", "PFC"),
+    ("cancel", "B-STOP"), ("detail", "B-STOP"), ("net", "TCS"), ("send", "TCS"),
+    ("positionbook", None), ("orderbook", None), ("positionbook", None), ("orderbook", None),
 ]
 
 

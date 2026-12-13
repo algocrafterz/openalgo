@@ -13,6 +13,7 @@ from signal_engine import db, order_reconcile
 from signal_engine.api_client import (
     cancel_order,
     fetch_net_position,
+    fetch_order_detail,
     fetch_order_fill_price,
     fetch_order_status,
     fetch_orderbook,
@@ -546,6 +547,17 @@ class PositionTracker:
         self._square_off_orders: dict[str, str] = {}
         # When the last time-exit pass began: the lower bound for finding its late fills (BUG-034).
         self._time_exit_started: datetime | None = None
+        # EOD pass state (per group, reset by time_exit_all): legs whose exit was attempted and
+        # legs left without an exit, with the outcome and the evidence; plus the day totals.
+        self._eod_time: str = ""
+        self._eod_attempt_keys: set = set()
+        self._eod_nothing_to_exit: set = set()
+        self._eod_in_pass: bool = False
+        self._eod_catch_up: bool = False  # set by the scheduler for a pass run after a (re)start
+        self._eod_prior: dict = {}  # leg key -> (outcome, evidence): no exit sent, see the catch-up scan
+        self._eod_blocked: dict = {}
+        self._eod_outcomes: dict = {}
+        self._eod_day: dict = {}
         self._last_stop_audit: float | None = None  # time.monotonic() of the last twin-stop audit
         self._shared_stop_checked: dict[str, float] = {}
         # Day summary counters (reset at midnight via TimeExitScheduler)
@@ -2727,7 +2739,9 @@ class PositionTracker:
                 f"{age.total_seconds() / 60:.0f}min: {sl_result.message}"
             )
 
-    async def time_exit_all(self) -> None:
+    async def time_exit_all(
+        self, only: set[str] | None = None, exclude: set[str] | None = None, final: bool = True
+    ) -> None:
         """Force-close MIS positions and cancel their pending bracket orders.
 
         Called by the TimeExitScheduler at the configured time (e.g., 15:00 IST).
@@ -2736,14 +2750,22 @@ class PositionTracker:
         (it may stay open overnight); a leg the sender would refuse (BSE, NRML, malformed) is
         also kept, with a CRITICAL log, because nothing could close it.
         Uses strategy-level close/cancel APIs for reliability.
+
+        `only` / `exclude` scope the pass to one EOD-time group (strategies with that time, or all
+        strategies except those with their own time). `final` is False for every group but the
+        last: the day summary and the counter reset then run once, after the final group.
         """
         from signal_engine.config import settings as _settings
 
+        def _in_scope(p) -> bool:
+            return (only is None or p.strategy in only) and (not exclude or p.strategy not in exclude)
+
+        scoped = {k: v for k, v in self._positions.items() if _in_scope(v)}
         # Split MIS end-of-day legs from kept legs (one predicate, is_mis_eod_leg, used here, in
         # _close_strategy and in _working_orders).
-        mis_positions = {k: v for k, v in self._positions.items() if is_mis_eod_leg(v.exchange, v.product)}
+        mis_positions = {k: v for k, v in scoped.items() if is_mis_eod_leg(v.exchange, v.product)}
 
-        for key, kept in self._positions.items():
+        for key, kept in scoped.items():
             if key in mis_positions:
                 continue
             if route_refusal(kept.exchange, kept.product) is None:
@@ -2767,11 +2789,27 @@ class PositionTracker:
                     "close it by hand"
                 )
 
-        if not mis_positions:
+        eligible, unresolved = self._eod_split(mis_positions)
+        self._eod_day = getattr(self, "_eod_day", {})
+        self._eod_time = getattr(self, "_eod_time", "")
+        self._eod_attempt_keys = set()
+        self._eod_nothing_to_exit = set()
+        catch_up = getattr(self, "_eod_catch_up", False)
+        self._eod_catch_up = False  # one pass only
+        self._eod_prior = {}
+        self._eod_blocked = {}
+        self._eod_outcomes = {}
+        group_strategies = sorted({p.strategy for p in scoped.values()})
+
+        if not eligible:
             logger.info("Time exit: no MIS positions to close")
-            await self.send_day_summary()
-            self._reset_day_counters()
+            self._eod_group_summary(group_strategies, eligible, unresolved, {})
+            if final:
+                self._eod_day_summary()
+                await self.send_day_summary()
+                self._reset_day_counters()
             return
+        mis_positions = eligible
 
         # Whole seconds: broker order timestamps carry no sub-second part, so keeping one here
         # would make an order stamped in the same second look older than the square-off.
@@ -2795,25 +2833,20 @@ class PositionTracker:
         self._cancel_accepted = {}
         self._deadline_unclosed = set()
         self._skip_alerted = set()
+        stops_left: int | str = "unavailable"
         try:
-            uncancelled, skipped = await self._square_off_strategies(mis_positions)
-            still_open = await self._verify_positions_closed(mis_positions, skipped)
-            # A skipped strategy was not closed: the sweep below would cancel the order that may
-            # still protect it, and a booked close would claim one that never happened. It stays
-            # tracked, so the poll books the stop or the broker square-off.
-            closed = {k: p for k, p in mis_positions.items() if p.strategy not in skipped}
+            # Own stop only, zero-fill gate, one exit attempt per leg; then ONE final position read.
+            if catch_up:
+                await self._eod_catch_up_scan(mis_positions)
+            await self._square_off_strategies(mis_positions)
+            still_open = await self._verify_positions_closed(mis_positions, set())
+            stops_left = await self._eod_working_stops(mis_positions)
+            closed = dict(mis_positions)
             if closed and self._past_hard_deadline():
                 # The reads below would begin after the deadline. The closes stay tracked and the
                 # poll books them from the position book.
                 logger.warning("Time exit: hard deadline reached, booking left to the position poll")
             elif closed:
-                # A leg whose exit order result is unknown may still fill: the sweep never lists or
-                # cancels that leg's orders (its strategy and symbol), so the exit order stays. The
-                # strategy's other legs are still swept and confirmed.
-                held = {(p.strategy, p.symbol.upper()) for p in closed.values() if self._exit_uncertain(p)}
-                sweep = {k: p for k, p in closed.items() if (p.strategy, p.symbol.upper()) not in held}
-                if sweep:
-                    await self._confirm_orders_cancelled(sweep, uncancelled - skipped, held)
                 await self._book_time_exit_trades(closed, _settings, started, still_open)
         finally:
             self._time_exit_active = False
@@ -2821,50 +2854,292 @@ class PositionTracker:
             self._time_exit_hard_deadline = None
             self._cancel_sent = {}
             self._cancel_accepted = {}
+        self._eod_group_summary(group_strategies, eligible, unresolved, {"stops": stops_left})
 
         # Send day summary after MIS positions are closed (deduped — may have already fired)
-        await self.send_day_summary()
-        self._reset_day_counters()
+        if final:
+            self._eod_day_summary()
+            await self.send_day_summary()
+            self._reset_day_counters()
+
+    # ----- EOD pass (frozen design, decisions log sections 11-12) -------------------------------
+
+    def _eod_split(self, mis_positions: dict) -> tuple[dict, dict]:
+        """(eligible legs, unresolved legs). Unresolved exposure is never closed, only reported:
+        a leg whose (symbol, exchange) is in the unresolved registry (startup / manual / kept
+        unknown-fill entries) or that sits under a held late entry."""
+        holds = order_reconcile.entry_holds()
+        eligible: dict = {}
+        unresolved: dict = {}
+        for key, pos in mis_positions.items():
+            ident = unresolved_identity_key(pos.symbol, pos.exchange)
+            reason = ""
+            if ident in UNRESOLVED_BROKER_IDENTITIES:
+                reason = "the (exchange, symbol) is in the unresolved broker-identity registry"
+            elif any(
+                h.symbol.upper() == pos.symbol.upper() and (h.strategy == pos.strategy or (h.exchange or "").upper() == ident[1])
+                for h in holds
+            ):
+                reason = "a late entry hold is unresolved on this symbol"
+            if reason:
+                unresolved[key] = pos
+                logger.critical(
+                    f"EOD unresolved exposure: strategy={pos.strategy} symbol={pos.symbol} "
+                    f"quantity={pos.quantity}: {reason}; NOT closed, no order cancelled or sent; "
+                    "reconcile by hand"
+                )
+            else:
+                eligible[key] = pos
+        return eligible, unresolved
+
+    def _eod_block(self, key: str, pos, outcome: str, evidence: str) -> None:
+        """A leg for which no exit is sent: still open or unverifiable, CRITICAL with the evidence."""
+        self._eod_blocked[key] = (outcome, evidence)
+        logger.critical(
+            f"EOD {outcome}: strategy={pos.strategy} symbol={pos.symbol} quantity={pos.quantity}: "
+            f"no exit sent; {evidence}"
+        )
+
+    async def _eod_gate_stop(self, key: str, pos) -> bool:
+        """Cancel the leg's OWN stop id, read its state once; True only for a CANCELLED stop with
+        zero filled quantity (the one case that permits the MARKET exit)."""
+        strategy, sl_id = pos.strategy, pos.sl_order_id
+        self._cancel_sent.setdefault(strategy, {})[sl_id] = {"orderid": sl_id}
+        try:
+            if await cancel_order(sl_id, strategy):
+                self._cancel_accepted.setdefault(strategy, {})[sl_id] = {"orderid": sl_id}
+        except Exception:
+            logger.exception(f"Time exit: cancel_order raised for stop {sl_id}")
+        detail = await fetch_order_detail(sl_id, strategy) if self._can_begin(_API_CALL_WORST_S, strategy) else None
+        if detail is None:
+            self._eod_block(key, pos, "unverifiable", f"stop {sl_id} state unreadable after the cancel")
+            return False
+        status = str(detail.get("order_status") or detail.get("orderstatus") or "").strip().lower()
+        filled = order_reconcile.read_filled_quantity(detail)
+        if status in ("cancelled", "canceled", "cancel", "rejected", "expired"):
+            if filled is None:  # a missing key is unreadable, never zero
+                self._eod_block(key, pos, "unverifiable", f"stop {sl_id} {status} but filled quantity unreadable")
+                return False
+            if filled:
+                self._eod_block(key, pos, "still open", f"stop {sl_id} {status} with filled quantity {filled}")
+                return False
+            return True
+        if not status:
+            self._eod_block(key, pos, "unverifiable", f"stop {sl_id} status unreadable")
+            return False
+        if status in ("complete", "completed", "filled"):
+            self._eod_block(key, pos, "still open", f"stop {sl_id} is {status} (filled quantity {filled})")
+        elif "partial" in status or filled:
+            self._eod_block(key, pos, "still open", f"stop {sl_id} partly filled (status {status}, filled {filled})")
+        else:
+            self._eod_block(key, pos, "still open", f"stop {sl_id} not cancelled: status {status}")
+        return False
+
+    async def _eod_catch_up_scan(self, legs: dict) -> None:
+        """Restart catch-up only: the in-memory record of an earlier pass is gone, so look for
+        this leg's earlier exit attempt in the broker order book (today's orders only): a MARKET
+        order on the exit side for the same symbol and strategy, in any state. Such a leg is
+        reported "still open", no exit (the frozen design allows no retry). An unreadable book
+        cannot rule an earlier attempt out, so every leg is "unverifiable", no exit. One read."""
+        book = await fetch_orderbook() if self._can_begin(_ORDERBOOK_READ_WORST_S, hard_only=True) else None
+        for key, pos in legs.items():
+            if not isinstance(book, list):
+                self._eod_prior[key] = (
+                    "unverifiable",
+                    "restart catch-up: the order book was unreadable, an earlier exit attempt today "
+                    "cannot be ruled out; no retry (frozen design)",
+                )
+                continue
+            action = "SELL" if pos.direction == Direction.LONG else "BUY"
+            for o in book:
+                if not isinstance(o, dict):
+                    continue
+                if (
+                    str(o.get("symbol") or "").upper() == pos.symbol.upper()
+                    and str(o.get("strategy") or pos.strategy) == pos.strategy
+                    and str(o.get("action") or "").upper() == action
+                    and str(o.get("pricetype") or "").upper() == "MARKET"
+                ):
+                    oid = str(o.get("orderid") or o.get("order_id") or "?")
+                    st = str(o.get("order_status") or o.get("status") or "?")
+                    self._eod_prior[key] = (
+                        "still open",
+                        f"exit already attempted earlier today (order {oid}, status {st}); "
+                        "no retry (frozen design)",
+                    )
+                    break
 
     async def _square_off_strategies(self, mis_positions: dict) -> tuple[set[str], set[str]]:
-        """Cancel pending orders, confirm the cancel from the order book, then close, per strategy.
+        """Per eligible leg: cancel its own stop, gate on a cancelled zero-fill stop, send ONE
+        MARKET exit. No order-book cancel-all, no retry, no replacement, no stop restore.
 
-        Returns (strategies whose cancel API did not acknowledge, strategies NOT closed). The close
-        is position-based (it reads each live net quantity), so it never over-closes. It goes out
-        only once the order book shows no working order of the strategy: a stop still working
-        beside the close can fire afterwards and open a reversed position.
+        Returns (set(), set()) for compatibility; per-leg results are in _eod_attempt_keys and
+        _eod_blocked and are classified by _verify_positions_closed.
         """
-        uncancelled: set[str] = set()
-        skipped: set[str] = set()
-        for strategy in sorted({pos.strategy for pos in mis_positions.values()}):
-            # Cancel all pending orders first (SL-M + TP LIMIT legs); one retry before the close
-            symbols = {p.symbol for p in mis_positions.values() if p.strategy == strategy}
-            if not self._can_begin(_ORDERBOOK_READ_WORST_S, strategy):
-                # Budget gone (a dead order book, or the 14:54:30 cut-off): no read, no cancel,
-                # no close. Nothing was sent for this strategy; the 14:55 square-off handles it.
-                await self._skip_time_exit(strategy, symbols, _BUDGET_DETAIL)
-                skipped.add(strategy)
+        for key, pos in sorted(mis_positions.items()):
+            strategy = pos.strategy
+            if key in self._eod_prior:
+                outcome, evidence = self._eod_prior[key]
+                self._eod_block(key, pos, outcome, evidence)
                 continue
-            # By order id, this strategy's own working orders only: the broker-wide cancel-all
-            # also cancelled other strategies' stops and exits (BUG-019, 2026-11-23).
-            logger.info(f"Time exit: cancelling pending orders for strategy={strategy}")
-            complete, _, book, working_n = await self._cancel_strategy_pass(strategy, symbols)
-            if not complete and book is None:
-                # Unreadable book: the confirmation loop below reads it again, with its own
-                # retries, so a second read here would only repeat the same wait.
-                uncancelled.add(strategy)
-            elif not complete and self._can_begin(_ORDERBOOK_READ_WORST_S, strategy):
-                logger.warning(f"Time exit: cancel failed for strategy={strategy}, retrying once")
-                complete, _, book, working_n = await self._cancel_strategy_pass(strategy, symbols)
-                if not complete:
-                    uncancelled.add(strategy)
-            elif not complete:
-                uncancelled.add(strategy)
-            # A readable book with no working order of the strategy already is the confirmation.
-            clean_book = book if complete and working_n == 0 else None
-            if not await self._close_after_confirmed_cancel(strategy, symbols, first_book=clean_book):
-                skipped.add(strategy)
-        return uncancelled, skipped
+            if not self._can_begin(_CANCEL_CALL_WORST_S + _API_CALL_WORST_S + _CLOSE_BEGIN_MIN_S, strategy):
+                self._eod_block(key, pos, "still open", "no time left before the deadline")
+                continue
+            if pos.sl_order_id and not await self._eod_gate_stop(key, pos):
+                continue
+            logger.info(f"Time exit: closing {key} (one MARKET exit, no retry)")
+            self._eod_in_pass = True
+            try:
+                await self._close_strategy(strategy, {pos.symbol}, only_key=key)
+            finally:
+                self._eod_in_pass = False
+            if key not in self._eod_attempt_keys and key not in self._eod_nothing_to_exit:
+                self._eod_block(key, pos, "still open", "the exit could not be sent")
+        return set(), set()
+
+    async def _verify_positions_closed(self, mis_positions: dict, skipped: set[str]) -> set:
+        """ONE positionbook read for the group, then classify every leg. No retry, no re-send.
+
+        Outcomes: closed (flat/absent row after a successful read), partially closed (remaining
+        smaller than before), still open (unchanged, no exit sent, or reversed), unverifiable
+        (read failed/malformed, row unreadable, or the stop state was unreadable). A shared row
+        (another tracked leg on the same symbol and product) is never read as closed unless flat.
+        Returns the keys that are not closed.
+        """
+        book = await fetch_positionbook() if self._can_begin(_API_CALL_WORST_S, hard_only=True) else None
+        outcomes: dict = {}
+        if not isinstance(book, list) or any(not isinstance(r, dict) for r in book):
+            for key, pos in mis_positions.items():
+                outcomes[key] = ("unverifiable", "positionbook unreadable or malformed")
+                logger.critical(
+                    f"EOD unverifiable: strategy={pos.strategy} symbol={pos.symbol} quantity={pos.quantity}: "
+                    "final positionbook read failed or was malformed; not treated as flat"
+                )
+            self._eod_outcomes = outcomes
+            return set(mis_positions)
+        for key, pos in mis_positions.items():
+            ident = (pos.exchange, pos.symbol.upper(), pos.product)
+            rows = [
+                r for r in book
+                if isinstance(r, dict)
+                and (str(r.get("exchange") or ""), str(r.get("symbol") or "").upper(), str(r.get("product") or "")) == ident
+            ]
+            qty: int | None = 0
+            if len(rows) > 1:
+                qty = None
+            elif rows:
+                try:
+                    raw = rows[0].get("quantity")
+                    qty = None if raw is None or isinstance(raw, bool) else int(float(str(raw).strip()))
+                except (TypeError, ValueError):
+                    qty = None
+            shared = any(
+                k != key and (p.exchange, p.symbol.upper(), p.product) == ident for k, p in self._positions.items()
+            )
+            blocked = self._eod_blocked.get(key)
+            if qty is None:
+                outcomes[key] = ("unverifiable", "broker row unreadable or ambiguous")
+            elif qty == 0 and blocked:
+                # A blocked leg is never closed because its symbol row looks flat (its own stop
+                # filled or is unreadable, kept entry, ...): it keeps its block outcome.
+                outcomes[key] = blocked
+            elif qty == 0:
+                outcomes[key] = ("closed", "broker row flat or absent")
+            else:
+                signed_leg = 1 if pos.direction == Direction.LONG else -1
+                if qty * signed_leg < 0 and not shared:
+                    outcomes[key] = ("still open", "UNEXPECTED OPPOSITE POSITION / REVERSAL")
+                    logger.critical(
+                        f"EOD UNEXPECTED OPPOSITE POSITION / REVERSAL: strategy={pos.strategy} "
+                        f"symbol={pos.symbol} tracked={pos.direction.value} {pos.quantity}, broker net {qty}"
+                    )
+                elif shared:
+                    outcomes[key] = ("still open", f"shared symbol: broker net {qty} not attributable; not closed")
+                elif abs(qty) < pos.quantity:
+                    outcomes[key] = ("partial", f"remaining {abs(qty)} of {pos.quantity}")
+                elif blocked and blocked[0] == "unverifiable":
+                    outcomes[key] = blocked
+                else:
+                    outcomes[key] = ("still open", f"broker still holds {qty}")
+            if outcomes[key][0] in ("partial", "still open") and not (blocked or outcomes[key][1].startswith("UNEXPECTED")):
+                logger.critical(
+                    f"EOD {outcomes[key][0]}: strategy={pos.strategy} symbol={pos.symbol} "
+                    f"quantity={pos.quantity}: {outcomes[key][1]}"
+                )
+            elif outcomes[key][0] == "unverifiable" and not blocked:
+                logger.critical(
+                    f"EOD unverifiable: strategy={pos.strategy} symbol={pos.symbol} "
+                    f"quantity={pos.quantity}: {outcomes[key][1]}"
+                )
+        self._eod_outcomes = outcomes
+        return {k for k, (o, _) in outcomes.items() if o != "closed"}
+
+    async def _eod_working_stops(self, mis_positions: dict):
+        """Working stop orders of the group's strategies still on the order book: an integer, or
+        'unavailable' when the book cannot be read (never 0 for unknown)."""
+        if not self._can_begin(_ORDERBOOK_READ_WORST_S, hard_only=True):
+            return "unavailable"
+        book = await fetch_orderbook()
+        if not isinstance(book, list):
+            return "unavailable"
+        strategies = {p.strategy for p in mis_positions.values()}
+        ids = {p.sl_order_id for p in mis_positions.values() if p.sl_order_id}
+        count = 0
+        for o in book:
+            if not isinstance(o, dict):
+                continue
+            status = str(o.get("order_status") or o.get("status") or "").lower()
+            if status not in _WORKING_ORDER_STATUSES:
+                continue
+            oid = str(o.get("orderid") or o.get("order_id") or "")
+            kind = str(o.get("pricetype") or o.get("price_type") or "").upper()
+            if oid in ids or (kind in ("SL", "SL-M") and str(o.get("strategy") or "").strip() in strategies):
+                count += 1
+        return count
+
+    def _eod_group_summary(self, strategies: list, eligible: dict, unresolved: dict, extra: dict) -> None:
+        """One parseable key=value INFO line per pass group; adds to the day totals."""
+        from signal_engine.config import settings as _settings
+
+        counts = {"closed": 0, "partial": 0, "still open": 0, "unverifiable": 0}
+        for o, _ in self._eod_outcomes.values():
+            counts[o] += 1
+        stops = extra.get("stops", 0 if not eligible else "unavailable")
+        label = self._eod_time or f"{_settings.time_exit_hour:02d}:{_settings.time_exit_minute:02d}"
+        fields = {
+            "eod_time": label,
+            "strategies": ",".join(strategies) or "-",
+            "eligible": len(eligible),
+            "exit_attempts": len(self._eod_attempt_keys),
+            "closed": counts["closed"],
+            "partial": counts["partial"],
+            "still_open": counts["still open"],
+            "unverifiable": counts["unverifiable"],
+            "unresolved_exposure": len(unresolved),
+            "working_stops_remaining": stops,
+            "account_wide_ops": 0,
+        }
+        logger.info("EOD GROUP SUMMARY " + " ".join(f"{k}={v}" for k, v in fields.items()))
+        day = self._eod_day
+        for k in ("eligible", "exit_attempts", "closed", "partial", "still_open", "unverifiable", "unresolved_exposure"):
+            day[k] = day.get(k, 0) + fields[k]
+        day.setdefault("times", []).append(label)
+        day.setdefault("strategies", set()).update(s for s in strategies)
+        day["stops"] = "unavailable" if "unavailable" in (day.get("stops"), stops) else day.get("stops", 0) + stops
+
+    def _eod_day_summary(self) -> None:
+        """One day summary line after the final group; clears the EOD day totals."""
+        d = self._eod_day
+        logger.info(
+            "EOD DAY SUMMARY "
+            + f"eod_time={','.join(d.get('times', [])) or '-'} strategies={','.join(sorted(d.get('strategies', ()))) or '-'} "
+            + " ".join(
+                f"{k}={d.get(k, 0)}"
+                for k in ("eligible", "exit_attempts", "closed", "partial", "still_open", "unverifiable", "unresolved_exposure")
+            )
+            + f" working_stops_remaining={d.get('stops', 0)} account_wide_ops=0"
+        )
+        self._eod_day = {}
 
     def _time_exit_budget_exhausted(self) -> bool:
         """True once the running time-exit pass has used its time budget."""
@@ -2918,6 +3193,7 @@ class PositionTracker:
                 return False
         return True
 
+    # unused by the EOD pass (frozen design); kept for existing tests; remove with them
     async def _cancel_strategy_orders(self, strategy: str, symbols: set[str]) -> tuple[bool, list[str]]:
         """Cancel `strategy`'s working orders by order id. Never a broker-wide cancel-all.
 
@@ -2928,6 +3204,7 @@ class PositionTracker:
         complete, filled, _, _ = await self._cancel_strategy_pass(strategy, symbols)
         return complete, filled
 
+    # unused by the EOD pass (frozen design); kept for existing tests; remove with them
     async def _cancel_strategy_pass(
         self, strategy: str, symbols: set[str]
     ) -> tuple[bool, list[str], list | None, int]:
@@ -2943,6 +3220,7 @@ class PositionTracker:
         complete, filled = await self._cancel_working_by_id(working, {strategy})
         return complete, filled, book, len(working)
 
+    # unused by the EOD pass (frozen design); kept for existing tests; remove with them
     async def _cancel_working_by_id(self, working: list[dict], strategies: set[str]) -> tuple[bool, list[str]]:
         """Cancel each working order by id and keep going whatever one cancel returns.
 
@@ -2999,6 +3277,7 @@ class PositionTracker:
             complete = False
         return complete, filled
 
+    # unused by the EOD pass (frozen design); kept for existing tests; remove with them
     async def _close_after_confirmed_cancel(
         self, strategy: str, symbols: set[str], first_book: list | None = None
     ) -> bool:
@@ -3024,6 +3303,7 @@ class PositionTracker:
             return False
         return True
 
+    # unused by the EOD pass (frozen design); kept for existing tests; remove with them
     async def _skip_time_exit(self, strategy: str, symbols: set[str], detail: str) -> None:
         """Alert, once per strategy per pass, that a strategy was not closed, and say what is true.
 
@@ -3067,6 +3347,7 @@ class PositionTracker:
             body = await self._left_open_state(strategy, symbols)
         logger.error(f"{head} {body}")
 
+    # unused by the EOD pass (frozen design); kept for existing tests; remove with them
     async def _left_open_state(self, strategy: str, symbols: set[str]) -> str:
         """Read the strategy's stop status and own position and describe them for the trader.
 
@@ -3136,6 +3417,7 @@ class PositionTracker:
                 return status in ("complete", "completed")
         return False
 
+    # unused by the EOD pass (frozen design); kept for existing tests; remove with them
     async def _describe_left_open(self, pos, symbol: str, working: list, sent: dict, own) -> str:
         """One symbol's sentence. `own` is this strategy's signed broker quantity (None = unread).
 
@@ -3195,6 +3477,7 @@ class PositionTracker:
             )
         return await self._restore_stop(pos, symbol, min(pos.quantity, held))
 
+    # unused by the EOD pass (frozen design); kept for existing tests; remove with them
     async def _restore_stop(self, pos, symbol: str, qty: int) -> str:
         """Put back the stop this pass cancelled, for the strategy's OWN open quantity.
 
@@ -3288,7 +3571,7 @@ class PositionTracker:
         kind = str(row.get("pricetype") or row.get("price_type") or "").upper()
         return bool(pos.sl_order_id and oid == pos.sl_order_id) or kind in ("SL", "SL-M")
 
-    async def _close_strategy(self, strategy: str, symbols: set[str]) -> None:
+    async def _close_strategy(self, strategy: str, symbols: set[str], only_key: str | None = None) -> None:
         """Close `strategy`'s own tracked MIS legs on `symbols`, one MARKET order per leg.
 
         Not OpenAlgo /closeposition: that closes every open position in the account whatever
@@ -3300,6 +3583,8 @@ class PositionTracker:
 
         for key, pos in list(self._positions.items()):
             if pos.strategy != strategy or pos.symbol not in symbols:
+                continue
+            if only_key is not None and key != only_key:
                 continue
             if not is_mis_eod_leg(pos.exchange, pos.product):
                 # A kept leg (CNC, or one the sender would refuse). Already logged once by
@@ -3349,6 +3634,15 @@ class PositionTracker:
                     f"Time exit: {key} - already closed by its own exit order {held_id}; "
                     "nothing more to close"
                 )
+                self._eod_nothing_to_exit.add(key)
+                return
+            if key in self._eod_nothing_to_exit and self._eod_in_pass:
+                # The broker net position is already flat: nothing to exit. Not a fault; the final
+                # read classifies the leg (closed when the row is flat).
+                logger.info(
+                    f"Time exit: {key} - already flat at the broker (tracked {pos.quantity}); "
+                    "no exit sent"
+                )
                 return
             logger.critical(
                 f"Time exit: {key} - the broker position leaves nothing for this leg to "
@@ -3364,16 +3658,20 @@ class PositionTracker:
             strategy_tag=pos.strategy,
             direction=pos.direction,
         )
-        from signal_engine.main import DEADLINE_NOT_SENT, _exit_time_left
+        from signal_engine.main import DEADLINE_NOT_SENT, _exit_single_attempt, _exit_time_left
 
         token = _exit_time_left.set(lambda: self._work_left(strategy))
+        once = _exit_single_attempt.set(True)  # one send attempt per leg, never resent
+        self._eod_attempt_keys.add(key)
         try:
             result = await send_exit(order, pos)
         finally:
+            _exit_single_attempt.reset(once)
             _exit_time_left.reset(token)
         if result.status == OrderStatus.SUCCESS:
             self._square_off_orders[key] = result.order_id
         elif result.message == DEADLINE_NOT_SENT:
+            self._eod_attempt_keys.discard(key)  # nothing was sent
             logger.warning(f"Time exit: {key} - the close could not begin before the deadline")
             self._deadline_unclosed.add(strategy)
         else:
@@ -3422,6 +3720,8 @@ class PositionTracker:
             return pos.quantity
         book = None
         others = 0
+        if net == 0:
+            self._eod_nothing_to_exit.add(key)  # readable and exactly flat: nothing to exit
         for k, p in self._positions.items():
             if (
                 k == key
@@ -3527,6 +3827,7 @@ class PositionTracker:
                 working.append(o)
         return working
 
+    # unused by the EOD pass (frozen design); kept for existing tests; remove with them
     async def _confirm_orders_cancelled(
         self, mis_positions: dict, uncancelled: set[str], held: frozenset = frozenset()
     ) -> None:
@@ -3551,6 +3852,7 @@ class PositionTracker:
             "check the order book now"
         )
 
+    # unused by the EOD pass (frozen design); kept for existing tests; remove with them
     async def _clear_working_orders(
         self, strategies: set[str], symbols: set[str], first_book: list | None = None,
         held: frozenset = frozenset(),
@@ -3609,102 +3911,6 @@ class PositionTracker:
             for o in working
         )
 
-    async def _verify_positions_closed(self, mis_positions: dict, skipped: set[str]) -> set:
-        """Confirm the broker actually closed everything; retry cancel+close if not.
-
-        Returns the keys of positions the broker still holds after the last attempt, including
-        every position of a skipped strategy. A re-close also waits for a confirmed cancel; a
-        strategy that fails it is added to `skipped` and not closed.
-
-        A position whose quantity cannot be read is not retried and does not block cleanup, as
-        before, but it is reported: an unread position is not a confirmed close. The reading is
-        fetch_net_position's None, not -1, because -1 is also a one-share short.
-        """
-        _MAX_CLOSE_ATTEMPTS = 3
-        _VERIFY_WAIT = 3  # seconds per attempt
-        left_open = {k for k, p in mis_positions.items() if p.strategy in skipped}
-        pending = [(k, p) for k, p in mis_positions.items() if p.strategy not in skipped]
-        if not pending:
-            return left_open
-        # A leg whose exit order was sent and whose result is unknown (held) may still fill: it is
-        # read, but never cancelled or closed again here, and it is reported once per strategy.
-        held_open: set[str] = set()
-
-        for attempt in range(1, _MAX_CLOSE_ATTEMPTS + 1):
-            pending_strategies = {pos.strategy for _, pos in pending}
-            left = self._work_left(pending_strategies)
-            if left <= 0:
-                return await self._unverified_at_deadline(left_open | held_open, pending, [])
-            await asyncio.sleep(min(_VERIFY_WAIT, left))  # a wait never runs past the deadline
-            still_open = []
-            unread = []
-            out_of_time = []
-            for k, pos in pending:
-                if self._can_begin(_FILL_READ_WORST_S, pos.strategy) and await self._square_off_filled(
-                    k, pos
-                ):
-                    continue
-                if not self._can_begin(_API_CALL_WORST_S, pos.strategy):
-                    out_of_time.append((k, pos))
-                    continue
-                qty = await fetch_net_position(
-                    pos.symbol, pos.strategy, pos.exchange or "NSE", pos.product
-                )
-                if qty is None:
-                    unread.append(pos)
-                elif qty != 0:
-                    still_open.append((k, pos))
-            held_now = [(k, p) for k, p in still_open if self._exit_uncertain(p)]
-            if held_now:
-                held_open |= {k for k, _ in held_now}
-                still_open = [(k, p) for k, p in still_open if k not in held_open]
-                await self._alert_held_exits(held_now)
-            if out_of_time:
-                if unread:
-                    await self._report_unverified_close(unread)
-                return await self._unverified_at_deadline(left_open | held_open, still_open, out_of_time)
-
-            if unread:
-                await self._report_unverified_close(unread)
-
-            if not still_open:
-                logger.info(
-                    f"Time exit: {len(pending)} position(s) confirmed closed at broker "
-                    f"(attempt {attempt})"
-                )
-                return left_open | held_open
-
-            pending = still_open
-            logger.warning(
-                f"Time exit: {len(still_open)} position(s) still open after attempt "
-                f"{attempt}/{_MAX_CLOSE_ATTEMPTS}: "
-                + ", ".join(pos.symbol for _, pos in still_open)
-            )
-            if attempt < _MAX_CLOSE_ATTEMPTS:
-                held_strategies = {p.strategy for k, p in mis_positions.items() if k in held_open}
-                for strategy in sorted({pos.strategy for _, pos in still_open} - skipped - held_strategies):
-                    # (a strategy with a held leg is not cancelled again: that cancels its exit order)
-                    symbols = {pos.symbol for _, pos in still_open if pos.strategy == strategy}
-                    # A new cancel-and-close cycle needs the soft budget, as the first one did.
-                    if not self._can_begin(_ORDERBOOK_READ_WORST_S, strategy, new_work=True):
-                        await self._skip_time_exit(strategy, symbols, _BUDGET_DETAIL)
-                        skipped.add(strategy)
-                        continue
-                    complete, _, book, working_n = await self._cancel_strategy_pass(strategy, symbols)
-                    clean_book = book if complete and working_n == 0 else None
-                    if not await self._close_after_confirmed_cancel(
-                        strategy, symbols, first_book=clean_book
-                    ):
-                        skipped.add(strategy)
-
-        # All retries exhausted and positions still open
-        symbols_str = ", ".join(pos.symbol for _, pos in pending)
-        logger.error(
-            f"Time exit: FAILED to close {symbols_str} after {_MAX_CLOSE_ATTEMPTS} attempts. "
-            f"Broker auto-square-off will apply charges! Close manually before 15:20."
-        )
-        return left_open | held_open | {k for k, _ in pending}
-
     async def _alert_held_exits(self, held: list) -> None:
         """The one time-exit log line per strategy and pass for legs whose exit result is not known."""
         for strategy in sorted({p.strategy for _, p in held}):
@@ -3718,6 +3924,7 @@ class PositionTracker:
                 "left open."
             )
 
+    # unused by the EOD pass (frozen design); kept for existing tests; remove with them
     async def _unverified_at_deadline(self, left_open: set, still_open: list, unverified: list) -> set:
         """The hard deadline came before every close could be checked.
 
@@ -3818,7 +4025,16 @@ class PositionTracker:
         book = await fetch_positionbook()
         if not book:
             return {}
-        book_data = _index_positionbook(book)
+        try:
+            book_data = _index_positionbook(book)
+        except (TypeError, ValueError, AttributeError) as exc:
+            # A malformed row/quantity: no closing prices from this read. The pass goes on; the
+            # final verification has already classified the affected legs "unverifiable".
+            logger.critical(
+                f"EOD closing-price read malformed ({exc!r}): positionbook unusable for P&L; "
+                "no P&L priced from it, no leg treated as flat"
+            )
+            return {}
         out = {}
         for key, pos in mis_positions.items():
             entry = _entry_for_position(book_data, pos)
@@ -4057,56 +4273,86 @@ class TimeExitScheduler:
     Fires once per day — resets at midnight IST.
     """
 
-    def __init__(self, tracker: PositionTracker, hour: int, minute: int):
+    def __init__(
+        self, tracker: PositionTracker, hour: int, minute: int, overrides: dict | None = None
+    ):
         self._tracker = tracker
         self._hour = hour
         self._minute = minute
+        # strategy -> (hour, minute) for MIS strategies with their own EOD time. Strategies
+        # without one run at the global time. Empty = one global pass, exactly as before.
+        self._overrides = {k: tuple(v) for k, v in (overrides or {}).items() if tuple(v) != (hour, minute)}
         self._running = False
-        self._fired_today: bool = False
+        self._fired_today: set[tuple[int, int]] = set()  # per distinct time, in memory only
         self._last_date = datetime.now(IST).date()
+
+    def _groups(self) -> list[tuple[tuple[int, int], dict]]:
+        """Distinct times, earliest first, each with the pass arguments for its strategies."""
+        times = sorted({(self._hour, self._minute), *self._overrides.values()})
+        if not self._overrides:
+            return [(times[0], {})]
+        out = []
+        for t in times:
+            own = {s for s, v in self._overrides.items() if v == t}
+            kwargs: dict = {}
+            if own:
+                kwargs["only"] = own
+            if t == (self._hour, self._minute):
+                kwargs = {"exclude": set(self._overrides)}
+            out.append((t, kwargs))
+        final = times[-1]
+        for t, kw in out:
+            if len(out) > 1:
+                kw["final"] = t == final
+        return out
 
     async def start(self) -> None:
         self._running = True
         logger.info(f"Time exit scheduler started: {self._hour:02d}:{self._minute:02d} IST")
 
+        started_hm: tuple[int, int] | None = None
         while self._running:
             now = datetime.now(IST)
+            if started_hm is None:
+                started_hm = (now.hour, now.minute)  # this process's first look at the clock
 
-            # Reset fired flag on new day
+            # Reset fired flags on new day
             if now.date() != self._last_date:
-                self._fired_today = False
+                self._fired_today = set()
                 self._last_date = now.date()
 
-            # Check if it's time to exit
-            if not self._fired_today and now.hour == self._hour and now.minute >= self._minute:
-                logger.info(
-                    f"Time exit triggered at {now.strftime('%H:%M')} IST "
-                    f"(configured: {self._hour:02d}:{self._minute:02d})"
-                )
-                await self._fire()
-                self._fired_today = True
-
-            # Also fire if past the configured time (in case scheduler started late)
-            if not self._fired_today and (
-                now.hour > self._hour or (now.hour == self._hour and now.minute > self._minute + 5)
-            ):
-                # Distinguish: catch-up during market hours vs system woke from sleep after close
-                past_market_close = now.hour > 15 or (now.hour == 15 and now.minute >= 30)
-                if past_market_close:
-                    logger.warning(
-                        f"Time exit catch-up at {now.strftime('%H:%M')} IST: market already closed (15:30). "
-                        f"Engine was likely suspended (system sleep). "
-                        f"Broker auto-square-off should have closed open MIS positions at 15:20. "
-                        f"Running tracker cleanup."
-                    )
+            # One pass per distinct time, earliest first. A time already passed when the scheduler
+            # starts (late start, restart) runs once as a catch-up; a fired time never runs again today.
+            for t, kwargs in self._groups():
+                if t in self._fired_today or (now.hour, now.minute) < t:
+                    continue
+                if (now.hour, now.minute) >= (t[0], t[1] + 5) or now.hour > t[0]:
+                    # Distinguish: catch-up during market hours vs system woke from sleep after close
+                    past_market_close = now.hour > 15 or (now.hour == 15 and now.minute >= 30)
+                    if past_market_close:
+                        logger.warning(
+                            f"Time exit catch-up at {now.strftime('%H:%M')} IST: market already closed (15:30). "
+                            f"Engine was likely suspended (system sleep). "
+                            f"Broker auto-square-off should have closed open MIS positions at 15:20. "
+                            f"Running tracker cleanup."
+                        )
+                    else:
+                        logger.info("Time exit: past configured time, firing catch-up exit")
                 else:
-                    logger.info("Time exit: past configured time, firing catch-up exit")
-                await self._fire()
-                self._fired_today = True
+                    logger.info(
+                        f"Time exit triggered at {now.strftime('%H:%M')} IST "
+                        f"(configured: {t[0]:02d}:{t[1]:02d})"
+                    )
+                self._tracker._eod_time = f"{t[0]:02d}:{t[1]:02d}"  # label for the summary line
+                # A process that started at or after this time cannot know whether an earlier
+                # process already ran the pass: the pass then looks for earlier exit attempts.
+                self._tracker._eod_catch_up = started_hm >= t
+                await self._fire(**kwargs)
+                self._fired_today.add(t)
 
             await asyncio.sleep(5)
 
-    async def _fire(self) -> None:
+    async def _fire(self, **scope) -> None:
         """Run the time exit once. A failure is logged, never raised.
 
         This loop runs as an unawaited task, so a raised exception would end it silently. The
@@ -4114,7 +4360,7 @@ class TimeExitScheduler:
         openAlgoSquareOff task and the broker's own square-off.
         """
         try:
-            await self._tracker.time_exit_all()
+            await self._tracker.time_exit_all(**scope)
         except Exception:  # noqa: BLE001 - the scheduler must outlive one failed exit
             logger.exception(
                 "TIME EXIT ERROR: the scheduled time exit failed. Positions and stop orders may "

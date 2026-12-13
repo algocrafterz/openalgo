@@ -230,6 +230,15 @@ Two engine fixes from the 2026-10-28 BreakingTrade paper review
   same symbol moves. HDFCBANK was restored at 678.6 (EVWAP-EARLY-PY's stop fill) instead of
   675.15, booked 913.05 against 1,365.0, and measured its break-even stop from the wrong price.
   The leg's trades.db fill (`db.fetch_last_entry_trade` now returns `fill_price`) is used first.
+- **EOD time is configurable.** `time_exit.hour/minute` (default 14:45) plus optional integer
+  `time_exit_hour/time_exit_minute` on an MIS `strategy_profiles` entry; one pass per distinct time,
+  earliest first; the day summary and counter reset run once after the last group; startup rejects
+  non-integers, times before 09:15 or after 14:50 (cap while the 14:55 task exists).
+  Each pass handles only strategy-owned MIS legs and cancels only the leg's own stop. It sends
+  one MARKET exit only after that stop is read as cancelled with zero fill. There are no retries,
+  replacements or stop restore. One final positionbook verification classifies each leg as closed,
+  partial, still open or unverifiable, and the pass logs `EOD GROUP SUMMARY` per time plus
+  `EOD DAY SUMMARY` once after the last group.
 - **Time exit closes each strategy's own legs.** The 14:45 square-off called OpenAlgo
   `/closeposition`, which closes the whole account. `tracker._close_strategy` now sends one
   MARKET order per tracked leg, capped by what the broker's net position leaves for it; nothing

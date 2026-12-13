@@ -348,29 +348,23 @@ class TestM2_FlaggedLegsWaitForTheFailsafe:
 
 @pytest.mark.asyncio
 class TestM1_NoStopBesideAWorkingOrder:
-    async def test_a_working_limit_target_with_a_failed_cancel_means_no_stop_and_says_so(self):
+    async def test_a_working_limit_target_is_left_alone_and_no_stop_is_placed(self):
+        """Frozen design: only the leg's OWN stop is cancelled. A working LIMIT target on the
+        book is never cancelled (no order-book sweep) and no stop is ever placed or restored."""
         w = World(14, 50, 0)
         target = _row("TGT", STRAT, "PFC", status="open", pricetype="LIMIT")
         b = Broker(w, [_row("SL1"), target], qty=50)
         tracker = _tracker(("PFC", STRAT))
-        pos = tracker.find_position("PFC", STRAT)
-
-        async def cancel(order_id, strategy):
-            b.log.append(("cancel", order_id))
-            if order_id == "TGT":
-                return False  # refused: the target stays working
-            b.rows[order_id]["order_status"] = "cancelled"
-            return True
 
         with Harness(w, b, tracker) as h:
-            with patch("signal_engine.tracker.cancel_order", AsyncMock(side_effect=cancel)):
+            with patch("signal_engine.tracker.fetch_order_detail", _detail_for(b)):
                 await tracker.time_exit_all()
-        assert h.place.await_count == 0
-        assert b.count("send") == 0
-        (alert,) = h.skip_alerts(STRAT)
-        assert "still working" in alert and "TGT" in alert and "no new stop" in alert.lower()
-        assert "placed and confirmed" not in alert
-        assert pos.time_exit_left_open is True
+        cancels = [d for k, d in b.log if k == "cancel"]
+        assert cancels == ["SL1"], f"only the leg's own stop is cancelled: {cancels}"
+        assert b.rows["TGT"]["order_status"] == "open"
+        assert h.place.await_count == 0  # no stop placed or restored
+        assert b.count("send") == 1  # exactly one exit
+        assert h.skip_alerts(STRAT) == []
 
     async def test_a_cancelled_target_does_not_block_the_stop(self):
         w, b, tracker = _left_open_rig(
@@ -491,6 +485,16 @@ class TestM3_PendingCloseOfTheOppositeLeg:
 # ---------------------------------------------------------------------------------------------
 
 
+def _detail_for(b):
+    """fetch_order_detail fake over the Broker's rows: the EOD gate reads the stop it cancelled
+    once (status + filled quantity together)."""
+    async def detail(order_id, strategy):
+        row = b.rows.get(order_id)
+        return None if row is None else {"order_status": row["order_status"], "filled_quantity": 0}
+
+    return AsyncMock(side_effect=detail)
+
+
 def _held_send(w, b, sends, symbols=("PFC",), then=None):
     async def send(order, pos):
         sends.append(order.symbol)
@@ -519,17 +523,20 @@ class TestM2_HeldLegInTheVerifyLoop:
         sends: list = []
         with Harness(w, b, tracker) as h, patch(
             "signal_engine.main._send_exit_with_retries", AsyncMock(side_effect=_held_send(w, b, sends))
-        ):
+        ), patch("signal_engine.tracker.fetch_order_detail", _detail_for(b)):
             await tracker.time_exit_all()
         cancels = [d for k, d in b.log if k == "cancel"]
         assert cancels == ["SL1"], f"the held exit order was cancelled: {cancels}"
         assert sends == ["PFC"], "the held leg was closed again"
-        words = [a for a in h.alerts if "result not known" in a]
-        assert len(words) == 1, h.alerts
-        assert "PFC" in words[0] and "held" in words[0]
-        assert "while it may still fill" in words[0] and "14:55 square-off closes" in words[0]
+        # The verify loop and its 'result not known' alert are gone: the one final position-book
+        # read still shows 50 shares, so the leg is reported still open, once.
+        assert b.count("positionbook") >= 1
+        still_open = [a for a in h.alerts if a.startswith("EOD still open")]
+        assert len(still_open) == 1, h.alerts
+        assert "PFC" in still_open[0] and "broker still holds 50" in still_open[0]
         assert not any("place a stop by hand" in a or "TIME EXIT FAILED" in a for a in h.alerts), h.alerts
         assert h.skip_alerts() == []
+        assert h.place.await_count == 0
         assert pos.time_exit_left_open is True
         assert b.rows["EXIT1"]["order_status"] == "open"
 
@@ -537,6 +544,7 @@ class TestM2_HeldLegInTheVerifyLoop:
         w = World(14, 50, 0)
         b = Broker(w, [_row("SL1"), _row("SL2", STRAT, "INFY")], qty={"PFC": 50, "INFY": 50})
         tracker = _tracker(("PFC", STRAT), ("INFY", STRAT))
+        tracker.find_position("INFY", STRAT).sl_order_id = "SL2"  # each leg owns its stop
         sends: list = []
         with Harness(w, b, tracker) as h:
             async def other(order, pos):
@@ -545,11 +553,13 @@ class TestM2_HeldLegInTheVerifyLoop:
             with patch(
                 "signal_engine.main._send_exit_with_retries",
                 AsyncMock(side_effect=_held_send(w, b, sends, then=other)),
-            ):
+            ), patch("signal_engine.tracker.fetch_order_detail", _detail_for(b)):
                 await tracker.time_exit_all()
         assert sorted(sends) == ["INFY", "PFC"]
-        assert [d for k, d in b.log if k == "cancel"] == ["SL1", "SL2"]
-        assert len([a for a in h.alerts if "result not known" in a]) == 1, h.alerts
+        # legs are processed in key order (INFY before PFC), each cancelling only its own stop
+        assert [d for k, d in b.log if k == "cancel"] == ["SL2", "SL1"]
+        still_open = [a for a in h.alerts if a.startswith("EOD still open")]
+        assert len(still_open) == 1 and "PFC" in still_open[0], h.alerts  # only the held leg
         assert b.qty_of("INFY") == 0
 
     async def test_the_time_exit_send_raises_no_alert_of_its_own(self):
@@ -594,9 +604,9 @@ class TestM2_HeldLegInTheVerifyLoop:
 
 @pytest.mark.asyncio
 class TestShortRestoreThroughThePass:
-    async def test_a_short_leg_gets_a_buy_side_stop_for_its_own_quantity(self):
+    async def test_a_short_leg_is_exited_with_a_buy_for_its_own_quantity_and_no_stop_is_restored(self):
         w = World(14, 52, 20)
-        b = Broker(w, [_row("SL1", "B", "PFC")], qty=-10, dead=lambda wd: 0 <= b.since_cancel() < 80)
+        b = Broker(w, [_row("SL1", "B", "PFC")], qty=-10)
         b.rows["SL1"]["action"] = "BUY"
         engine = _tracker_engine()
         tracker = PositionTracker(engine)
@@ -605,23 +615,24 @@ class TestShortRestoreThroughThePass:
             symbol="PFC", strategy="B", product="MIS", direction=Direction.SHORT, quantity=10,
             sl_order_id="SL1", sl=110.0, tp=90.0,
         ))
+        seen: list = []
         with Harness(w, b, tracker) as h:
-            async def place(**kwargs):
-                b.rows["NEWSTOP"] = _row("NEWSTOP", kwargs["strategy_tag"], kwargs["symbol"])
-                return TradeResult(status=OrderStatus.SUCCESS, order_id="NEWSTOP", message="ok")
+            real_send = h._send
 
-            h.place.side_effect = place
-            await tracker.time_exit_all()
-        assert b.count("send") == 0
-        assert h.place.await_count == 1
-        kw = h.place.await_args.kwargs
-        assert (kw["direction"], kw["quantity"], kw["sl_price"], kw["strategy_tag"]) == (
-            Direction.SHORT, 10, 110.0, "B",
-        )
-        (alert,) = h.skip_alerts("B")
-        assert "placed and confirmed" in alert and "NEWSTOP" in alert
-        pos = tracker.find_position("PFC", "B")
-        assert pos.sl_order_id == "NEWSTOP" and pos.time_exit_left_open is False
+            async def send(order, pos):
+                seen.append((order.action.value, order.order_type, order.quantity))
+                return await real_send(order, pos)
+
+            with patch("signal_engine.main._send_exit_with_retries", AsyncMock(side_effect=send)), patch(
+                "signal_engine.tracker.fetch_order_detail", _detail_for(b)
+            ):
+                await tracker.time_exit_all()
+        assert [d for k, d in b.log if k == "cancel"] == ["SL1"]  # its own stop only
+        assert seen == [("BUY", "MARKET", 10)]  # one buy-side MARKET exit for its own quantity
+        assert b.count("send") == 1
+        assert h.place.await_count == 0  # frozen design: no stop is restored
+        assert h.skip_alerts("B") == []
+        assert tracker.find_position("PFC", "B") is None  # broker flat after the exit: booked closed
 
 
 # ---------------------------------------------------------------------------------------------

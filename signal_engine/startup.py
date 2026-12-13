@@ -16,7 +16,7 @@ from loguru import logger
 from signal_engine import executor as _executor
 from signal_engine import ingest_outbox, mode_guard, order_reconcile
 from signal_engine.api_client import fetch_available_capital, fetch_trading_mode
-from signal_engine.config import resolved_product, settings
+from signal_engine.config import eod_time_for, resolved_product, settings
 from signal_engine.db import fetch_last_entry_trade, set_trade_mode
 from signal_engine.executor import (
     ALLOWED_ORDER_PRODUCTS,
@@ -1828,7 +1828,15 @@ def _start_time_exit_scheduler(tracker):
     """Start the square-off scheduler if enabled. Returns (scheduler, task) or (None, None)."""
     if not settings.time_exit_enabled:
         return None, None
-    scheduler = TimeExitScheduler(tracker, settings.time_exit_hour, settings.time_exit_minute)
+    profiles = getattr(settings, "strategy_profiles", None)
+    scheduler = TimeExitScheduler(
+        tracker, settings.time_exit_hour, settings.time_exit_minute,
+        overrides={
+            tag: eod_time_for(settings, tag)
+            for tag, prof in (profiles if isinstance(profiles, dict) else {}).items()
+            if "time_exit_hour" in prof or "time_exit_minute" in prof
+        },
+    )
     task = asyncio.create_task(scheduler.start())
     logger.info(
         f"Time exit enabled: {settings.time_exit_hour:02d}:{settings.time_exit_minute:02d} IST"

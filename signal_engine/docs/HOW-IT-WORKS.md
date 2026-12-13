@@ -110,7 +110,7 @@ After entry the script watches every candle:
 - **Price hits TP1?** → fires a `✅ ORB TP1 HIT` alert (asks engine to exit 50% of the position).
 - **Price hits TP1.5/TP2/TP3?** → fires informational alerts (no real exit — the engine doesn't act on these by default; they're observation-only).
 - **Price hits SL?** → fires a `❌ SL HIT` alert (so the engine can clean up its tracker — actual SL exit is done by the broker SL-M order).
-- **Time exit (15:00 IST)?** → fires an `⏰ ORB EXIT` alert carrying `Reason: TIME_EXIT`.
+- **Time exit (default 14:45 IST, per-strategy override allowed, max 14:50)?** → fires an `⏰ ORB EXIT` alert carrying `Reason: TIME_EXIT`.
 
 > Both halves of this alert were broken until 2026-08-29 and are worth knowing about,
 > because the symptom was silence rather than an error. It was gated on
@@ -193,7 +193,7 @@ Adds the position to an in-memory tracker and starts polling the broker every 5s
 - Did qty drop to 0? → trade closed (probably by SL hit). Compute PnL.
 - Has the trade been open >90 min with <20% progress toward TP? → "no-progress exit" — close at market to free the slot.
 - **Chop tightener (2026-05-05):** after 2 no-progress firings in today's session, the early gate shrinks from 45min/5% to 30min/5%. Main 90min/20% gate is unchanged so slow-developing winners still get room.
-- Is it 15:00 IST? → "time exit" — close all MIS positions before broker auto-square-off.
+- Is it the EOD time (default 14:45 IST)? → "time exit" — close MIS positions before broker auto-square-off. The time is a configurable integer hour/minute, global (`time_exit.hour/minute`) with an optional per-strategy override, capped at 14:50 while the old 14:55 Windows task exists. One pass runs per distinct time. Each pass touches only strategy-owned NSE+MIS legs and cancels only the leg's own stop. One MARKET exit is sent only after that stop is read back as cancelled with zero fill. There are no retries, replacements or stop restore. One final positionbook read classifies each leg as closed, partial, still open or unverifiable. The pass logs `EOD GROUP SUMMARY` per time and `EOD DAY SUMMARY` once after the last group.
 
 **Product rules (CNC / unknown):**
 - The strategy profile's `product` is the entry source of truth (the global `broker.product` only when the profile has none). The same product is used for the entry order, the stop, tracking, margin, bad-fill close, exits and recovery. A signal that names a different product (Pine `Product:` or a runner signal) is rejected with a CRITICAL log and no order; runner signals take the profile product.

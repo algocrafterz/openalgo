@@ -11,6 +11,10 @@ F3  A stop key the time exit marked unconfirmed could be cleared by the duplicat
     next placement then sent a second stop. The mark now stays until place_sl_order scanned.
 F4  Comment only.
 
+Revised for the EOD pass (frozen design): there is no verify retry loop, no order-book cancel sweep
+and no stop restore. F1 now checks the single final position-book read and the held leg; F2 checks
+that each leg cancels only its own stop and a held exit order is never touched. F3 is unchanged.
+
 Clocks are fake (World moves the wall and the monotonic clock together); every broker call is a
 fake. No network, no real order.
 """
@@ -76,45 +80,41 @@ def _verify_rig(*, held: bool, start=(14, 53, 52)):
     return w, b, tracker
 
 
-async def _run_verify(w, b, tracker, *, held: bool, spend):
-    """Run _verify_positions_closed with a cancel already sent for the strategy. `spend` seconds
-    pass during the first attempt's reads, so attempt 2 starts in the 17-24 s band."""
-    notes = []
+async def _run_verify(w, b, tracker, *, held: bool):
+    """Run _verify_positions_closed (ONE final position-book read) with a cancel already sent."""
     with Harness(w, b, tracker) as h:
         tracker._time_exit_active = True
-        tracker._time_exit_hard_deadline = w.t + 40.0  # 14:54:32 on this clock; band set by spend
+        tracker._time_exit_hard_deadline = w.t + 40.0  # 14:54:32 on this clock
         tracker._time_exit_deadline = w.t + 300.0
         tracker._cancel_sent = {STRAT: {"SL1": {}}}
         tracker._cancel_accepted = {STRAT: {"SL1": {}}}
         tracker._skip_alerted = set()
         tracker._square_off_orders = {}
+        tracker._eod_blocked = {}
+        tracker._eod_attempt_keys = set()
         if held:
             _mark_held(w, STRAT, "PFC")
-        real_net = b.net
+        positions = dict(tracker._positions)
+        result = await tracker._verify_positions_closed(positions, set())
+        reads = b.count("positionbook")
+    return h, result, positions, reads
 
-        async def net(symbol, strategy, exchange, product):
-            out = await real_net(symbol, strategy, exchange, product)
-            if symbol == "INFY" and not notes:
-                w.advance(spend)  # the first attempt's reads take this long
-                notes.append(tracker._time_exit_hard_deadline - w.t)
-            return out
 
-        with patch("signal_engine.tracker.fetch_net_position", AsyncMock(side_effect=net)):
-            positions = dict(tracker._positions)
-            result = await tracker._verify_positions_closed(positions, set())
-            notes.append(tracker._past_hard_deadline())
-            notes.append(tracker._time_exit_hard_deadline - w.t)
-    return h, result, positions, notes
+def _detail_for(b):
+    """fetch_order_detail fake over the Broker's rows (the EOD gate's one read of the stop)."""
+    async def detail(order_id, strategy):
+        row = b.rows.get(order_id)
+        return None if row is None else {"order_status": row["order_status"], "filled_quantity": 0}
+
+    return AsyncMock(side_effect=detail)
 
 
 @pytest.mark.asyncio
 class TestF1_HeldLegAtTheDeadline:
     async def test_the_held_leg_counts_as_left_open_and_is_not_booked_as_closed(self):
         w, b, tracker = _verify_rig(held=True)
-        h, result, positions, notes = await _run_verify(w, b, tracker, held=True, spend=14.0)
-        past, left_at_attempt_2 = notes[-2], notes[-1]
-        assert past is False, "the scenario must be before the hard deadline"
-        assert 17.0 <= left_at_attempt_2 <= 24.0, left_at_attempt_2
+        h, result, positions, reads = await _run_verify(w, b, tracker, held=True)
+        assert reads == 1, "exactly one final position-book read, no verify loop"
         pfc_key = next(k for k, p in positions.items() if p.symbol == "PFC")
         infy_key = next(k for k, p in positions.items() if p.symbol == "INFY")
         assert pfc_key in result, f"the held leg was left out of the open legs: {result}"
@@ -122,6 +122,7 @@ class TestF1_HeldLegAtTheDeadline:
 
     async def test_through_the_whole_pass_the_held_leg_is_not_booked_time_and_stays_tracked(self):
         w, b, tracker = _verify_rig(held=True, start=(14, 50, 0))
+        tracker.find_position("INFY", STRAT).sl_order_id = "SL2"  # each leg owns its stop
         booked: list = []
         real_book = PositionTracker._book_one_time_exit
 
@@ -139,24 +140,13 @@ class TestF1_HeldLegAtTheDeadline:
                 return TradeResult(status=OrderStatus.TIMEOUT, message="UNCERTAIN: sent, outcome unknown")
             return TradeResult(status=OrderStatus.ERROR, message="rejected")  # INFY stays open
 
-        real_net = b.net
-        reads: list = []
-
-        async def net(symbol, strategy, exchange, product):
-            out = await real_net(symbol, strategy, exchange, product)
-            if symbol == "INFY":
-                reads.append(1)
-            if symbol == "INFY" and len(reads) == 2:  # the verify loop's read, not the close sizing
-                w.advance((w.at(14, 54, 8) - w.now).total_seconds())  # 22 s before the hard deadline
-            return out
-
         with Harness(w, b, tracker), patch(
             "signal_engine.main._send_exit_with_retries", AsyncMock(side_effect=sent)
-        ), patch("signal_engine.tracker.fetch_net_position", AsyncMock(side_effect=net)), patch.object(
+        ), patch("signal_engine.tracker.fetch_order_detail", _detail_for(b)), patch.object(
             PositionTracker, "_book_one_time_exit", spy
         ):
             await tracker.time_exit_all()
-        assert len(reads) >= 2, "the scenario never reached the verify loop read"
+        assert b.count("positionbook") >= 1, "the pass never reached the final position-book read"
         assert True not in [c for s, c in booked if s == "PFC"], f"the held leg was booked as a TIME close: {booked}"
         assert tracker.find_position("PFC", STRAT) is pfc, "the held leg was unregistered"
         assert pfc.time_exit_left_open is True
@@ -164,9 +154,12 @@ class TestF1_HeldLegAtTheDeadline:
 
     async def test_control_without_a_held_leg_both_legs_are_left_open_as_before(self):
         w, b, tracker = _verify_rig(held=False)
-        h, result, positions, notes = await _run_verify(w, b, tracker, held=False, spend=14.0)
+        h, result, positions, reads = await _run_verify(w, b, tracker, held=False)
         assert set(result) == set(positions), result
-        assert any("closes not verified before the hard deadline" in a for a in h.alerts), h.alerts
+        assert reads == 1
+        alerts = [a for a in h.alerts if a.startswith("EOD still open")]
+        assert len(alerts) == 2, h.alerts
+        assert any("PFC" in a for a in alerts) and any("INFY" in a for a in alerts), alerts
 
 
 # ---------------------------------------------------------------------------------------------
@@ -215,27 +208,41 @@ async def _run_pass(w, b, tracker):
     return h
 
 
+async def _run_real_pass(w, b, tracker):
+    """The real pass: PFC (held exit, no stop id of its own) and INFY (own stop SL2)."""
+    tracker.find_position("PFC", STRAT).sl_order_id = None
+    tracker.find_position("INFY", STRAT).sl_order_id = "SL2"
+    with Harness(w, b, tracker) as h, patch(
+        "signal_engine.tracker.fetch_order_detail", _detail_for(b)
+    ), patch.object(PositionTracker, "_book_time_exit_trades", AsyncMock()):
+        await tracker.time_exit_all()
+    return h
+
+
 @pytest.mark.asyncio
 class TestF2_SweepKeepsTheOtherLegs:
-    async def test_the_flat_legs_order_is_cancelled_and_the_held_exit_order_never(self):
+    async def test_the_flat_legs_own_stop_is_cancelled_and_the_held_exit_order_never(self):
         w, b, tracker = _sweep_rig(y_cancel_works=True)
-        h = await _run_pass(w, b, tracker)
+        h = await _run_real_pass(w, b, tracker)
         cancels = [d for k, d in b.log if k == "cancel"]
-        assert "SL2" in cancels, f"the flat leg's stop was left working: {cancels}"
-        assert "EXIT1" not in cancels, f"the held exit order was cancelled: {cancels}"
+        assert cancels == ["SL2"], f"only the flat leg's own stop is cancelled: {cancels}"
         assert b.rows["SL2"]["order_status"] == "cancelled"
         assert b.rows["EXIT1"]["order_status"] == "open"
-        assert not any("not confirmed cancelled" in a for a in h.alerts), h.alerts
+        assert ("send", "INFY") not in b.log  # the broker is flat for INFY: nothing to close
+        # Only the flat leg may be named; the held PFC exit and its order are not reported on.
+        assert not any("PFC" in a or "EXIT1" in a for a in h.alerts), h.alerts
 
-    async def test_an_unconfirmed_cancel_of_the_flat_leg_still_alerts_and_names_only_its_order(self):
+    async def test_an_unconfirmed_cancel_of_the_flat_leg_still_alerts_and_names_only_its_stop(self):
         w, b, tracker = _sweep_rig(y_cancel_works=False)
-        h = await _run_pass(w, b, tracker)
+        h = await _run_real_pass(w, b, tracker)
         cancels = [d for k, d in b.log if k == "cancel"]
-        assert "EXIT1" not in cancels, cancels
-        alerts = [a for a in h.alerts if "not confirmed cancelled" in a]
+        assert cancels == ["SL2"], cancels  # the held exit order is never touched
+        alerts = [a for a in h.alerts if a.startswith("EOD still open")]
         assert len(alerts) == 1, h.alerts
-        assert "INFY" in alerts[0] and "EXIT1" not in alerts[0] and "PFC" not in alerts[0], alerts[0]
+        assert "INFY" in alerts[0] and "SL2" in alerts[0] and "EXIT1" not in alerts[0] and "PFC" not in alerts[0], alerts[0]
         assert b.rows["EXIT1"]["order_status"] == "open"
+        assert b.rows["SL2"]["order_status"] == "trigger pending"
+        assert ("send", "INFY") not in b.log  # no exit behind a stop that did not cancel
 
     async def test_control_when_every_leg_is_held_nothing_is_swept(self):
         w, b, tracker = _sweep_rig(y_cancel_works=True)

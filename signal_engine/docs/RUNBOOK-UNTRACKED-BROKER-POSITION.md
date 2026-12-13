@@ -132,3 +132,51 @@ Possible shared-symbol pin: If a `previously observed with a nonzero quantity` C
    exposure (no stop, not tracked): protect or close it at the broker by hand; the registry entry
    clears when a later startup positionbook shows the symbol flat.
 4. Not done in this MVP: `--clear-manual-exposure`, automatic adoption, listing holds in `ops exits`.
+
+## EOD time passes (checkpoint 1)
+
+- Each distinct configured EOD time runs one pass (log line `Time exit triggered ... configured: HH:MM`).
+- A pass for an earlier group does not send the day summary; the last group does, once.
+- Per leg (NSE+MIS, strategy-owned): cancel ONLY the leg's own stop id, read that stop once. Only a
+  CANCELLED stop with filled quantity exactly 0 permits ONE MARKET exit. A stop that is complete, partly
+  filled, pending/open, unreadable or ambiguous sends no exit: outcome `still open` (or `unverifiable` when
+  unreadable) with a CRITICAL naming strategy, symbol, quantity and evidence. A leg with no stop id exits
+  directly once. No retry, no replacement order, no stop restore.
+- Never closed, reported as `unresolved exposure` (CRITICAL): symbols in the unresolved broker-identity
+  registry (startup/manual/kept unknown-fill entries) and symbols under an unresolved late-entry hold.
+  CNC and non-NSE legs are untouched.
+- After the group's exits: ONE positionbook read. Per leg: `closed` (row flat/absent after a successful
+  read), `partial` (remaining smaller), `still open` (unchanged, no exit sent, shared symbol row nonzero,
+  or `UNEXPECTED OPPOSITE POSITION / REVERSAL`, CRITICAL), `unverifiable` (read failed or malformed: all legs,
+  never flat). No extra read is made to confirm fills.
+- One INFO line per pass group: `EOD GROUP SUMMARY eod_time=.. strategies=.. eligible=.. exit_attempts=..
+  closed=.. partial=.. still_open=.. unverifiable=.. unresolved_exposure=.. working_stops_remaining=<int|unavailable>
+  account_wide_ops=0`, and one `EOD DAY SUMMARY` line (same fields, totals) after the final group.
+  `working_stops_remaining` is `unavailable` when the order book cannot be read, never 0 for unknown.
+- The pass makes no account-wide call (no closeposition / cancelallorder).
+
+### EOD pass: restart behaviour
+
+- The record of which passes already ran lives in memory only. A process that starts at or after an
+  EOD time (a restart) therefore cannot know whether an earlier process already ran that pass, so
+  its pass for that time is a catch-up pass.
+- A catch-up pass reads the broker order book once before any cancel or exit. A leg that already has
+  a MARKET order on the exit side for the same symbol and strategy today (any state) is reported
+  `still open: exit already attempted earlier today (order .., status ..); no retry (frozen design)`
+  with a CRITICAL; its stop is not touched and no exit is sent. An unreadable order book makes every
+  leg `unverifiable` (CRITICAL, no exit): an earlier attempt cannot be ruled out. A leg with no such
+  order is exited once, as in a normal pass.
+- Known false positive (fails safe, no exit): an earlier MARKET exit of the same symbol and strategy
+  today from a previous trade (signal exit before a re-entry) is read as an attempt on the new leg.
+  Close such a leg by hand or leave it to the 14:55 task.
+- A cancelled stop needs a READABLE filled quantity of 0 to permit the exit: a missing, null or
+  junk `filled_quantity` is `unverifiable` (CRITICAL), never read as zero.
+
+### EOD pass: accepted limitations (MVP)
+
+1. Stop cancelled, then the exit is rejected: the leg has no stop until the 14:55 task.
+2. A leg with no stop id exits directly; a live stop the engine lost track of may remain at the broker.
+3. The 14:50-14:55 window overlaps the account-wide 14:55 task: a double close is possible.
+4. An unreadable net position closes the tracked quantity (unchanged behaviour).
+5. `_time_exit_active` is global, not per group.
+6. Old unused helpers (cancel/restore/confirm family) are kept, annotated, for existing tests.

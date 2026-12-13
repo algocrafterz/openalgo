@@ -10,6 +10,7 @@ The scheduler's 14:55 square-off still uses cancel-all (test_scheduler_squareoff
 
 import ast
 import asyncio
+import contextlib
 import threading
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -46,6 +47,10 @@ class FakeBroker:
         self.fill_before_cancel = set(fill_before_cancel)
         self.read_barrier: threading.Barrier | None = None
         self.reads = 0
+        # EOD design: the stop's own state is read with fetch_order_detail, the group with ONE positionbook read
+        self.detail_reads = 0
+        self.unreadable_details = 0
+        self.book: list = []
 
     def working(self, strategy=None):
         with self.lock:
@@ -84,11 +89,35 @@ class FakeBroker:
             row = self.rows.get(order_id)
             return row["order_status"] if row else ""
 
+    async def fetch_order_detail(self, order_id, strategy):
+        with self.lock:
+            self.detail_reads += 1
+            if self.unreadable_details > 0:
+                self.unreadable_details -= 1
+                return None
+            row = self.rows.get(order_id)
+            if row is None:
+                return None
+            return {"order_status": row["order_status"], "filled_quantity": row.get("filled", 0)}
+
+    async def fetch_positionbook(self):
+        return self.book
+
     async def post_tolerant(self, path, payload=None, *args, **kwargs):
         """Stands in for the HTTP post under api_client: any cancel-all request is recorded."""
         if path == "cancelallorder":
             self.cancel_all_calls.append((payload or {}).get("strategy"))
         raise AssertionError(f"unexpected broker post: {path}")
+
+
+@contextlib.contextmanager
+def _detail_and_book(broker):
+    with (
+        patch("signal_engine.tracker.fetch_order_detail", AsyncMock(side_effect=broker.fetch_order_detail)),
+        patch("signal_engine.tracker.fetch_positionbook", AsyncMock(side_effect=broker.fetch_positionbook)),
+        patch("signal_engine.tracker.fetch_order_status", AsyncMock(side_effect=broker.fetch_order_status)),
+    ):
+        yield
 
 
 def _patches(broker, net_qty=0, logs=None):
@@ -101,10 +130,9 @@ def _patches(broker, net_qty=0, logs=None):
             AsyncMock(side_effect=broker.post_tolerant),
         ),
         patch("signal_engine.tracker.cancel_order", AsyncMock(side_effect=broker.cancel_order)),
-        patch(
-            "signal_engine.tracker.fetch_order_status",
-            AsyncMock(side_effect=broker.fetch_order_status),
-        ),
+        # index 2: the stop-state read (fetch_order_detail), the one final positionbook read, and the
+        # order-status read the (now unused by the pass) _cancel_strategy_orders helper still makes
+        _detail_and_book(broker),
         patch(
             "signal_engine.tracker.fetch_orderbook", AsyncMock(side_effect=broker.fetch_orderbook)
         ),
@@ -118,17 +146,32 @@ def _patches(broker, net_qty=0, logs=None):
 
 
 def _tracker(*legs):
-    """legs: (symbol, strategy). Returns a tracker holding one MIS leg for each."""
+    """legs: (symbol, strategy[, own stop order id]). One MIS leg for each; the stop id defaults to
+    '<strategy>-STOP' (the EOD pass cancels only the leg's own stop id)."""
     engine = _make_engine()
     tracker = PositionTracker(engine)
-    for symbol, strategy in legs:
+    for leg in legs:
+        symbol, strategy = leg[0], leg[1]
+        sl_id = leg[2] if len(leg) > 2 else f"{strategy}-STOP"
         engine._state(strategy).open_positions += 1
-        tracker.register(_make_position(symbol=symbol, strategy=strategy, product="MIS"))
+        tracker.register(_make_position(symbol=symbol, strategy=strategy, product="MIS", sl_order_id=sl_id))
     return tracker
 
 
+def _prime(tracker):
+    """_square_off_strategies called directly (not through time_exit_all): set the per-pass state it uses."""
+    tracker._eod_blocked = {}
+    tracker._eod_attempt_keys = set()
+    tracker._cancel_sent = {}
+    tracker._cancel_accepted = {}
+
+
 async def _run_time_exit(tracker, broker, net_qty=0):
-    close = AsyncMock(return_value=True)
+    async def _sent(strategy, symbols, only_key=None):
+        tracker._eod_attempt_keys.add(only_key)  # one exit sent (a leg with none is a blocked leg)
+        return True
+
+    close = AsyncMock(side_effect=_sent)
     note = Logged()
     ps = _patches(broker, net_qty, note)
     with ps[0], ps[1], ps[2], ps[3], ps[4], ps[5], ps[6], ps[7]:
@@ -151,14 +194,16 @@ class TestOnlyOwnOrdersAreCancelled:
         broker = FakeBroker(rows)
         tracker = _tracker(("PFC", "ORB"))  # only ORB is time-exited
         close, _ = await _run_time_exit(tracker, broker)
-        assert sorted(broker.cancelled) == ["ORB-ENTRY", "ORB-EXIT", "ORB-STOP"]
+        assert sorted(broker.cancelled) == ["ORB-STOP"]  # the leg's own stop id only
         assert len(broker.working("BREAKINGTRADE")) == 3
         assert len(broker.working("EMA-VWAP")) == 3
+        assert sorted(broker.working("ORB")) == ["ORB-ENTRY", "ORB-EXIT"]  # not the leg's own stop: untouched
         assert broker.cancel_all_calls == []
         assert close.await_count == 1
 
     async def test_other_strategy_on_same_symbol_is_never_cancelled(self):
-        # (b) same symbol PFC, tagged with another strategy: kept. Untagged MIS on PFC: ours.
+        # (b) same symbol PFC: only the leg's own stop id is cancelled; an untagged MIS order on PFC is
+        # no longer "ours" (the order book is not scanned for orders to cancel)
         rows = [
             _row("OWN", "ORB", "PFC"),
             _row("OTHER", "BREAKINGTRADE", "PFC"),
@@ -167,11 +212,9 @@ class TestOnlyOwnOrdersAreCancelled:
             _row("UNTAGGED-CNC", "", "PFC", product="CNC"),
         ]
         broker = FakeBroker(rows)
-        await _run_time_exit(_tracker(("PFC", "ORB")), broker)
-        assert sorted(broker.cancelled) == ["OWN", "UNTAGGED"]
-        assert "OTHER" not in broker.cancel_calls
-        assert "UNTAGGED-OTHER-SYMBOL" not in broker.cancel_calls
-        assert "UNTAGGED-CNC" not in broker.cancel_calls
+        await _run_time_exit(_tracker(("PFC", "ORB", "OWN")), broker)
+        assert broker.cancelled == ["OWN"]
+        assert broker.cancel_calls == ["OWN"]
 
     @pytest.mark.parametrize(
         "mine,other",
@@ -185,7 +228,7 @@ class TestOnlyOwnOrdersAreCancelled:
     async def test_similar_tags_are_not_confused(self, mine, other):
         # (c) exact tag match only
         broker = FakeBroker([_row("MINE", mine), _row("THEIRS", other)])
-        await _run_time_exit(_tracker(("PFC", mine)), broker)
+        await _run_time_exit(_tracker(("PFC", mine, "MINE")), broker)
         assert broker.cancelled == ["MINE"]
         assert broker.working(other) == ["THEIRS"]
 
@@ -198,7 +241,7 @@ class TestOnlyOwnOrdersAreCancelled:
             _row("26112353111111", "ORB-PY", "SBIN", "trigger pending"),
         ]
         broker = FakeBroker(rows)
-        await _run_time_exit(_tracker(("SBIN", "ORB-PY")), broker)
+        await _run_time_exit(_tracker(("SBIN", "ORB-PY", "26112353111111")), broker)
         assert broker.cancelled == ["26112353111111"]
         for oid in ("26112353134603", "26112353130809", "26112353199999"):
             assert oid not in broker.cancel_calls
@@ -291,20 +334,25 @@ class TestConcurrentCancels:
 
 @pytest.mark.asyncio
 class TestUnreadableBookAndNoId:
-    async def test_unreadable_then_readable_book_never_uses_cancel_all(self):
-        # (f) attempt 1: book unreadable -> nothing cancelled, position stays managed.
+    async def test_unreadable_stop_state_sends_no_exit_and_is_not_retried(self):
+        # (f) the stop's state cannot be read after its cancel: nothing is sent, the position stays
+        # tracked and managed, reported CRITICAL "unverifiable"; no retry, no cancel-all.
         broker = FakeBroker([_row("OWN", "ORB"), _row("OTHER", "ORB-PY")], unreadable_reads=100)
-        tracker = _tracker(("PFC", "ORB"))
+        broker.unreadable_details = 100
+        broker.book = [{"symbol": "PFC", "exchange": "NSE", "product": "MIS", "quantity": 50}]
+        tracker = _tracker(("PFC", "ORB", "OWN"))
         close, note = await _run_time_exit(tracker, broker, net_qty=50)
-        assert broker.cancelled == [] and broker.cancel_calls == []
+        assert broker.cancel_calls == ["OWN"]  # one cancel of its own stop, never repeated
+        assert broker.detail_reads == 1  # one state read, no retry
+        assert broker.reads == 2  # no retry: one read for the stops-left count + one for the booking prices
         assert broker.cancel_all_calls == []
         assert close.await_count == 0
         assert tracker.tracked_count == 1  # still tracked and managed
-        assert "could not be read" in note.text("WARNING")
+        assert "EOD unverifiable" in note.text("CRITICAL")
 
-        # attempt 2: the book is readable -> only its own order is cancelled, then the close goes out
+        # a readable stop state (cancelled, nothing filled) -> exactly one close, only its own stop cancelled
         broker2 = FakeBroker([_row("OWN", "ORB"), _row("OTHER", "ORB-PY")], unreadable_reads=1)
-        tracker2 = _tracker(("PFC", "ORB"))
+        tracker2 = _tracker(("PFC", "ORB", "OWN"))
         close2, _ = await _run_time_exit(tracker2, broker2)
         assert broker2.cancelled == ["OWN"]
         assert broker2.cancel_all_calls == []
@@ -324,42 +372,44 @@ class TestUnreadableBookAndNoId:
         assert broker.cancelled == ["HASID"]  # the other order is still cancelled
         assert broker.cancel_all_calls == []
 
-    async def test_no_id_order_leaves_position_unclosed_and_managed(self):
-        broker = FakeBroker([_row("", "ORB")])
-        tracker = _tracker(("PFC", "ORB"))
+    async def test_book_row_without_an_id_is_ignored_and_the_own_stop_is_gated_and_closed(self):
+        # an order-book row with no id no longer blocks the close: the book is not scanned for cancels
+        broker = FakeBroker([_row("", "ORB"), _row("OWN", "ORB")])
+        tracker = _tracker(("PFC", "ORB", "OWN"))
         close, _ = await _run_time_exit(tracker, broker, net_qty=50)
-        assert broker.cancel_all_calls == [] and broker.cancel_calls == []
-        assert close.await_count == 0
-        assert tracker.tracked_count == 1
+        assert broker.cancel_all_calls == [] and broker.cancel_calls == ["OWN"]
+        assert close.await_count == 1
 
 
 @pytest.mark.asyncio
 class TestCancelAllNeverCalledFromTracker:
-    async def test_verify_retry_cancels_by_id(self):
-        # (h) the 2719 site: first close leaves the position open, retry cancels by id only
+    async def test_still_open_position_gets_one_exit_and_no_retry_cancel(self):
+        # (h) was: the verify retry cancelled by id again. Now no retry: one cancel of the own stop,
+        # one close, the single final positionbook read reports the leg "still open".
         broker = FakeBroker([_row("OWN", "ORB"), _row("OTHER", "BREAKINGTRADE")])
-        tracker = _tracker(("PFC", "ORB"))
-        qty = AsyncMock(side_effect=[50, 0])
+        broker.book = [{"symbol": "PFC", "exchange": "NSE", "product": "MIS", "quantity": 50}]
+        tracker = _tracker(("PFC", "ORB", "OWN"))
         close = AsyncMock(return_value=True)
-        ps = _patches(broker)
+        note = Logged()
+        ps = _patches(broker, 50, note)
         with ps[0], ps[1], ps[2], ps[3], ps[5], ps[6], ps[7]:
-            with patch("signal_engine.tracker.fetch_net_position", qty):
-                with patch.object(PositionTracker, "_close_strategy", close):
-                    await tracker.time_exit_all()
+            with patch.object(PositionTracker, "_close_strategy", close):
+                await tracker.time_exit_all()
         assert broker.cancel_all_calls == []
-        assert broker.cancelled == ["OWN"]
+        assert broker.cancelled == ["OWN"] and broker.cancel_calls == ["OWN"]
         assert broker.working("BREAKINGTRADE") == ["OTHER"]
-        assert close.await_count == 2
+        assert close.await_count == 1
+        assert "EOD still open" in note.text("CRITICAL")
 
-    async def test_unreadable_book_during_confirmation_never_cancel_all(self):
-        # The book is readable and clean until the close goes out, then dies. The strategy is
-        # closed, so the post-close confirmation stage really runs against an unreadable book.
+    async def test_unreadable_book_after_the_close_is_one_read_and_never_cancel_all(self):
+        # The order book dies after the close. The final working-stops count reads it ONCE (no
+        # confirmation retry loop) and reports "unavailable"; nothing else is cancelled.
         broker = FakeBroker([_row("OWN", "ORB"), _row("OTHER", "ORB-PY")])
-        tracker = _tracker(("PFC", "ORB"))
+        tracker = _tracker(("PFC", "ORB", "OWN"))
 
         reads_at_close = []
 
-        def close_then_book_dies(strategy, symbols):
+        def close_then_book_dies(strategy, symbols, **kw):
             reads_at_close.append(broker.reads)
             broker.unreadable_reads = 10_000
 
@@ -369,34 +419,33 @@ class TestCancelAllNeverCalledFromTracker:
         with ps[0], ps[1], ps[2], ps[3], ps[4], ps[5], ps[6], ps[7]:
             with patch.object(PositionTracker, "_close_strategy", close):
                 await tracker.time_exit_all()
-        assert close.await_count == 1  # the strategy was closed: the stage after it is reached
-        assert broker.reads - reads_at_close[0] >= 4  # confirmation retried an unreadable book
+        assert close.await_count == 1
+        assert broker.reads - reads_at_close[0] == 2  # no retry loop: the stops-left count + the booking price read
         assert broker.cancelled == ["OWN"]  # only the pre-close by-id cancel
         assert broker.cancel_all_calls == []
         assert broker.working("ORB-PY") == ["OTHER"]
-        alerts = note.text("WARNING")
-        assert "not confirmed cancelled" in alerts
-        assert "could not be read" in alerts
+        assert "working_stops_remaining=unavailable" in note.text("INFO")
 
 
 @pytest.mark.asyncio
 class TestTagMatching:
     """Review #4: exact match after .strip() only. No case folding."""
 
-    async def test_padded_tag_matches_exact_strategy(self):
-        broker = FakeBroker([_row("PADDED", " ORB "), _row("OTHER", "ORB-PY")])
-        await _run_time_exit(_tracker(("PFC", "ORB")), broker)
-        assert broker.cancelled == ["PADDED"]
+    async def test_padded_tag_on_the_book_is_not_ours_only_the_own_stop_id_is_cancelled(self):
+        broker = FakeBroker([_row("PADDED", " ORB "), _row("OWN", "ORB"), _row("OTHER", "ORB-PY")])
+        await _run_time_exit(_tracker(("PFC", "ORB", "OWN")), broker)
+        assert broker.cancelled == ["OWN"]
+        assert "PADDED" not in broker.cancel_calls
 
     async def test_lowercase_tag_is_a_different_strategy(self):
         # "orb" is not "ORB": not cancelled, not treated as ours, not confirmed away either
         broker = FakeBroker([_row("LOWER", "orb"), _row("OWN", "ORB")])
-        await _run_time_exit(_tracker(("PFC", "ORB")), broker)
+        await _run_time_exit(_tracker(("PFC", "ORB", "OWN")), broker)
         assert broker.cancelled == ["OWN"]
         assert "LOWER" not in broker.cancel_calls
         assert broker.rows["LOWER"]["order_status"] == "trigger pending"
 
-    async def test_none_tag_cancelled_under_the_strategys_tag(self):
+    async def test_own_stop_with_no_tag_on_the_book_is_cancelled_under_the_strategys_tag(self):
         broker = FakeBroker([_row("NOTAG", None)])
         seen = []
         real = broker.cancel_order
@@ -406,7 +455,7 @@ class TestTagMatching:
             return await real(order_id, strategy)
 
         broker.cancel_order = spy
-        await _run_time_exit(_tracker(("PFC", "ORB")), broker)
+        await _run_time_exit(_tracker(("PFC", "ORB", "NOTAG")), broker)
         assert broker.cancelled == ["NOTAG"]
         assert seen == [("NOTAG", "ORB")]
 
@@ -423,17 +472,19 @@ class TestTagMatching:
         assert broker.cancelled == ["HASID"]
         assert broker.cancel_all_calls == []
 
-    async def test_untagged_mis_stop_on_shared_symbol_is_ours_by_owner_decision(self):
-        # Accepted behaviour: an untagged MIS working order on a symbol this strategy closes is
-        # cancelled, even when it belongs to a strategy that is not in mis_positions.
+    async def test_untagged_mis_stop_on_shared_symbol_is_not_ours_any_more(self):
+        # Was "ours by owner decision" (the order book was scanned). Frozen design: only the leg's own
+        # stop id is cancelled; an untagged MIS stop on the symbol is left alone.
         broker = FakeBroker(
             [
                 _row("UNTAGGED-STOP", "", "PFC", product="MIS"),
                 _row("TAGGED-OTHER", "BREAKINGTRADE", "PFC"),
+                _row("OWN", "ORB", "PFC"),
             ]
         )
-        await _run_time_exit(_tracker(("PFC", "ORB")), broker)
-        assert broker.cancelled == ["UNTAGGED-STOP"]
+        await _run_time_exit(_tracker(("PFC", "ORB", "OWN")), broker)
+        assert broker.cancelled == ["OWN"]
+        assert "UNTAGGED-STOP" not in broker.cancel_calls
         assert broker.working("BREAKINGTRADE") == ["TAGGED-OTHER"]
 
 
@@ -451,49 +502,56 @@ class TestWorkingOrdersTagRules:
 
 @pytest.mark.asyncio
 class TestOrderBookReads:
-    """Review #5: how many order-book reads one strategy costs."""
+    """Review #5, revised: the EOD pass reads no order book to cancel; the stop is read by id."""
 
-    async def test_healthy_book_with_working_orders_two_reads(self):
+    async def test_healthy_leg_reads_no_order_book_cancels_its_own_stop_and_closes(self):
         broker = FakeBroker([_row("OWN", "ORB")])
-        tracker = _tracker(("PFC", "ORB"))
+        tracker = _tracker(("PFC", "ORB", "OWN"))
+        _prime(tracker)
         ps = _patches(broker)
         with ps[0], ps[1], ps[2], ps[3], ps[4], ps[5], ps[6], ps[7]:
             with patch.object(PositionTracker, "_close_strategy", AsyncMock()) as close:
                 _, skipped = await tracker._square_off_strategies(dict(tracker._positions))
         assert skipped == set() and close.await_count == 1
         assert broker.cancelled == ["OWN"]
-        assert broker.reads == 2  # the cancel pass, then the confirmation before the close
+        assert broker.reads == 0 and broker.detail_reads == 1  # was 2 order-book reads
 
-    async def test_nothing_working_reuses_the_clean_read(self):
+    async def test_leg_without_a_stop_id_cancels_nothing_reads_nothing_and_closes(self):
         broker = FakeBroker([_row("OTHER", "ORB-PY")])
-        tracker = _tracker(("PFC", "ORB"))
+        tracker = _tracker(("PFC", "ORB", ""))
+        _prime(tracker)
         ps = _patches(broker)
         with ps[0], ps[1], ps[2], ps[3], ps[4], ps[5], ps[6], ps[7]:
-            skipped = await tracker._square_off_strategies(dict(tracker._positions))
-        assert skipped == (set(), set())
-        assert broker.reads == 1
+            with patch.object(PositionTracker, "_close_strategy", AsyncMock()) as close:
+                skipped = await tracker._square_off_strategies(dict(tracker._positions))
+        assert skipped == (set(), set()) and close.await_count == 1
+        assert broker.reads == 0 and broker.detail_reads == 0 and broker.cancel_calls == []
 
-    async def test_one_time_unreadable_book_three_reads_one_cancel(self):
+    async def test_an_unreadable_order_book_does_not_matter_to_the_square_off(self):
         broker = FakeBroker([_row("OWN", "ORB")], unreadable_reads=1)
-        tracker = _tracker(("PFC", "ORB"))
+        tracker = _tracker(("PFC", "ORB", "OWN"))
+        _prime(tracker)
         ps = _patches(broker)
         with ps[0], ps[1], ps[2], ps[3], ps[4], ps[5], ps[6], ps[7]:
             with patch.object(PositionTracker, "_close_strategy", AsyncMock()) as close:
                 _, skipped = await tracker._square_off_strategies(dict(tracker._positions))
         assert skipped == set() and close.await_count == 1
-        assert broker.reads == 3
+        assert broker.reads == 0  # not read at all
         assert broker.cancelled == ["OWN"] and broker.cancel_calls == ["OWN"]
 
-    async def test_permanently_unreadable_book_five_reads_no_close(self):
-        broker = FakeBroker([_row("OWN", "ORB")], unreadable_reads=10_000)
-        tracker = _tracker(("PFC", "ORB"))
+    async def test_an_unreadable_stop_state_is_read_once_and_blocks_the_exit(self):
+        broker = FakeBroker([_row("OWN", "ORB")])
+        broker.unreadable_details = 10_000
+        tracker = _tracker(("PFC", "ORB", "OWN"))
+        _prime(tracker)
         ps = _patches(broker, 0)
         with ps[0], ps[1], ps[2], ps[3], ps[4], ps[5], ps[6], ps[7]:
             with patch.object(PositionTracker, "_close_strategy", AsyncMock()) as close:
-                _, skipped = await tracker._square_off_strategies(dict(tracker._positions))
-        assert skipped == {"ORB"} and close.await_count == 0
-        assert broker.reads == 5  # one pre-cancel read and the four of the confirmation loop
-        assert broker.cancel_calls == [] and broker.cancel_all_calls == []
+                await tracker._square_off_strategies(dict(tracker._positions))
+        assert close.await_count == 0
+        assert broker.detail_reads == 1  # no retry (was five order-book reads)
+        assert broker.cancel_calls == ["OWN"] and broker.cancel_all_calls == []
+        assert [v[0] for v in tracker._eod_blocked.values()] == ["unverifiable"]
 
 
 class _Clock:
@@ -511,23 +569,25 @@ class _Clock:
 class TestTimeExitTimeBudget:
     """Review #5: a per-pass monotonic budget; a dead order book cannot hold the pass past it."""
 
-    READ_COST_S = 19.0  # api.timeout 5 s x 3 tries on a dead book
+    READ_COST_S = 100.0  # a slow stop-state read (the order book is no longer read); 3 of them use the 300 s budget
 
     def _timed(self, broker, clock):
-        real = broker.fetch_orderbook
+        real = broker.fetch_order_detail
 
-        async def slow_read():
+        async def slow_read(order_id, strategy):
             clock.t += self.READ_COST_S
-            return await real()
+            return await real(order_id, strategy)
 
         return slow_read
 
-    async def test_five_strategies_dead_book_pass_ends_inside_the_budget(self):
+    async def test_five_strategies_dead_stop_reads_pass_ends_inside_the_budget(self):
         from signal_engine import tracker as tracker_mod
 
         strategies = [f"S{i}" for i in range(5)]
         symbols = ["PFC", "TCS", "INFY", "SBIN", "ITC"]
-        broker = FakeBroker([_row(f"{s}-STOP", s, sym) for s, sym in zip(strategies, symbols, strict=True)], 10_000)
+        broker = FakeBroker([_row(f"{s}-STOP", s, sym) for s, sym in zip(strategies, symbols, strict=True)])
+        broker.unreadable_details = 10_000
+        broker.book = [{"symbol": sym, "exchange": "NSE", "product": "MIS", "quantity": 50} for sym in symbols]
         tracker = _tracker(*zip(symbols, strategies, strict=True))
         clock = _Clock()
         start = clock.t
@@ -535,29 +595,31 @@ class TestTimeExitTimeBudget:
         note = Logged()
         ps = _patches(broker, 50, note)
         with ps[0], ps[1], ps[2], ps[4], ps[5], ps[6]:
-            with patch("signal_engine.tracker.fetch_orderbook", AsyncMock(side_effect=self._timed(broker, clock))):
+            with patch("signal_engine.tracker.fetch_order_detail", AsyncMock(side_effect=self._timed(broker, clock))):
                 with patch("asyncio.sleep", AsyncMock(side_effect=clock.sleep)):
                     with patch.object(tracker_mod, "_monotonic", clock):
                         with patch.object(PositionTracker, "_close_strategy", close):
                             await tracker.time_exit_all()
         elapsed = clock.t - start
         budget = tracker_mod._TIME_EXIT_BUDGET_S
-        # one read and one wait may be in flight when the budget runs out
+        # one read may be in flight when the budget runs out
         assert elapsed <= budget + self.READ_COST_S + 2
-        assert broker.reads == 15  # three strategies read five times; two are skipped unread
-        assert close.await_count == 0  # no close without a confirmed cancel
-        assert broker.cancel_all_calls == [] and broker.cancel_calls == []
+        assert broker.detail_reads == 3  # three strategies read once each (no retry); two are skipped unread
+        assert len(broker.cancel_calls) == 3
+        assert close.await_count == 0  # no exit without a cancelled zero-fill stop
+        assert broker.cancel_all_calls == []
         assert tracker.tracked_count == 5  # all stay tracked and managed
-        alerts = note.messages("WARNING")
+        critical = note.text("CRITICAL")
         for s in strategies:
-            assert any("TIME EXIT SKIPPED for " + s in a for a in alerts), s
-        assert any("time budget" in a for a in alerts)
+            assert f"strategy={s} " in critical, s
+        assert "no time left before the deadline" in critical
 
     async def test_strategies_after_the_deadline_make_no_reads(self):
         from signal_engine import tracker as tracker_mod
 
         broker = FakeBroker([_row("A-STOP", "A", "PFC")])
         tracker = _tracker(("PFC", "A"))
+        _prime(tracker)
         clock = _Clock()
         tracker._time_exit_deadline = clock.t - 1  # already past
         ps = _patches(broker, 0)
@@ -565,19 +627,21 @@ class TestTimeExitTimeBudget:
             with patch("asyncio.sleep", AsyncMock(side_effect=clock.sleep)):
                 with patch.object(tracker_mod, "_monotonic", clock):
                     with patch.object(PositionTracker, "_close_strategy", AsyncMock()) as close:
-                        _, skipped = await tracker._square_off_strategies(dict(tracker._positions))
-        assert skipped == {"A"} and close.await_count == 0
-        assert broker.reads == 0 and broker.cancel_calls == []
+                        await tracker._square_off_strategies(dict(tracker._positions))
+        assert close.await_count == 0
+        assert [v[0] for v in tracker._eod_blocked.values()] == ["still open"]  # was: skipped == {"A"}
+        assert broker.reads == 0 and broker.detail_reads == 0 and broker.cancel_calls == []
 
-    async def test_verify_retry_stops_when_the_budget_is_gone(self):
+    async def test_no_second_close_when_the_budget_is_gone_after_the_exit(self):
         from signal_engine import tracker as tracker_mod
 
         broker = FakeBroker([_row("OWN", "ORB")])
-        tracker = _tracker(("PFC", "ORB"))
+        broker.book = [{"symbol": "PFC", "exchange": "NSE", "product": "MIS", "quantity": 50}]
+        tracker = _tracker(("PFC", "ORB", "OWN"))
         clock = _Clock()
         note = Logged()
 
-        def close_slowly(strategy, symbols):
+        def close_slowly(strategy, symbols, **kw):
             clock.t += tracker_mod._TIME_EXIT_BUDGET_S + 1
 
         close = AsyncMock(side_effect=close_slowly)
@@ -587,13 +651,14 @@ class TestTimeExitTimeBudget:
                 with patch.object(tracker_mod, "_monotonic", clock):
                     with patch.object(PositionTracker, "_close_strategy", close):
                         await tracker.time_exit_all()
-        assert close.await_count == 1  # the re-close was not sent: its cancel cannot be confirmed
-        assert broker.cancel_all_calls == []
+        assert close.await_count == 1  # never re-closed (no retry loop at all)
+        assert broker.cancel_all_calls == [] and broker.cancel_calls == ["OWN"]
         assert tracker.tracked_count == 1
+        assert "EOD still open" in note.text("CRITICAL")
 
 
 class TestBudgetAgainstFailsafe:
-    READ_COST_S = TestTimeExitTimeBudget.READ_COST_S
+    READ_COST_S = 19.0  # api.timeout 5 s x 3 tries on a dead read (unchanged model)
 
     def test_budget_leaves_room_before_the_failsafe_square_off(self):
         # The 14:55 openAlgoSquareOff task is independent of the time exit and still cancels and

@@ -607,6 +607,25 @@ def _parse_strategy_profiles(yml: dict) -> dict[str, dict]:
         # global no_progress.enabled, CNC legs default to OFF (see no_progress_applies).
         if profile.get("no_progress_enabled") is not None:
             entry["no_progress_enabled"] = bool(profile["no_progress_enabled"])
+        # Optional per-strategy EOD time, MIS profiles only; an absent key inherits the global
+        # time_exit value (decisions log section 12). Integers only, same rules as time_exit.
+        override = {k: profile[k] for k in ("time_exit_hour", "time_exit_minute") if k in profile}
+        if override:
+            name = f"strategy_profiles.{str(strategy_key).upper()}"
+            if entry["product"] != "MIS":
+                raise ConfigError(
+                    f"{name}.time_exit_hour/time_exit_minute: a per-strategy EOD time applies to "
+                    f"MIS profiles only (product is {entry['product']!r})"
+                )
+            time_exit = yml.get("time_exit", {})
+            time_exit = time_exit if isinstance(time_exit, dict) else {}
+            _check_eod_time(
+                name,
+                override.get("time_exit_hour", time_exit.get("hour", 15)),
+                override.get("time_exit_minute", time_exit.get("minute", 0)),
+                keys=("time_exit_hour", "time_exit_minute"),
+            )
+            entry.update(override)
         profiles[strategy_key.upper()] = entry
     return profiles
 
@@ -724,11 +743,54 @@ def _time_exit_fields(yml: dict) -> dict:
     time_exit = yml.get("time_exit", {})
     if not isinstance(time_exit, dict):
         time_exit = {}
+    enabled = bool(time_exit.get("enabled", False))
+    hour, minute = time_exit.get("hour", 15), time_exit.get("minute", 0)
+    if enabled:
+        _check_eod_time("time_exit", hour, minute)
     return {
-        "time_exit_enabled": bool(time_exit.get("enabled", False)),
-        "time_exit_hour": int(time_exit.get("hour", 15)),
-        "time_exit_minute": int(time_exit.get("minute", 0)),
+        "time_exit_enabled": enabled,
+        "time_exit_hour": int(hour),
+        "time_exit_minute": int(minute),
     }
+
+
+# EOD time rules (decisions log section 12): integer hour/minute, not before 09:15, and not after
+# 14:50 while the old 14:55 account-wide Windows task exists. Remove or raise EOD_TIME_CAP only by
+# an approved change when that task is retired.
+EOD_TIME_FLOOR = (9, 15)
+EOD_TIME_CAP = (14, 50)
+
+
+def _check_eod_time(name: str, hour, minute, keys=("hour", "minute")) -> None:
+    """Raise ConfigError naming the setting unless hour and minute are a valid EOD time.
+
+    `name` is the config path ("time_exit" or "strategy_profiles.<TAG>"); `keys` the two key names.
+    """
+    for key, val in zip(keys, (hour, minute)):
+        if isinstance(val, bool) or not isinstance(val, int):
+            raise ConfigError(f"{name}.{key} must be an integer, got {val!r}")
+    where = f"{name}.{keys[0]}/{keys[1]}"
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        raise ConfigError(f"{where} out of range: {hour}:{minute}")
+    if (hour, minute) < EOD_TIME_FLOOR or (hour, minute) > EOD_TIME_CAP:
+        raise ConfigError(
+            f"{where} {hour:02d}:{minute:02d} must be between "
+            f"{EOD_TIME_FLOOR[0]:02d}:{EOD_TIME_FLOOR[1]:02d} and {EOD_TIME_CAP[0]:02d}:{EOD_TIME_CAP[1]:02d} "
+            "while the 14:55 square-off task exists"
+        )
+
+
+def eod_time_for(cfg, strategy: str) -> tuple[int, int]:
+    """The (hour, minute) EOD time of `strategy`: its MIS profile override, else the global time."""
+    profiles = getattr(cfg, "strategy_profiles", None)
+    profile = profiles.get((strategy or "").strip().upper()) if isinstance(profiles, dict) else None
+    glob = (cfg.time_exit_hour, cfg.time_exit_minute)
+    if isinstance(profile, dict) and profile.get("product") == "MIS":
+        return (
+            profile.get("time_exit_hour", glob[0]),
+            profile.get("time_exit_minute", glob[1]),
+        )
+    return glob
 
 
 def _positive(section: dict, name: str, key: str, cast):

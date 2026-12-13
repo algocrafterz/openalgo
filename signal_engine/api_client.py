@@ -451,6 +451,23 @@ async def fetch_order_status(order_id: str, strategy: str) -> str:
         return ""
 
 
+async def fetch_order_detail(order_id: str, strategy: str) -> dict | None:
+    """ONE orderstatus read: the reply's data dict, or None on any failure / non-success reply.
+
+    Used by the EOD stop gate, which needs the status and the filled quantity from the same
+    answer. Read only; no retry.
+    """
+    try:
+        data = await _post_json("orderstatus", _auth(strategy=strategy, orderid=order_id))
+        if data.get("status") != "success":
+            return None
+        detail = data.get("data")
+        return detail if isinstance(detail, dict) else None
+    except Exception as e:
+        logger.error(f"Failed to fetch order detail for {order_id}: {e}")
+        return None
+
+
 async def fetch_order_fill_price(order_id: str, strategy: str, max_attempts: int = 3) -> float | None:
     """Fetch average fill price for a completed order.
 

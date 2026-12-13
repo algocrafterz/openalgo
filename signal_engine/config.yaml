@@ -508,6 +508,11 @@ time_exit:
                                  # last-half-hour spread widening. Keep breakout.pine's
                                  # timeExitHour/Minute inputs in step with this.
 
+# Optional per-strategy EOD time: add integer time_exit_hour / time_exit_minute to an MIS entry in
+# strategy_profiles (absent = this global time). One pass runs per distinct time, earliest first; the
+# day summary runs once after the last. Valid range 09:15-14:50 (cap while the 14:55 Windows task
+# exists); startup aborts otherwise, naming the setting.
+
 # ── Python signal runner ─────────────────────────────────
 # Computes strategy signals in Python from broker bars at every bar close and feeds them into
 # the same pipeline the Pine alerts use (docs/PYTHON-RUNNER-SPEC.md).

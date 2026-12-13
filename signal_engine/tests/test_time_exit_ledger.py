@@ -57,18 +57,20 @@ def _closed_book(symbol="RELIANCE", ltp=2510.0):
     return [{"symbol": symbol, "quantity": 0, "ltp": ltp, "today_realized_pnl": 0.0}]
 
 
+async def _fake_close(self, strategy, symbols, only_key=None):
+    """_close_strategy stand-in that counts as one exit sent (checkpoint 4: a leg with no exit
+    attempt is a blocked leg, never read as closed from a flat row)."""
+    self._eod_attempt_keys.add(only_key)
+
+
 async def _run_time_exit(
-    tracker, *, orderbook=None, fill=2510.0, book=None, open_qty=0, realised=0.0, open_fn=None,
+    tracker, *, orderbook=None, fill=2510.0, book=None, realised=0.0, book_fn=None,
 ):
     with (
         patch("signal_engine.api_client.cancel_all_orders", new_callable=AsyncMock),
-        patch.object(PositionTracker, "_close_strategy", new_callable=AsyncMock),
-        patch(
-            "signal_engine.tracker.fetch_net_position",
-            open_fn or AsyncMock(return_value=open_qty),
-        ),
+        patch.object(PositionTracker, "_close_strategy", _fake_close),
         patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=realised)),
-        patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=book)),
+        patch("signal_engine.tracker.fetch_positionbook", book_fn or AsyncMock(return_value=book)),
         patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=orderbook)),
         patch("signal_engine.tracker.fetch_order_fill_price", AsyncMock(return_value=fill)),
         patch("asyncio.sleep", new_callable=AsyncMock)
@@ -170,8 +172,11 @@ class TestTimeExitWritesTheLedgerRow:
     async def test_a_position_the_broker_still_holds_gets_no_closing_row(self):
         """A row would claim a close that did not happen."""
         tracker, _ = _tracker_with(_position())
-        await _run_time_exit(tracker, orderbook=[_sell_order()], book=_closed_book(), open_qty=50)
+        held = [{"symbol": "RELIANCE", "exchange": "NSE", "product": "MIS", "quantity": 50,
+                 "ltp": 2510.0, "today_realized_pnl": 0.0}]
+        await _run_time_exit(tracker, orderbook=[_sell_order()], book=held)
         assert _exit_rows() == []
+        assert tracker.tracked_count == 1  # still tracked, reported still open by the pass
 
 
 @pytest.mark.asyncio
@@ -226,12 +231,13 @@ class TestTimeExitAndThePollDoNotBookTheSameClose:
         tracker, _ = _tracker_with(_position())
         seen = {}
 
-        async def open_position(*_a, **_k):
+        async def positionbook(*_a, **_k):
+            # the pass's final position-book read: the verification step
             seen["during_verify"] = tracker._time_exit_active
-            return 0
+            return _closed_book()
 
         await _run_time_exit(
-            tracker, orderbook=[_sell_order()], book=_closed_book(), open_fn=open_position
+            tracker, orderbook=[_sell_order()], book_fn=positionbook
         )
         assert seen["during_verify"] is True
         assert tracker._time_exit_active is False

@@ -296,7 +296,8 @@ class TestD_NoSendThatCouldEndAfterTheDeadline:
 
 
 def _with_place(h, b):
-    """place_sl_order that really adds a working stop to the fake book and logs the call."""
+    """place_sl_order that really adds a working stop to the fake book and logs the call.
+    (Restored in checkpoint 4: still used by test_time_exit_followup_b for the old helpers.)"""
     async def place(**kwargs):
         b.log.append(("place", (kwargs["symbol"], kwargs["quantity"])))
         b.w.advance(2.0)
@@ -306,86 +307,34 @@ def _with_place(h, b):
     h.place.side_effect = place
 
 
-def _stopless_pass_broker(w):
-    """The cancel is accepted, then the book is unreadable until 80 s later: the confirmation
-    gives up and the final read finds the position open and no stop."""
-    b = Broker(w, [_row("SL1")], qty=50, dead=lambda wd: 0 <= b.since_cancel() < 80)
-    return b
-
-
 @pytest.mark.asyncio
-class TestE_StopPlacedDirectly:
-    async def test_accepted_cancel_then_budget_gone_places_and_confirms_the_stop(self):
+class TestE_NoStopIsPlacedInThePass:
+    """INVERT of TestE_StopPlacedDirectly (R3): the pass places no replacement stop in any outcome."""
+
+    async def test_accepted_cancel_then_unreadable_stop_state_places_no_stop(self):
         w = World(14, 52, 20)  # 130 s to 14:54:30
-        b = _stopless_pass_broker(w)
+        b = Broker(w, [_row("SL1")], qty=50, detail_dead=lambda wd: b.since_cancel() >= 0)
         tracker = _tracker(("PFC", STRAT))
         pos = tracker.find_position("PFC", STRAT)
-        sl, qty = pos.sl, pos.quantity
         with Harness(w, b, tracker) as h:
-            _with_place(h, b)
             await tracker.time_exit_all()
         assert b.count("send") == 0  # no exit order of any kind
-        assert h.place.await_count == 1
-        kwargs = h.place.await_args.kwargs
-        assert (kwargs["symbol"], kwargs["quantity"], kwargs["sl_price"]) == ("PFC", qty, sl)
-        assert (kwargs["strategy_tag"], kwargs["direction"]) == (STRAT, Direction.LONG)
-        assert pos.sl_order_id == "NEWSTOP"
-        # confirmed by an order book read made after the placement
-        idx = [k for k, _ in b.log]
-        assert "orderbook" in idx[idx.index("place"):]
-        (alert,) = h.skip_alerts(STRAT)
-        assert "placed" in alert and "confirmed" in alert and "NEWSTOP" in alert
-        assert "within seconds" not in alert and "14:55" in alert
+        assert h.place.await_count == 0  # was 1: no stop restoration
+        assert pos.sl_order_id == "SL1"  # the id is not replaced
+        assert sum("EOD unverifiable" in m and "SL1" in m for m in h.logged) == 1
         assert w.now <= w.hard
 
-    async def test_placement_refused_says_no_stop_could_be_confirmed(self):
-        w = World(14, 52, 20)
-        b = _stopless_pass_broker(w)
-        tracker = _tracker(("PFC", STRAT))
-        pos = tracker.find_position("PFC", STRAT)
-        refused = TradeResult(status=OrderStatus.ERROR, message="rejected")
-        with Harness(w, b, tracker, place_result=refused) as h:
-            await tracker.time_exit_all()
-        assert h.place.await_count == 1
-        (alert,) = h.skip_alerts(STRAT)
-        assert "could not be confirmed" in alert and "14:55" in alert
-        assert "placed and confirmed" not in alert and "within seconds" not in alert
-        assert pos.sl_order_id == ""
-        assert b.count("send") == 0
-
-    async def test_accepted_but_not_on_the_book_is_not_claimed_as_confirmed(self):
-        w = World(14, 52, 20)
-        b = _stopless_pass_broker(w)  # place returns an id, the fake book never shows it
-        tracker = _tracker(("PFC", STRAT))
-        with Harness(w, b, tracker) as h:
-            await tracker.time_exit_all()
-        (alert,) = h.skip_alerts(STRAT)
-        assert "could not be confirmed" in alert and "placed and confirmed" not in alert
-
-    async def test_no_time_left_makes_no_call_and_says_so(self):
-        w = World(14, 52, 50)  # the final read ends with about 32 s left: below the 39 s needed
-        b = Broker(w, [_row("SL1")], qty=50, dead=lambda wd: 0 <= b.since_cancel() < 62)
-        tracker = _tracker(("PFC", STRAT))
-        with Harness(w, b, tracker) as h:
-            await tracker.time_exit_all()
-        assert h.place.await_count == 0
-        (alert,) = h.skip_alerts(STRAT)
-        assert "no time" in alert and "14:55" in alert
-        assert "within seconds" not in alert and "placed and confirmed" not in alert
-
-    async def test_bracket_enabled_off_places_nothing_and_says_so(self):
+    async def test_bracket_enabled_off_changes_nothing_in_the_pass(self):
         from signal_engine import config as config_mod
 
         w = World(14, 52, 20)
-        b = _stopless_pass_broker(w)
+        b = Broker(w, [_row("SL1")], qty=50)
         tracker = _tracker(("PFC", STRAT))
         off = dataclasses.replace(config_mod.settings, bracket_enabled=False)
         with patch("signal_engine.config.settings", off), Harness(w, b, tracker) as h:
             await tracker.time_exit_all()
         assert h.place.await_count == 0
-        (alert,) = h.skip_alerts(STRAT)
-        assert "switched off" in alert and "14:55" in alert
-        assert "placed and confirmed" not in alert and "within seconds" not in alert
+        assert b.count("cancel") == 1 and b.count("send") == 1
 
 
 def _left_open_rig(*legs, hard_left=100.0, now=(14, 53, 0), net=None, accepted=None, rows=()):
@@ -529,18 +478,22 @@ class TestL_CancelRacingAFill:
         with Harness(w, b, tracker) as h:
             with patch("signal_engine.tracker.cancel_order", AsyncMock(side_effect=racing_cancel)):
                 await tracker.time_exit_all()
-        (alert,) = h.skip_alerts(STRAT)
-        assert "closed" in alert and "cancelled" not in alert
+        # RETARGET: a completed stop is reported as such, no exit is sent beside it
+        (line,) = [m for m in h.logged if m.startswith("EOD still open")]
+        assert "complete" in line and "SL1" in line and "cancelled" not in line
+        assert tracker._cancel_accepted == {}  # the refused cancel was never recorded as accepted
         assert h.place.await_count == 0 and b.count("send") == 0
 
-    async def test_an_accepted_cancel_is_recorded_as_cancelled(self):
+    async def test_an_accepted_cancel_followed_by_a_cancelled_zero_fill_stop_gives_one_exit(self):
+        # RETARGET of "an accepted cancel is recorded as cancelled": the cancel is accepted, the stop reads
+        # cancelled with nothing filled: exactly one exit is sent and no problem is reported
         w = World(14, 52, 50)
-        b = Broker(w, [_row("SL1")], qty=0, cancel_cost=55.0)
+        b = Broker(w, [_row("SL1")], qty=50, cancel_cost=20.0)
         tracker = _tracker(("PFC", STRAT))
         with Harness(w, b, tracker) as h:
             await tracker.time_exit_all()
-        (alert,) = h.skip_alerts(STRAT)
-        assert "closed" in alert and "cancelled" in alert
+        assert b.count("cancel") == 1 and b.count("send") == 1
+        assert not any("EOD still open" in m or "EOD unverifiable" in m for m in h.logged)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -551,27 +504,27 @@ class TestL_CancelRacingAFill:
 @pytest.mark.asyncio
 class TestM_PassStartingAtOrAfterTheDeadline:
     @pytest.mark.parametrize("start", [(14, 54, 30), (14, 54, 31), (14, 54, 59)])
-    async def test_nothing_is_read_cancelled_or_sent_and_one_honest_alert_goes_out(self, start):
+    async def test_nothing_is_read_cancelled_or_sent_and_one_report_is_logged(self, start):
         w = World(*start)
         b = Broker(w, [_row("SL1")], qty=50)
         tracker = _tracker(("PFC", STRAT))
         with Harness(w, b, tracker) as h:
             await tracker.time_exit_all()
         assert b.log == [] and h.sleeps == []
-        (alert,) = h.skip_alerts(STRAT)
-        assert "14:55 square-off closes" in alert
-        assert "by hand before" not in alert
+        (line,) = [m for m in h.logged if m.startswith("EOD still open")]
+        assert f"strategy={STRAT} " in line and "no time left before the deadline" in line
         assert tracker.tracked_count == 1
 
-    async def test_after_the_14_55_failsafe_the_alert_says_it_has_run(self):
+    async def test_after_the_14_55_failsafe_nothing_is_done_and_the_leg_is_reported(self):
         w = World(14, 56, 0)  # an engine restart, after the failsafe
         b = Broker(w, [_row("SL1")], qty=50)
         tracker = _tracker(("PFC", STRAT))
         with Harness(w, b, tracker) as h:
             await tracker.time_exit_all()
         assert b.log == []
-        (alert,) = h.skip_alerts(STRAT)
-        assert "has already run" in alert and "closes any open position" not in alert
+        (line,) = [m for m in h.logged if m.startswith("EOD still open")]
+        assert "no time left before the deadline" in line
+        assert tracker.tracked_count == 1
 
     async def test_after_the_market_close_there_is_no_alert_only_clean_up(self):
         w = World(15, 31, 0)
@@ -583,15 +536,16 @@ class TestM_PassStartingAtOrAfterTheDeadline:
         assert [a for a in h.alerts if a.startswith("TIME EXIT")] == []
         assert tracker._time_exit_active is False
 
-    async def test_the_90_s_start_gate_alert_says_the_failsafe_closes_it(self):
-        w = World(14, 53, 30)  # 60 s to the deadline: below the 90 s the first cancel needs
+    async def test_sixty_seconds_to_the_deadline_is_enough_for_the_new_start_gate(self):
+        # INVERT of "the 90 s start gate": a leg now needs cancel + stop read + close-begin (40 s), so a
+        # pass starting 60 s before the deadline cancels the own stop and sends the one exit
+        w = World(14, 53, 30)
         b = Broker(w, [_row("SL1")], qty=50)
         tracker = _tracker(("PFC", STRAT))
         with Harness(w, b, tracker) as h:
             await tracker.time_exit_all()
-        assert b.count("cancel") == 0 and b.count("send") == 0
-        (alert,) = h.skip_alerts(STRAT)
-        assert "14:55 square-off closes" in alert and "by hand before" not in alert
+        assert b.count("cancel") == 1 and b.count("send") == 1
+        assert not any("EOD still open" in m for m in h.logged)
 
 
 @pytest.mark.asyncio
@@ -647,7 +601,7 @@ class TestP_HealthyPathUnchanged:
         rows = [_row("A-STOP", "A", "PFC"), _row("A-TP", "A", "PFC", status="open", pricetype="LIMIT"),
                 _row("B-STOP", "B", "TCS")]
         b = Broker(w, rows, qty={"PFC": 50, "TCS": 50})
-        tracker = _tracker(("PFC", "A"), ("TCS", "B"))
+        tracker = _tracker(("PFC", "A", "A-STOP"), ("TCS", "B", "B-STOP"))
         rig = MainRig(w, [_ok("X1"), _ok("X2")], read_cost=0.0, send_cost=1.0)
         original = main_mod._send_exit_with_retries
         sent: list[tuple] = []
@@ -669,10 +623,10 @@ class TestP_HealthyPathUnchanged:
             await tracker.time_exit_all()
         seq = [(k, d if k != "orderbook" else None) for k, d in b.log]
         assert seq == EXPECTED_HEALTHY_SEQUENCE
-        assert h.sleeps == [3]
+        assert h.sleeps == []  # no confirmation wait (was [3])
         assert sent == [("PFC", 50), ("TCS", 50)]
         assert rig.kinds() == ["send", "send"]  # main: two sends, no book read
-        assert h.skip_alerts() == []
+        assert not any("EOD still open" in m or "EOD unverifiable" in m for m in h.logged)
 
 
 class TestConstantsFollowTheSettings:
