@@ -32,7 +32,7 @@ vi.mock('@/components/discretionary-pnl/DiscretionaryPerformance', () => ({
 }))
 vi.mock('@/components/strategy-pnl/EquityDrawdownChart', () => ({
   EquityDrawdownChart: () => null,
-  NET_LINE_COLOR: '#2563eb',
+  GROSS_LINE_COLOR: '#2563eb',
 }))
 vi.mock('@/components/strategy-pnl/StrategyReports', () => ({
   StrategyReports: () => <div data-testid="strategy-reports" />,

@@ -11,7 +11,7 @@ import {
 import { useEffect, useRef, useState } from 'react'
 import type { EquityPoint } from '@/api/strategyPnl'
 
-export const NET_LINE_COLOR = '#6366f1'
+export const GROSS_LINE_COLOR = '#6366f1'
 
 export function EquityDrawdownChart({
   equityCurve,
@@ -88,7 +88,7 @@ export function EquityDrawdownChart({
     const netSeries = chart.addSeries(
       LineSeries,
       {
-        color: NET_LINE_COLOR,
+        color: GROSS_LINE_COLOR,
         lineWidth: 2,
         lineStyle: LineStyle.Dashed,
         priceScaleId: 'right',
@@ -145,9 +145,11 @@ export function EquityDrawdownChart({
     const toTime = (d: string) =>
       Math.floor(new Date(`${d}T00:00:00Z`).getTime() / 1000) as UTCTimestamp
 
-    const equityData = equityCurve.map((p) => ({ time: toTime(p.date), value: p.value }))
-    let runningMax = Number.NEGATIVE_INFINITY
-    const drawdownData = equityCurve.map((p) => {
+    // Net first: the filled curve and the drawdown are after charges. The drawdown starts from
+    // zero, as the Max drawdown card does. The dashed line is the same trades before charges.
+    const equityData = equityCurveNet.map((p) => ({ time: toTime(p.date), value: p.value }))
+    let runningMax = 0
+    const drawdownData = equityCurveNet.map((p) => {
       runningMax = Math.max(runningMax, p.value)
       return { time: toTime(p.date), value: p.value - runningMax }
     })
@@ -156,7 +158,7 @@ export function EquityDrawdownChart({
       equitySeriesRef.current.setData(equityData)
       drawdownSeriesRef.current.setData(drawdownData)
       netSeriesRef.current?.setData(
-        equityCurveNet.map((p) => ({ time: toTime(p.date), value: p.value }))
+        equityCurve.map((p) => ({ time: toTime(p.date), value: p.value }))
       )
       chartRef.current?.timeScale().fitContent()
     }

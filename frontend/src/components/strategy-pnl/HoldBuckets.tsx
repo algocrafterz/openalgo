@@ -36,7 +36,7 @@ export function HoldBuckets({
               <TableHead className="text-right">Trades</TableHead>
               <TableHead className="text-right">Win Rate</TableHead>
               <TableHead className="text-right">Avg P&amp;L / trade</TableHead>
-              <TableHead className="text-right">Net P&amp;L</TableHead>
+              <TableHead className="text-right">Gross P&amp;L</TableHead>
               <TableHead className="w-32 hidden sm:table-cell" />
             </TableRow>
           </TableHeader>

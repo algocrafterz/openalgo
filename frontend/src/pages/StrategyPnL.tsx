@@ -102,7 +102,7 @@ function LegsTable({
               <TableHead className="text-right">Qty</TableHead>
               <TableHead className="text-right">Avg Price</TableHead>
               <TableHead className="text-right">LTP</TableHead>
-              <TableHead className="text-right">Today Realized</TableHead>
+              <TableHead className="text-right">Today Realized (before charges)</TableHead>
               <TableHead className="text-right">Unrealized</TableHead>
             </TableRow>
           </TableHeader>
@@ -208,13 +208,13 @@ function StrategyRow({
         </div>
         <div className="grid grid-cols-3 gap-x-6 gap-y-1 text-right text-sm">
           <Stat
-            label="Today Realized"
+            label="Today Realized (before charges)"
             value={strategy.today_realized}
             formatCurrency={formatCurrency}
           />
           <Stat label="Unrealized" value={strategy.unrealized} formatCurrency={formatCurrency} />
           <Stat
-            label="Today Total"
+            label="Today Total (before charges)"
             value={strategy.today_total}
             formatCurrency={formatCurrency}
             bold
@@ -257,13 +257,13 @@ function PortfolioTotal({
           <div className="font-semibold">All strategies combined</div>
           <div className="grid grid-cols-3 gap-x-6 gap-y-1 text-right text-sm">
             <Stat
-              label="Today Realized"
+              label="Today Realized (before charges)"
               value={totals.today_realized}
               formatCurrency={formatCurrency}
             />
             <Stat label="Unrealized" value={totals.unrealized} formatCurrency={formatCurrency} />
             <Stat
-              label="Today Total"
+              label="Today Total (before charges)"
               value={totals.today_total}
               formatCurrency={formatCurrency}
               bold

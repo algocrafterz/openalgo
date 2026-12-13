@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { edgeShortLabel, fmtDuration, fmtR } from './strategyPnlView'
+import {
+  chargesLabel,
+  edgeShortLabel,
+  fmtDuration,
+  fmtR,
+  netLabel,
+  sampleText,
+} from './strategyPnlView'
 
 describe('fmtDuration', () => {
   it('shows an em dash when unknown', () => {
@@ -28,5 +35,24 @@ describe('edge labels and fmtR', () => {
     expect(fmtR(1.5)).toBe('+1.50R')
     expect(fmtR(-0.25)).toBe('-0.25R')
     expect(fmtR(null)).toBe('—')
+  })
+})
+
+describe('charges labels', () => {
+  it('names the basis of the charges taken off', () => {
+    expect(chargesLabel({ charges_basis: 'recorded' })).toBe('Charges (recorded)')
+    expect(netLabel({ charges_basis: 'recorded' })).toBe('Net P&L (after recorded charges)')
+    expect(chargesLabel({ charges_basis: 'estimated' })).toBe('Est. charges')
+    expect(chargesLabel({})).toBe('Est. charges')
+    expect(
+      netLabel({ charges_basis: 'mixed', charges_recorded_legs: 2, charges_total_legs: 5 })
+    ).toBe('Net P&L (after charges, 2 of 5 recorded)')
+  })
+
+  it('shows the sample next to a verdict', () => {
+    expect(sampleText({ trades: 1, trades_total: 1, sessions: 1 })).toBe('1 trade, 1 session')
+    expect(sampleText({ trades: 4, trades_total: 6, sessions: 2 })).toBe(
+      '4 of 6 trades with known charges, 2 sessions'
+    )
   })
 })

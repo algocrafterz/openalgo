@@ -1,6 +1,5 @@
 import type { StrategyComparisonResponse } from '@/api/strategyPnl'
-import { GradeBadge } from '@/components/strategy-pnl/InsightsPanel'
-import { ValidationBadge } from '@/components/strategy-pnl/ValidationStatusCard'
+import { VerdictBadge } from '@/components/strategy-pnl/VerdictBadge'
 import {
   Table,
   TableBody,
@@ -34,11 +33,8 @@ export function PortfolioComparison({
           <TableRow>
             <TableHead>Net P&amp;L</TableHead>
             <TableHead className="text-right">Net PF</TableHead>
-            <TableHead className="text-right">Return on capital</TableHead>
             <TableHead className="text-right">Max drawdown (net)</TableHead>
-            <TableHead className="text-right">Recovery</TableHead>
-            <TableHead className="text-right">Grade</TableHead>
-            <TableHead className="text-right">Validation</TableHead>
+            <TableHead className="text-right">Verdict</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -48,23 +44,10 @@ export function PortfolioComparison({
               {p.net_profit_factor?.toFixed(2) ?? dash}
             </TableCell>
             <TableCell className="text-right font-mono">
-              {p.return_on_capital_pct.toFixed(2)}%
-            </TableCell>
-            <TableCell className="text-right font-mono">
-              {money(Math.abs(p.max_drawdown))} ({p.max_drawdown_pct.toFixed(2)}%)
-            </TableCell>
-            <TableCell className="text-right font-mono">
-              {p.recovery_factor?.toFixed(2) ?? dash}
-            </TableCell>
-            <TableCell className="text-right" title={p.overall_note ?? undefined}>
-              <GradeBadge grade={p.overall_grade} preliminary={p.preliminary_grade} />
+              {money(Math.abs(p.max_drawdown))}
             </TableCell>
             <TableCell className="text-right">
-              <ValidationBadge
-                state={p.validation_status}
-                label={p.validation_label}
-                title={p.validation_summary}
-              />
+              <VerdictBadge verdict={p.verdict} />
             </TableCell>
           </TableRow>
         </TableBody>
@@ -141,8 +124,7 @@ export function PortfolioComparison({
       <p className="text-xs text-muted-foreground">
         Everything here is after estimated charges. Correlation needs at least 20 trading sessions,
         and with few sessions it moves a lot; a low number now does not show the strategies will
-        keep hedging each other. Return on capital uses the reference capital the recorded trades
-        were sized on.
+        keep hedging each other.
       </p>
     </div>
   )

@@ -5,7 +5,6 @@ import { useSearchParams } from 'react-router'
 import { discretionaryPnlApi } from '@/api/discretionaryPnl'
 import {
   type BrokerCharges,
-  type CapitalView,
   type DailyPnlPoint,
   type DateRange,
   type PerformancePeriod,
@@ -19,22 +18,28 @@ import { SourceSelector } from '@/components/discretionary-pnl/SourceSelector'
 import { StrategyModeBadge } from '@/components/StrategyModeBadge'
 import { CloseBreakdowns } from '@/components/strategy-pnl/CloseBreakdowns'
 import { EdgeCheckCard } from '@/components/strategy-pnl/EdgeCheckCard'
-import { EquityDrawdownChart, NET_LINE_COLOR } from '@/components/strategy-pnl/EquityDrawdownChart'
+import {
+  EquityDrawdownChart,
+  GROSS_LINE_COLOR,
+} from '@/components/strategy-pnl/EquityDrawdownChart'
 import { HoldBuckets } from '@/components/strategy-pnl/HoldBuckets'
 import { HoldStatsRow } from '@/components/strategy-pnl/HoldStats'
-import { ExcursionCard, GradeBadge, InsightsPanel } from '@/components/strategy-pnl/InsightsPanel'
+import { ExcursionCard, InsightsPanel } from '@/components/strategy-pnl/InsightsPanel'
 import { MarketStateCard } from '@/components/strategy-pnl/MarketStateCard'
 import { MetricCard } from '@/components/strategy-pnl/MetricCard'
+import { ModeComparisonCard } from '@/components/strategy-pnl/ModeComparisonCard'
+import {
+  ChargesImpactSection,
+  ProfitabilitySection,
+  QualitySection,
+  RiskSection,
+} from '@/components/strategy-pnl/PerformanceSummary'
 import { PortfolioComparison } from '@/components/strategy-pnl/PortfolioComparison'
 import { SessionSummary } from '@/components/strategy-pnl/SessionSummary'
 import { SessionTrades } from '@/components/strategy-pnl/SessionTrades'
-import { StrategyEvaluationCard } from '@/components/strategy-pnl/StrategyEvaluationCard'
+import { StrategyComparisonTable } from '@/components/strategy-pnl/StrategyComparisonTable'
 import { StrategyFilterPicker } from '@/components/strategy-pnl/StrategyFilterPicker'
 import { StrategyReports } from '@/components/strategy-pnl/StrategyReports'
-import {
-  ValidationBadge,
-  ValidationStatusCard,
-} from '@/components/strategy-pnl/ValidationStatusCard'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -54,19 +59,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { useDebouncedCommit } from '@/hooks/useDebouncedCommit'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
-import {
-  type CapitalMode,
-  capitalProblem,
-  clearStoredCapital,
-  loadStoredCapital,
-  parseCapital,
-  planCapitalForMode,
-  REFERENCE_CAPITAL_PER_STRATEGY,
-  saveStoredCapital,
-  scaleRupeeFigures,
-} from '@/lib/capital'
 import {
   DISCRETIONARY_SOURCE,
   resolveSource,
@@ -80,13 +73,10 @@ import {
   writeStrategyFilter,
 } from '@/lib/strategyFilter'
 import {
-  chargesHint,
-  edgeShortLabel,
+  type ChargesBasisFields,
+  chargesLabel,
   fmtDate,
-  fmtDuration,
-  fmtR,
   pnlClass,
-  rCoverage,
   rExcludedText,
   slippageHint,
   todayIst,
@@ -156,7 +146,7 @@ function SymbolTable({
               <TableHead>Symbol</TableHead>
               <TableHead className="text-right">Trades</TableHead>
               <TableHead className="text-right">Win Rate</TableHead>
-              <TableHead className="text-right">Net P&amp;L</TableHead>
+              <TableHead className="text-right">Gross P&amp;L</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -180,10 +170,12 @@ function SymbolTable({
 function BrokerChargesCard({
   rows,
   assumed,
+  basis,
   formatCurrency,
 }: {
   rows: BrokerCharges[]
   assumed: boolean
+  basis: ChargesBasisFields
   formatCurrency: (value: number) => string
 }) {
   if (rows.length === 0) return null
@@ -199,9 +191,9 @@ function BrokerChargesCard({
               <TableHead>Broker</TableHead>
               <TableHead className="text-right">Trades</TableHead>
               <TableHead className="text-right">Gross P&amp;L</TableHead>
-              <TableHead className="text-right">Est. charges</TableHead>
+              <TableHead className="text-right">{chargesLabel(basis)}</TableHead>
               <TableHead className="text-right">Charges % of profit</TableHead>
-              <TableHead className="text-right">After charges</TableHead>
+              <TableHead className="text-right">Net P&amp;L</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -313,132 +305,35 @@ function CalendarHeatmap({
   )
 }
 
-function EquityLegend({ coverage }: { coverage: { covered: number; total: number } | undefined }) {
+function EquityLegend({
+  coverage,
+  basis,
+}: {
+  coverage: { covered: number; total: number } | undefined
+  basis: ChargesBasisFields
+}) {
   const partial = !!coverage && coverage.covered < coverage.total
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-2 text-xs text-muted-foreground">
       <span className="flex items-center gap-1">
         <span className="inline-block h-0.5 w-4 bg-green-500" />
-        Equity
+        Equity after charges
       </span>
       <span className="flex items-center gap-1">
         <span
           className="inline-block w-4 border-t-2 border-dashed"
-          style={{ borderColor: NET_LINE_COLOR }}
+          style={{ borderColor: GROSS_LINE_COLOR }}
         />
-        After est. charges
+        Before charges
       </span>
       {partial && (
         <span>
-          charges estimated for {coverage.covered} of {coverage.total} trades
+          {chargesLabel(basis)} known for {coverage.covered} of {coverage.total} trades; the rest
+          are left out of the after-charges curve
         </span>
       )}
     </div>
   )
-}
-
-function fmtPct(value: number | null): string {
-  return value === null ? '—' : `${value.toFixed(2)}%`
-}
-
-/** Scaled what-if rupee figures and percent-of-total-capital figures for a capital per strategy. */
-function CapitalViewBlock({
-  view,
-  formatCurrency,
-}: {
-  view: CapitalView
-  formatCurrency: (value: number) => string
-}) {
-  const inr = (v: number) => v.toLocaleString('en-IN')
-  const total = view.total_capital ?? view.capital * view.strategies
-  const basis = `of Rs ${inr(total)}`
-  const tone = (v: number | null) => ({
-    positive: v !== null && v > 0,
-    negative: v !== null && v < 0,
-  })
-  const money = (v: number | null) => (v === null ? '—' : formatCurrency(v))
-  const s = view.scaled
-  const scaleText = view.scale === null ? '' : ` (${Number(view.scale.toPrecision(4))}x)`
-  return (
-    <div className="space-y-2">
-      <h3 className="text-sm font-medium">
-        If you had allocated Rs {inr(view.capital)} per strategy ({view.strategies}{' '}
-        {view.strategies === 1 ? 'strategy' : 'strategies'}, Rs {inr(total)} in total)
-      </h3>
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-        <MetricCard label="Net P&L (scaled)" value={money(s.net_profit)} {...tone(s.net_profit)} />
-        {s.net_after_costs !== null && (
-          <MetricCard
-            label="After est. charges (scaled)"
-            value={money(s.net_after_costs)}
-            {...tone(s.net_after_costs)}
-          />
-        )}
-        <MetricCard
-          label="Max drawdown (scaled)"
-          value={money(s.max_drawdown === null ? null : Math.abs(s.max_drawdown))}
-        />
-        <MetricCard label="Best day (scaled)" value={money(s.best_day)} {...tone(s.best_day)} />
-        <MetricCard label="Worst day (scaled)" value={money(s.worst_day)} {...tone(s.worst_day)} />
-      </div>
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-        <MetricCard
-          label="Return (gross)"
-          value={fmtPct(view.return_pct)}
-          hint={basis}
-          {...tone(view.return_pct)}
-        />
-        <MetricCard
-          label="Return (net of est. charges)"
-          value={fmtPct(view.return_net_pct)}
-          hint={basis}
-          {...tone(view.return_net_pct)}
-        />
-        <MetricCard
-          label="Max drawdown (% of capital)"
-          value={fmtPct(view.max_drawdown_pct_of_capital)}
-          hint={basis}
-          {...tone(view.max_drawdown_pct_of_capital)}
-        />
-        <MetricCard
-          label="Best day"
-          value={fmtPct(view.best_day_pct)}
-          hint={basis}
-          {...tone(view.best_day_pct)}
-        />
-        <MetricCard
-          label="Worst day"
-          value={fmtPct(view.worst_day_pct)}
-          hint={basis}
-          {...tone(view.worst_day_pct)}
-        />
-      </div>
-      <p className="text-xs font-medium text-amber-600 dark:text-amber-400">
-        Every rupee figure on this page (cards, tables, charts, trades) is scaled to this amount.
-        Quantities and prices are as recorded, and the CSV export is not scaled.
-      </p>
-      <p className="text-xs text-muted-foreground">
-        This scales the recorded results as if each strategy had been traded with Rs{' '}
-        {inr(view.capital)} instead of Rs {inr(view.reference_capital)}
-        {scaleText}. It is a straight-line estimate: real quantities, lot sizes, charges and
-        slippage would not scale exactly. Percentages do not change with the amount. Recorded P&L is
-        unchanged.
-      </p>
-    </div>
-  )
-}
-
-function calmarWithheldText(daily: {
-  calmar_sessions?: number
-  calmar_sessions_required?: number
-  calmar_unavailable_reason?: string | null
-}): string | undefined {
-  const sessions = daily.calmar_sessions
-  const required = daily.calmar_sessions_required
-  if (sessions != null && required != null && sessions < required) {
-    return `Calmar withheld: ${sessions} of ${required} sessions`
-  }
-  return daily.calmar_unavailable_reason ?? undefined
 }
 
 export default function StrategyDailyPerformance() {
@@ -565,126 +460,9 @@ export default function StrategyDailyPerformance() {
   const nothingSelected = filter.none === true
   const queriesEnabled = rangeReady && !nothingSelected
 
-  // Capital for the percent-of-capital view. The URL is the source of truth and
-  // each mode remembers its own value, so a Live capital never shows in Sandbox.
-  const urlCapital = searchParams.get('capital')
-  const capital = useMemo(() => parseCapital(urlCapital), [urlCapital])
-  const [capitalText, setCapitalText] = useState(urlCapital ?? '')
   // The mode comes from the app, which is settled before this page renders.
   const appMode = useThemeStore((state) => state.appMode)
-  const clientMode: CapitalMode = appMode === 'analyzer' ? 'analyze' : 'live'
-  // The mode whose capital is now in the URL. Until the URL shows it, the report
-  // is not requested, so no request carries another mode's capital.
-  const [capitalApplied, setCapitalApplied] = useState<
-    { mode: CapitalMode; url: string | null; settled: boolean } | undefined
-  >(undefined)
-  const appliedMode = useRef<CapitalMode | undefined>(undefined)
-  // True while typed text has not been committed, so unmount can still keep it.
-  const capitalDirty = useRef(false)
-  const capitalTextRef = useRef(capitalText)
-  capitalTextRef.current = capitalText
-  const clientModeRef = useRef(clientMode)
-  clientModeRef.current = clientMode
-  // Shown only when a commit finds the text unusable, never while typing.
-  const [capitalMessage, setCapitalMessage] = useState<string | null>(null)
-
-  // Writes the typed capital to the URL and storage. Runs when typing pauses,
-  // on blur and on Enter; a cleared field runs it at once.
-  const commitCapital = (text: string) => {
-    const value = parseCapital(text)
-    capitalDirty.current = false
-    if (text.trim() === '') {
-      setCapitalMessage(null)
-      clearStoredCapital(clientMode)
-      updateParams({ capital: null })
-    } else if (value === null) {
-      // Not sent, and not kept in the URL: the report shows no percentages.
-      setCapitalMessage(capitalProblem(text))
-      updateParams({ capital: null })
-    } else {
-      setCapitalMessage(null)
-      saveStoredCapital(clientMode, value)
-      updateParams({ capital: String(value) })
-    }
-  }
-  const capitalCommit = useDebouncedCommit(commitCapital, 500)
-  const { cancel: cancelCapitalCommit, isPending: capitalCommitPending } = capitalCommit
-
-  // First load and mode switches: apply the mode's capital to the URL before
-  // any report is requested. A pending edit from the other mode is dropped.
-  useEffect(() => {
-    if (!isStrategies) return
-    if (appliedMode.current === clientMode) return
-    const first = appliedMode.current === undefined
-    appliedMode.current = clientMode
-    cancelCapitalCommit()
-    capitalDirty.current = false
-    setCapitalMessage(null)
-    const plan = planCapitalForMode({
-      first,
-      urlCapital,
-      stored: loadStoredCapital(clientMode),
-    })
-    if (plan.remember !== null) saveStoredCapital(clientMode, plan.remember)
-    if (plan.url === 'keep') {
-      setCapitalApplied({ mode: clientMode, url: urlCapital, settled: true })
-      return
-    }
-    setCapitalText(plan.url ?? '')
-    updateParams({ capital: plan.url })
-    setCapitalApplied({ mode: clientMode, url: plan.url, settled: plan.url === urlCapital })
-  }, [clientMode, urlCapital, updateParams, cancelCapitalCommit, isStrategies])
-
-  // A capital still being typed must not reach the URL once the Discretionary source is showing.
-  useEffect(() => {
-    if (!isStrategies) cancelCapitalCommit()
-  }, [isStrategies, cancelCapitalCommit])
-
-  // The URL has caught up with the capital applied for this mode.
-  useEffect(() => {
-    if (capitalApplied && !capitalApplied.settled && capitalApplied.url === urlCapital) {
-      setCapitalApplied({ ...capitalApplied, settled: true })
-    }
-  }, [capitalApplied, urlCapital])
-  const capitalReady = capitalApplied?.mode === clientMode && capitalApplied.settled
-
-  // Back/forward changes the URL; keep the field in step, but never over text
-  // the user is still typing.
-  useEffect(() => {
-    setCapitalText((prev) => {
-      if (capitalCommitPending()) return prev
-      if (parseCapital(prev) === parseCapital(urlCapital)) return prev
-      setCapitalMessage(null)
-      return urlCapital ?? ''
-    })
-  }, [urlCapital, capitalCommitPending])
-
-  // Leaving the page keeps a valid pending capital in storage. No URL write, so
-  // it cannot fight the navigation, and no network call.
-  useEffect(
-    () => () => {
-      if (!capitalDirty.current) return
-      const value = parseCapital(capitalTextRef.current)
-      if (value !== null) saveStoredCapital(clientModeRef.current, value)
-    },
-    []
-  )
-
-  const onCapitalInput = (text: string) => {
-    setCapitalText(text)
-    setCapitalMessage(null)
-    capitalDirty.current = true
-    if (text.trim() === '') capitalCommit.flush(text)
-    else capitalCommit.schedule(text)
-  }
-
-  // Blur and Enter commit only when there is something to commit.
-  const commitCapitalNow = () => {
-    const text = capitalText
-    const differs = parseCapital(text) !== capital
-    const unreported = text.trim() !== '' && parseCapital(text) === null && capitalMessage === null
-    if (capitalCommit.isPending() || differs || unreported) capitalCommit.flush(text)
-  }
+  const clientMode: 'live' | 'analyze' = appMode === 'analyzer' ? 'analyze' : 'live'
 
   const applyDraftRange = () => {
     if (validRange(draftRange)) updateParams({ start: draftRange.start, end: draftRange.end })
@@ -704,9 +482,9 @@ export default function StrategyDailyPerformance() {
   })
 
   const dailyQuery = useQuery({
-    queryKey: ['strategy-daily', clientMode, filter, period, range?.start, range?.end, capital],
-    queryFn: () => strategyPnlApi.daily(filter, period, range, capital),
-    enabled: queriesEnabled && capitalReady && isStrategies,
+    queryKey: ['strategy-daily', clientMode, filter, period, range?.start, range?.end],
+    queryFn: () => strategyPnlApi.daily(filter, period, range),
+    enabled: queriesEnabled && isStrategies,
     refetchInterval: POLL_MS,
   })
 
@@ -714,9 +492,8 @@ export default function StrategyDailyPerformance() {
     queryClient.invalidateQueries({ queryKey: ['strategy-daily-compare'] })
     queryClient.invalidateQueries({ queryKey: ['strategy-daily'] })
   }, [queryClient])
-  // A mode switch changes the daily query key, which is what fetches the new
-  // mode's report once its capital is applied. Refreshing it here would send
-  // the old key out with the old mode's capital.
+  // A mode switch changes the daily query key, which fetches the new mode's report.
+  // Refreshing it here would send the old key out again.
   const refreshCompare = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: ['strategy-daily-compare'] })
   }, [queryClient])
@@ -728,17 +505,7 @@ export default function StrategyDailyPerformance() {
     return () => unsubscribe()
   }, [refreshCompare])
 
-  // With a capital entered, every rupee figure on the page is shown scaled to it.
-  // The factor comes from the daily report; before it arrives, from the typed capital.
-  const scaleFactor =
-    capital === null
-      ? null
-      : (dailyQuery.data?.capital_view?.scale ?? capital / REFERENCE_CAPITAL_PER_STRATEGY)
-  const scaledCompare = useMemo(
-    () => scaleRupeeFigures(compareQuery.data, scaleFactor),
-    [compareQuery.data, scaleFactor]
-  )
-  const strategies = scaledCompare?.strategies ?? []
+  const strategies = compareQuery.data?.strategies ?? []
   const listedNames = compareQuery.data?.all_strategies
   const listedMode = compareQuery.data?.mode
   useEffect(() => {
@@ -755,10 +522,7 @@ export default function StrategyDailyPerformance() {
     () => [...new Set([...knownNames, ...filter.include, ...filter.exclude])].sort(),
     [knownNames, filter]
   )
-  const daily = useMemo(
-    () => scaleRupeeFigures(dailyQuery.data, scaleFactor),
-    [dailyQuery.data, scaleFactor]
-  )
+  const daily = dailyQuery.data
   const dailyMode = daily?.mode
   // The response mode is only a hint. If it differs from the app's mode (another
   // device may have switched), ask the server for its mode, as AuthSync does. A
@@ -808,7 +572,7 @@ export default function StrategyDailyPerformance() {
           <p className="text-muted-foreground">
             {isDisc
               ? 'Trades you placed yourself at the broker, rebuilt from the fill ledger: realized P&L before and after estimated charges, open positions and unrealized P&L when you fetch prices.'
-              : "Day-by-day strategy performance with professional trade evaluation metrics - win rate, profit factor, expectancy in R, estimated charges, Sharpe/Sortino/Calmar, drawdown and streaks. 1D shows the last traded session's trades instead of ratios. Live and Analyze mode are tracked separately."}
+              : "Day-by-day strategy performance after charges - net profit, expectancy, drawdown, trade quality, consistency and charges impact, with one verdict per strategy and the sample behind it. 1D shows the last traded session's trades instead of ratios. Sandbox and Live are tracked separately."}
           </p>
           {isStrategies && shownRange && (
             <p className="text-sm mt-1">
@@ -845,28 +609,7 @@ export default function StrategyDailyPerformance() {
             onChange={setSource}
           />
           {isStrategies && (
-            <>
-              <StrategyFilterPicker filter={filter} names={strategyNames} onChange={setFilter} />
-              <div className="flex flex-col">
-                <Input
-                  type="text"
-                  inputMode="decimal"
-                  aria-label="Capital per strategy (Rs)"
-                  placeholder="Capital per strategy (Rs)"
-                  className="w-[150px]"
-                  value={capitalText}
-                  onChange={(e) => onCapitalInput(e.target.value)}
-                  onBlur={commitCapitalNow}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') commitCapitalNow()
-                  }}
-                  aria-invalid={capitalMessage !== null}
-                />
-                {capitalMessage && (
-                  <span className="text-xs text-red-600 mt-0.5">{capitalMessage}</span>
-                )}
-              </div>
-            </>
+            <StrategyFilterPicker filter={filter} names={strategyNames} onChange={setFilter} />
           )}
           <Select value={period} onValueChange={(v) => setPeriod(v as PerformancePeriod)}>
             <SelectTrigger className="w-[120px] shrink-0">
@@ -948,14 +691,13 @@ export default function StrategyDailyPerformance() {
           <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
           <span>
             History starts from the day this page was deployed - trades closed before that are not
-            reconstructed. Rupee metrics stay on each strategy's own realized P&L. Sharpe and
-            Sortino are calculated on daily returns after charges and do not change with capital;
-            Calmar is still calculated on rupee daily P&L. Percentage-of-capital figures appear only
-            when you enter a capital per strategy. Est. charges use the India intraday schedule (the
-            placing broker's own brokerage, plus STT, exchange fees, stamp duty, GST), count each
-            entry order once however many exit legs follow, and exclude slippage. "% of profit" is
-            estimated charges divided by gross profit: 100% means charges took all of it. R is shown
-            only for trades whose signal stop could be identified.
+            reconstructed. Every headline figure is after charges and counts only trades whose
+            charge is known; the sample is shown beside it. Sandbox charges are the ones the Sandbox
+            recorded; other charges use the India intraday schedule (the placing broker's own
+            brokerage, plus STT, exchange fees, stamp duty, GST), count each entry order once
+            however many exit legs follow, and exclude slippage. Drawdown is in rupees: no capital
+            allocation is stored, so no percentage of capital is shown. R is shown only for trades
+            whose signal stop could be identified.
           </span>
         </div>
       )}
@@ -988,147 +730,20 @@ export default function StrategyDailyPerformance() {
       ) : !daily || daily.trades_count === 0 ? (
         <EmptyState
           icon={Gauge}
-          title={`No closed ${daily?.mode === 'live' ? 'live' : 'Analyze-mode'} trades in this range`}
-          description="Metrics appear once a strategy has at least one closed (exited) trade in the selected period. Live and Analyze trades are never combined: switch mode to see the other."
+          title={daily?.mode === 'live' ? 'No Live trades yet' : 'No Sandbox trades in this range'}
+          description="Metrics appear once a strategy has at least one closed (exited) trade in the selected period. Sandbox and Live trades are never combined: switch mode to see the other."
         />
       ) : (
         <>
-          {daily.capital_view && (
-            <CapitalViewBlock view={daily.capital_view} formatCurrency={formatCurrency} />
-          )}
           {isToday ? (
             <SessionSummary daily={daily} formatCurrency={formatCurrency} />
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-              <MetricCard
-                label="Net P&L (gross)"
-                value={formatCurrency(daily.net_profit ?? 0)}
-                positive={(daily.net_profit ?? 0) > 0}
-                negative={(daily.net_profit ?? 0) < 0}
-              />
-              <MetricCard
-                label="After est. charges"
-                value={daily.net_after_costs == null ? '—' : formatCurrency(daily.net_after_costs)}
-                positive={(daily.net_after_costs ?? 0) > 0}
-                negative={(daily.net_after_costs ?? 0) < 0}
-                hint={chargesHint(daily, formatCurrency)}
-              />
-              <MetricCard
-                label="Entry slippage"
-                value={daily.entry_slippage == null ? '—' : formatCurrency(daily.entry_slippage)}
-                hint={
-                  daily.entry_slippage_bps == null
-                    ? slippageHint(daily)
-                    : `${daily.entry_slippage_bps.toFixed(1)} bps, ${slippageHint(daily)}`
-                }
-              />
-              <MetricCard label="Win Rate" value={`${(daily.win_rate ?? 0).toFixed(1)}%`} />
-              <MetricCard label="Profit Factor" value={fmtRatio(daily.profit_factor)} />
-              <MetricCard label="Trades" value={String(daily.trades_count ?? 0)} />
-              <MetricCard
-                label="Expectancy (net, per trade)"
-                value={daily.expectancy == null ? '—' : formatCurrency(daily.expectancy)}
-                hint={
-                  daily.expectancy == null
-                    ? (daily.expectancy_unavailable_reason ?? undefined)
-                    : `${daily.expectancy_trades ?? 0} of ${daily.expectancy_trades_total ?? 0} trades with known charges`
-                }
-              />
-              <MetricCard
-                label="Expectancy (R, after charges)"
-                value={fmtR(daily.expectancy_net_r)}
-                positive={(daily.expectancy_net_r ?? 0) > 0}
-                negative={(daily.expectancy_net_r ?? 0) < 0}
-                hint={`${rCoverage(daily) ?? ''}, before charges ${fmtR(daily.expectancy_r)}`}
-              />
-              <MetricCard
-                label="Sharpe"
-                value={fmtRatio(daily.sharpe_ratio)}
-                hint={daily.sharpe_ratio == null ? 'not enough sessions' : 'after charges, daily'}
-              />
-              <MetricCard
-                label="Sortino"
-                value={fmtRatio(daily.sortino_ratio)}
-                hint={daily.sortino_ratio == null ? 'not enough sessions' : 'after charges, daily'}
-              />
-              <MetricCard
-                label="Max Drawdown (after charges)"
-                value={
-                  daily.max_drawdown == null ? '—' : formatCurrency(Math.abs(daily.max_drawdown))
-                }
-                hint={
-                  daily.max_drawdown == null
-                    ? (daily.max_drawdown_unavailable_reason ?? undefined)
-                    : `${daily.max_drawdown_trades ?? 0} of ${daily.max_drawdown_trades_total ?? 0} trades with known charges`
-                }
-                negative={daily.max_drawdown != null}
-              />
-              <MetricCard
-                label="Calmar (net)"
-                value={fmtRatio(daily.calmar_ratio)}
-                hint={
-                  daily.calmar_ratio == null
-                    ? calmarWithheldText(daily)
-                    : `${daily.calmar_sessions ?? 0} sessions`
-                }
-              />
-            </div>
-          )}
-
-          {!isToday && daily.ratio_warning && (
-            <p className="text-xs text-muted-foreground">{daily.ratio_warning}</p>
-          )}
-          {!isToday && daily.ratio_capital != null && (
-            <p className="text-xs text-muted-foreground">
-              Sharpe and Sortino use each trading session's profit after estimated charges, divided
-              by an assumed allocated capital of {formatCurrency(daily.ratio_capital)} (your amount
-              per strategy times the strategies selected, not capital actually deployed). Weekends
-              and exchange holidays are not counted.
-            </p>
-          )}
-          {!isToday && rExcludedText(daily.r_excluded) && (
-            <p className="text-xs text-muted-foreground">{rExcludedText(daily.r_excluded)}.</p>
-          )}
-
-          {!isToday && daily.insights?.validation && (
-            <ValidationStatusCard validation={daily.insights.validation} />
-          )}
-
-          {!isToday && <EdgeCheckCard daily={daily} formatCurrency={formatCurrency} />}
-
-          {daily.hold_stats && <HoldStatsRow stats={daily.hold_stats} />}
-
-          {!isToday && daily.insights && (
-            <InsightsPanel insights={daily.insights} formatCurrency={formatCurrency} />
-          )}
-          {!isToday && (
-            <ExcursionCard
-              strategy={filter}
-              period={period}
-              range={range}
-              enabled={queriesEnabled && capitalReady}
-            />
-          )}
-
-          <BrokerChargesCard
-            rows={daily.by_broker ?? []}
-            assumed={daily.fee_basis_assumed ?? false}
-            formatCurrency={formatCurrency}
-          />
-
-          {isToday ? (
-            <SessionTrades
-              trades={daily.trades ?? []}
-              sessionDate={daily.start_date}
-              excursionCovered={daily.excursion_covered ?? 0}
-              excursionTotal={daily.excursion_total ?? 0}
-              formatCurrency={formatCurrency}
-            />
-          ) : (
             <>
+              <ProfitabilitySection daily={daily} formatCurrency={formatCurrency} />
+              <RiskSection daily={daily} formatCurrency={formatCurrency} />
               <Card>
                 <CardHeader>
-                  <CardTitle>Equity Curve &amp; Drawdown</CardTitle>
+                  <CardTitle>Equity curve and drawdown (after charges)</CardTitle>
                 </CardHeader>
                 <CardContent>
                   <EquityDrawdownChart
@@ -1137,32 +752,168 @@ export default function StrategyDailyPerformance() {
                     isDarkMode={isDarkMode}
                     formatCurrency={formatCurrency}
                   />
-                  <EquityLegend coverage={daily.equity_net_cost_coverage} />
+                  <EquityLegend coverage={daily.equity_net_cost_coverage} basis={daily} />
                 </CardContent>
               </Card>
-
+              <QualitySection daily={daily} />
+              <h2 className="text-sm font-semibold text-muted-foreground pt-2">4. Consistency</h2>
+              {daily.insights && (
+                <InsightsPanel
+                  insights={daily.insights}
+                  formatCurrency={formatCurrency}
+                  part="consistency"
+                />
+              )}
               <Card>
                 <CardHeader>
-                  <CardTitle>Daily P&amp;L</CardTitle>
+                  <CardTitle>Daily P&amp;L (after charges)</CardTitle>
                 </CardHeader>
                 <CardContent>
                   <CalendarHeatmap
-                    dailyPnl={daily.daily_pnl ?? []}
+                    dailyPnl={daily.daily_pnl_net ?? []}
                     formatCurrency={formatCurrency}
                     onSelectDay={openDay}
                   />
-                  <div className="flex flex-wrap gap-4 mt-2 text-xs text-muted-foreground">
-                    <span>Best day: {formatCurrency(daily.best_day ?? 0)}</span>
-                    <span>Worst day: {formatCurrency(daily.worst_day ?? 0)}</span>
-                    <span>Best win streak: {daily.best_win_streak ?? 0} days</span>
-                    <span>Worst loss streak: {daily.best_loss_streak ?? 0} days</span>
-                  </div>
                 </CardContent>
               </Card>
+              <ChargesImpactSection daily={daily} formatCurrency={formatCurrency} />
+            </>
+          )}
 
+          {!isToday && daily.ratio_warning && (
+            <p className="text-xs text-muted-foreground">{daily.ratio_warning}</p>
+          )}
+          {!isToday && rExcludedText(daily.r_excluded) && (
+            <p className="text-xs text-muted-foreground">{rExcludedText(daily.r_excluded)}.</p>
+          )}
+
+          {isToday && daily.hold_stats && <HoldStatsRow stats={daily.hold_stats} />}
+          {isToday && (
+            <SessionTrades
+              trades={daily.trades ?? []}
+              sessionDate={daily.start_date}
+              excursionCovered={daily.excursion_covered ?? 0}
+              excursionTotal={daily.excursion_total ?? 0}
+              formatCurrency={formatCurrency}
+            />
+          )}
+        </>
+      )}
+
+      {isStrategies && !nothingSelected && compareQuery.data?.mode_comparison && (
+        <ModeComparisonCard
+          data={compareQuery.data.mode_comparison}
+          formatCurrency={formatCurrency}
+        />
+      )}
+
+      {isStrategies && (
+        <Card>
+          <CardHeader>
+            <CardTitle>6. Strategy comparison</CardTitle>
+          </CardHeader>
+          <CardContent className="py-0">
+            {nothingSelected ? (
+              <div className="text-center py-12 text-muted-foreground">
+                Select at least one strategy.
+              </div>
+            ) : compareQuery.isLoading ? (
+              <div className="flex items-center justify-center py-12">
+                <Loader2 className="h-8 w-8 animate-spin" />
+              </div>
+            ) : strategies.length === 0 ? (
+              <EmptyState
+                icon={Gauge}
+                title="No strategies with closed trades yet"
+                description="A strategy appears here once it has at least one closed trade in the selected period."
+              />
+            ) : (
+              <div data-testid="comparison-table">
+                <StrategyComparisonTable
+                  rows={strategies}
+                  selected={filter.include.length === 1 ? filter.include[0] : null}
+                  onSelect={(name) => setFilter(onlyStrategy(name))}
+                  formatCurrency={formatCurrency}
+                />
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {isStrategies && !nothingSelected && daily && daily.trades_count !== 0 && (
+        <details className="rounded-lg border p-4 space-y-4" data-testid="performance-detail">
+          <summary className="cursor-pointer text-sm font-semibold">
+            7. Detail (Sharpe and Sortino, edge check, by symbol, timing, holding time, execution
+            and more)
+          </summary>
+          <div className="space-y-6 pt-4">
+            {!isToday && (
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                <MetricCard
+                  label="Sharpe (net)"
+                  value={fmtRatio(daily.sharpe_ratio)}
+                  hint={
+                    daily.sharpe_ratio == null
+                      ? 'not enough sessions'
+                      : `after charges, daily, ${daily.ratio_trades ?? 0} of ${daily.ratio_trades_total ?? 0} trades with known charges`
+                  }
+                />
+                <MetricCard
+                  label="Sortino (net)"
+                  value={fmtRatio(daily.sortino_ratio)}
+                  hint={
+                    daily.sortino_ratio == null
+                      ? 'not enough sessions'
+                      : `after charges, daily, ${daily.ratio_trades ?? 0} of ${daily.ratio_trades_total ?? 0} trades with known charges`
+                  }
+                />
+                <MetricCard
+                  label="Entry slippage"
+                  value={daily.entry_slippage == null ? '—' : formatCurrency(daily.entry_slippage)}
+                  hint={
+                    daily.entry_slippage_bps == null
+                      ? slippageHint(daily)
+                      : `${daily.entry_slippage_bps.toFixed(1)} bps, ${slippageHint(daily)}`
+                  }
+                />
+                <MetricCard
+                  label="Avg win (before charges)"
+                  value={formatCurrency(daily.avg_win ?? 0)}
+                />
+                <MetricCard
+                  label="Avg loss (before charges)"
+                  value={formatCurrency(daily.avg_loss ?? 0)}
+                />
+              </div>
+            )}
+            {!isToday && <EdgeCheckCard daily={daily} formatCurrency={formatCurrency} />}
+            {!isToday && daily.hold_stats && <HoldStatsRow stats={daily.hold_stats} />}
+            {!isToday && daily.insights && (
+              <InsightsPanel
+                insights={daily.insights}
+                formatCurrency={formatCurrency}
+                part="detail"
+              />
+            )}
+            {!isToday && (
+              <ExcursionCard
+                strategy={filter}
+                period={period}
+                range={range}
+                enabled={queriesEnabled}
+              />
+            )}
+            <BrokerChargesCard
+              rows={daily.by_broker ?? []}
+              assumed={daily.fee_basis_assumed ?? false}
+              basis={daily}
+              formatCurrency={formatCurrency}
+            />
+            {!isToday && (
               <Card>
                 <CardHeader>
-                  <CardTitle>P&amp;L by Symbol</CardTitle>
+                  <CardTitle>P&amp;L by symbol (before charges)</CardTitle>
                 </CardHeader>
                 <CardContent>
                   <div className="grid gap-6 md:grid-cols-2">
@@ -1182,240 +933,30 @@ export default function StrategyDailyPerformance() {
                   </div>
                 </CardContent>
               </Card>
-            </>
-          )}
-
-          <HoldBuckets rows={daily.by_hold_bucket ?? []} formatCurrency={formatCurrency} />
-
-          <CloseBreakdowns
-            byEntryHour={daily.by_entry_hour ?? []}
-            byHour={daily.by_hour ?? []}
-            byWeekday={daily.by_weekday ?? []}
-            formatCurrency={formatCurrency}
-          />
-
-          {!isToday && (
-            <MarketStateCard
-              source="strategy"
-              period={period}
-              range={range}
-              filter={filter}
-              clientMode={clientMode}
-              enabled={queriesEnabled && capitalReady}
+            )}
+            <HoldBuckets rows={daily.by_hold_bucket ?? []} formatCurrency={formatCurrency} />
+            <CloseBreakdowns
+              byEntryHour={daily.by_entry_hour ?? []}
+              byHour={daily.by_hour ?? []}
+              byWeekday={daily.by_weekday ?? []}
               formatCurrency={formatCurrency}
             />
-          )}
-        </>
-      )}
-
-      {isStrategies && !nothingSelected && (
-        <StrategyEvaluationCard
-          period={period}
-          range={range}
-          filter={filter}
-          clientMode={clientMode}
-          enabled={queriesEnabled}
-        />
-      )}
-
-      {isStrategies && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Strategy Comparison</CardTitle>
-          </CardHeader>
-          <CardContent className="py-0">
-            {nothingSelected ? (
-              <div className="text-center py-12 text-muted-foreground">
-                Select at least one strategy.
-              </div>
-            ) : compareQuery.isLoading ? (
-              <div className="flex items-center justify-center py-12">
-                <Loader2 className="h-8 w-8 animate-spin" />
-              </div>
-            ) : strategies.length === 0 ? (
-              <EmptyState
-                icon={Gauge}
-                title="No strategies with closed trades yet"
-                description="A strategy appears here once it has at least one closed trade in the selected period."
+            {!isToday && (
+              <MarketStateCard
+                source="strategy"
+                period={period}
+                range={range}
+                filter={filter}
+                clientMode={clientMode}
+                enabled={queriesEnabled}
+                formatCurrency={formatCurrency}
               />
-            ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Strategy</TableHead>
-                    <TableHead className="text-right">Trades</TableHead>
-                    <TableHead className="text-right">Win Rate</TableHead>
-                    <TableHead className="text-right">Profit Factor</TableHead>
-                    <TableHead className="text-right">Net P&L</TableHead>
-                    <TableHead className="text-right">Charges</TableHead>
-                    <TableHead className="text-right">Charges % of profit</TableHead>
-                    <TableHead className="text-right">After charges</TableHead>
-                    <TableHead className="text-right">Expectancy</TableHead>
-                    <TableHead
-                      className="text-right"
-                      title="Average result per trade after estimated charges"
-                    >
-                      Net/trade
-                    </TableHead>
-                    <TableHead
-                      className="text-right"
-                      title="Whether the average per trade is unlikely to be luck (needs 30+ trades)"
-                    >
-                      Edge
-                    </TableHead>
-                    <TableHead className="text-right">Avg Hold</TableHead>
-                    {!isToday && <TableHead className="text-right">Sharpe</TableHead>}
-                    {!isToday && (
-                      <TableHead className="text-right">Max Drawdown (before charges)</TableHead>
-                    )}
-                    {!isToday && <TableHead className="text-right">Gross PF</TableHead>}
-                    {!isToday && <TableHead className="text-right">Net PF</TableHead>}
-                    {!isToday && <TableHead className="text-right">Avg R (net)</TableHead>}
-                    {!isToday && <TableHead className="text-right">Return on capital</TableHead>}
-                    {!isToday && <TableHead className="text-right">Drawdown % (net)</TableHead>}
-                    {!isToday && <TableHead className="text-right">Recovery</TableHead>}
-                    {!isToday && <TableHead className="text-right">Best day share</TableHead>}
-                    {!isToday && <TableHead className="text-right">Grade</TableHead>}
-                    {!isToday && <TableHead className="text-right">Validation</TableHead>}
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {strategies.map((row) => (
-                    <TableRow
-                      key={row.strategy}
-                      className={cn(
-                        'cursor-pointer',
-                        filter.include.length === 1 &&
-                          filter.include[0] === row.strategy &&
-                          'bg-muted/50'
-                      )}
-                      onClick={() => setFilter(onlyStrategy(row.strategy))}
-                    >
-                      <TableCell className="font-medium">{row.strategy}</TableCell>
-                      <TableCell className="text-right font-mono">{row.trades_count}</TableCell>
-                      <TableCell className="text-right font-mono">
-                        {row.win_rate.toFixed(1)}%
-                      </TableCell>
-                      <TableCell className="text-right font-mono">
-                        {fmtRatio(row.profit_factor)}
-                      </TableCell>
-                      <TableCell
-                        className={cn(
-                          'text-right font-mono',
-                          row.net_profit > 0
-                            ? 'text-green-600'
-                            : row.net_profit < 0
-                              ? 'text-red-600'
-                              : ''
-                        )}
-                      >
-                        {formatCurrency(row.net_profit)}
-                      </TableCell>
-                      <TableCell className="text-right font-mono text-muted-foreground">
-                        {row.est_costs == null ? '—' : formatCurrency(row.est_costs)}
-                      </TableCell>
-                      <TableCell
-                        className={cn(
-                          'text-right font-mono',
-                          chargesDragClass(row.charges_pct_of_gross)
-                        )}
-                      >
-                        {row.charges_pct_of_gross == null
-                          ? '—'
-                          : `${row.charges_pct_of_gross.toFixed(1)}%`}
-                      </TableCell>
-                      <TableCell
-                        className={cn(
-                          'text-right font-mono',
-                          (row.net_after_costs ?? 0) > 0
-                            ? 'text-green-600'
-                            : (row.net_after_costs ?? 0) < 0
-                              ? 'text-red-600'
-                              : ''
-                        )}
-                      >
-                        {row.net_after_costs == null ? '—' : formatCurrency(row.net_after_costs)}
-                      </TableCell>
-                      <TableCell className="text-right font-mono">
-                        {row.expectancy == null ? '—' : formatCurrency(row.expectancy)}
-                      </TableCell>
-                      <TableCell
-                        className={cn('text-right font-mono', pnlClass(row.net_expectancy ?? 0))}
-                      >
-                        {row.net_expectancy == null ? '—' : formatCurrency(row.net_expectancy)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {edgeShortLabel(row.edge_verdict)}
-                      </TableCell>
-                      <TableCell className="text-right font-mono">
-                        {fmtDuration(row.avg_hold_min)}
-                      </TableCell>
-                      {!isToday && (
-                        <TableCell className="text-right font-mono">
-                          {fmtRatio(row.sharpe_ratio)}
-                        </TableCell>
-                      )}
-                      {!isToday && (
-                        <TableCell className="text-right font-mono text-red-600">
-                          {row.max_drawdown == null
-                            ? '—'
-                            : formatCurrency(Math.abs(row.max_drawdown))}
-                        </TableCell>
-                      )}
-                      {!isToday && (
-                        <>
-                          <TableCell className="text-right font-mono">
-                            {fmtRatio(row.gross_profit_factor)}
-                          </TableCell>
-                          <TableCell className="text-right font-mono">
-                            {fmtRatio(row.net_profit_factor)}
-                          </TableCell>
-                          <TableCell className="text-right font-mono">
-                            {row.expectancy_net_r == null ? '—' : fmtR(row.expectancy_net_r)}
-                          </TableCell>
-                          <TableCell className="text-right font-mono">
-                            {row.return_on_capital_pct == null
-                              ? '—'
-                              : `${row.return_on_capital_pct.toFixed(2)}%`}
-                          </TableCell>
-                          <TableCell className="text-right font-mono">
-                            {row.max_drawdown_pct == null
-                              ? '—'
-                              : `${row.max_drawdown_pct.toFixed(2)}%`}
-                          </TableCell>
-                          <TableCell className="text-right font-mono">
-                            {fmtRatio(row.recovery_factor)}
-                          </TableCell>
-                          <TableCell className="text-right font-mono">
-                            {row.top1_day_share_pct == null
-                              ? '—'
-                              : `${row.top1_day_share_pct.toFixed(1)}%`}
-                          </TableCell>
-                          <TableCell className="text-right" title={row.overall_note ?? undefined}>
-                            <GradeBadge
-                              grade={row.overall_grade}
-                              preliminary={row.preliminary_grade}
-                            />
-                          </TableCell>
-                          <TableCell className="text-right">
-                            <ValidationBadge
-                              state={row.validation_status}
-                              label={row.validation_label}
-                              title={row.validation_summary}
-                            />
-                          </TableCell>
-                        </>
-                      )}
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
             )}
             {!isToday && !nothingSelected && compareQuery.data && strategies.length > 0 && (
               <PortfolioComparison data={compareQuery.data} formatCurrency={formatCurrency} />
             )}
-          </CardContent>
-        </Card>
+          </div>
+        </details>
       )}
       {isStrategies && <StrategyReports />}
     </div>

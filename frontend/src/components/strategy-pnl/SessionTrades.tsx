@@ -8,7 +8,15 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { fmtDate, fmtDuration, fmtR, pnlClass, todayIst } from '@/lib/strategyPnlView'
+import {
+  type ChargesBasisFields,
+  chargesLabel,
+  fmtDate,
+  fmtDuration,
+  fmtR,
+  pnlClass,
+  todayIst,
+} from '@/lib/strategyPnlView'
 import { cn } from '@/lib/utils'
 
 function fmtTime(iso: string | null): string {
@@ -35,6 +43,12 @@ export function SessionTrades({
   excursionTotal: number
   formatCurrency: (value: number) => string
 }) {
+  const recorded = trades.filter((t) => t.charges_source === 'sandbox_recorded').length
+  const basis: ChargesBasisFields = {
+    charges_basis: recorded === 0 ? 'estimated' : recorded === trades.length ? 'recorded' : 'mixed',
+    charges_recorded_legs: recorded,
+    charges_total_legs: trades.length,
+  }
   const title =
     sessionDate === todayIst() ? "Today's Closed Trades" : `Closed Trades - ${fmtDate(sessionDate)}`
   return (
@@ -60,7 +74,8 @@ export function SessionTrades({
               <TableHead className="text-right">Qty</TableHead>
               <TableHead className="text-right">Entry</TableHead>
               <TableHead className="text-right">Exit</TableHead>
-              <TableHead className="text-right">P&amp;L</TableHead>
+              <TableHead className="text-right">Gross P&amp;L</TableHead>
+              <TableHead className="text-right">Net P&amp;L</TableHead>
               <TableHead className="text-right">R</TableHead>
               <TableHead className="text-right" title={MFE_HINT}>
                 MFE
@@ -69,7 +84,7 @@ export function SessionTrades({
                 MAE
               </TableHead>
               <TableHead>Broker</TableHead>
-              <TableHead className="text-right">Est. Charges</TableHead>
+              <TableHead className="text-right">{chargesLabel(basis)}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -86,6 +101,14 @@ export function SessionTrades({
                 <TableCell className="text-right font-mono">{t.exit_price.toFixed(2)}</TableCell>
                 <TableCell className={cn('text-right font-mono', pnlClass(t.realized_pnl))}>
                   {formatCurrency(t.realized_pnl)}
+                </TableCell>
+                <TableCell
+                  className={cn(
+                    'text-right font-mono',
+                    pnlClass(t.cost == null ? 0 : t.realized_pnl - t.cost)
+                  )}
+                >
+                  {t.cost == null ? '—' : formatCurrency(t.realized_pnl - t.cost)}
                 </TableCell>
                 <TableCell className={cn('text-right font-mono', pnlClass(t.r_multiple ?? 0))}>
                   {fmtR(t.r_multiple)}

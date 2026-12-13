@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { PerformanceInsights } from '@/api/strategyPnl'
 import { render, screen } from '@/test/test-utils'
-import { GradeBadge, InsightsPanel } from './InsightsPanel'
+import { InsightsPanel } from './InsightsPanel'
 
 const money = (v: number) => `Rs ${v.toFixed(0)}`
 
@@ -146,12 +146,35 @@ function insights(extra: Partial<PerformanceInsights> = {}): PerformanceInsights
 }
 
 describe('InsightsPanel', () => {
-  it('shows concentration, withheld grades with their reasons, and the data caveats', () => {
-    render(<InsightsPanel insights={insights()} formatCurrency={money} />)
+  // Updated: the grading card, the Grade badge and the capital-based risk cards were removed
+  // from the page (one verdict replaces them; no capital allocation is stored). These tests
+  // now assert the consistency block and the Detail block that remain.
+  it('shows one best day and worst day, both net, in the consistency block', () => {
+    render(<InsightsPanel insights={insights()} formatCurrency={money} part="consistency" />)
     expect(screen.getByText('45.6%')).toBeInTheDocument()
     expect(screen.getByText('Profit without best day')).toBeInTheDocument()
-    expect(screen.getByText(/Not graded: recovery factor/)).toBeInTheDocument()
-    expect(screen.getByText('needs 60 trading sessions, has 28')).toBeInTheDocument()
+    expect(screen.getAllByText('Best day (net)')).toHaveLength(1)
+    expect(screen.getAllByText('Worst day (net)')).toHaveLength(1)
+    expect(screen.queryByText('Best day')).not.toBeInTheDocument()
+  })
+
+  it('shows no grade, no return on capital and no percentage drawdown', () => {
+    const { container } = render(
+      <>
+        <InsightsPanel insights={insights()} formatCurrency={money} part="consistency" />
+        <InsightsPanel insights={insights()} formatCurrency={money} part="detail" />
+      </>
+    )
+    const text = container.textContent ?? ''
+    expect(text).not.toMatch(/Grading|Return on capital|assumed|of capital/)
+    expect(screen.queryByText(/Preliminary: /)).not.toBeInTheDocument()
+    // The drawdown and Calmar live once on the page (the risk section), not in the insights.
+    expect(screen.queryByText(/Max drawdown/)).not.toBeInTheDocument()
+    expect(screen.queryByText('Calmar')).not.toBeInTheDocument()
+  })
+
+  it('keeps the data caveats in the detail block', () => {
+    render(<InsightsPanel insights={insights()} formatCurrency={money} part="detail" />)
     expect(screen.getByText(/3 trades with unreliable times are left out/)).toBeInTheDocument()
     expect(screen.getByText(/3 trades with no reliable entry time/)).toBeInTheDocument()
     expect(
@@ -159,41 +182,10 @@ describe('InsightsPanel', () => {
     ).toBeInTheDocument()
   })
 
-  it('shows an overall grade only when the report has one', () => {
-    const graded = insights()
-    graded.grading = {
-      ...graded.grading,
-      overall: 'good',
-      assessment: 'validated',
-      overall_note: null,
-    }
-    render(<InsightsPanel insights={graded} formatCurrency={money} />)
-    expect(screen.getByText(/weakest of the graded measures/)).toBeInTheDocument()
-  })
-
-  it('labels a preliminary grade as not validated and not proof of an edge', () => {
-    const prelim = insights()
-    prelim.grading = { ...prelim.grading, preliminary: 'good', assessment: 'preliminary' }
-    render(<InsightsPanel insights={prelim} formatCurrency={money} />)
-    expect(screen.getByText('Preliminary: Good')).toBeInTheDocument()
-    expect(screen.getByText(/not evidence of a proven edge/)).toBeInTheDocument()
-  })
-
   it('says so when no trade could be matched to a signal', () => {
     const none = insights()
     none.slippage = { ...none.slippage, covered: 0 }
-    render(<InsightsPanel insights={none} formatCurrency={money} />)
+    render(<InsightsPanel insights={none} formatCurrency={money} part="detail" />)
     expect(screen.getByText(/entry slippage is not measured here/)).toBeInTheDocument()
-  })
-})
-
-describe('GradeBadge', () => {
-  it('labels each grade and a missing one', () => {
-    const { rerender } = render(<GradeBadge grade="excellent" />)
-    expect(screen.getByText('Excellent')).toBeInTheDocument()
-    rerender(<GradeBadge grade="poor" />)
-    expect(screen.getByText('Poor')).toBeInTheDocument()
-    rerender(<GradeBadge grade={null} />)
-    expect(screen.getByText('—')).toBeInTheDocument()
   })
 })

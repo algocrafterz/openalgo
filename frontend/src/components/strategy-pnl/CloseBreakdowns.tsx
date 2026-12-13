@@ -46,7 +46,7 @@ function BreakdownTable({
             <TableHead>{firstColumn}</TableHead>
             <TableHead className="text-right">Trades</TableHead>
             <TableHead className="text-right">Win Rate</TableHead>
-            <TableHead className="text-right">Net P&amp;L</TableHead>
+            <TableHead className="text-right">Gross P&amp;L</TableHead>
             {showHold && <TableHead className="text-right">Avg Hold</TableHead>}
           </TableRow>
         </TableHeader>

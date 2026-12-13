@@ -33,7 +33,7 @@ vi.mock('@/components/discretionary-pnl/DiscretionaryPerformance', () => ({
 }))
 vi.mock('@/components/strategy-pnl/EquityDrawdownChart', () => ({
   EquityDrawdownChart: () => null,
-  NET_LINE_COLOR: '#2563eb',
+  GROSS_LINE_COLOR: '#2563eb',
 }))
 vi.mock('@/components/strategy-pnl/StrategyReports', () => ({
   StrategyReports: () => <div data-testid="strategy-reports" />,
@@ -93,8 +93,9 @@ describe('Strategies view is the default', () => {
     await waitFor(() => expect(status).toHaveBeenCalled())
     expect(screen.queryByRole('button', { name: 'Discretionary' })).not.toBeInTheDocument()
     expect(screen.queryByTestId('discretionary-view')).not.toBeInTheDocument()
-    expect(screen.getByLabelText('Capital per strategy (Rs)')).toBeInTheDocument()
-    expect(screen.getByText('Strategy Comparison')).toBeInTheDocument()
+    // Updated: the capital box was removed (no capital allocation is stored).
+    expect(screen.queryByLabelText('Capital per strategy (Rs)')).not.toBeInTheDocument()
+    expect(screen.getByText('6. Strategy comparison')).toBeInTheDocument()
     await waitFor(() => expect(compare).toHaveBeenCalled())
   })
 
@@ -131,7 +132,7 @@ describe('Discretionary source', () => {
     expect(await screen.findByTestId('discretionary-view')).toBeInTheDocument()
     expect(screen.getByText('Discretionary Performance')).toBeInTheDocument()
     expect(screen.queryByLabelText('Capital per strategy (Rs)')).not.toBeInTheDocument()
-    expect(screen.queryByText('Strategy Comparison')).not.toBeInTheDocument()
+    expect(screen.queryByText('6. Strategy comparison')).not.toBeInTheDocument()
     expect(screen.queryByTestId('strategy-reports')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Export CSV/ })).not.toBeInTheDocument()
     expect(compare).not.toHaveBeenCalled()

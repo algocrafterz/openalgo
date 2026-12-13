@@ -130,3 +130,37 @@ export function edgeVerdictText(verdict: string | undefined): string {
       return 'Insufficient sample'
   }
 }
+
+/** Where the charges behind a figure come from, with how many legs were recorded. */
+export interface ChargesBasisFields {
+  charges_basis?: 'recorded' | 'estimated' | 'mixed'
+  charges_recorded_legs?: number
+  charges_total_legs?: number
+}
+
+function mixedCounts(d: ChargesBasisFields): string {
+  return `${d.charges_recorded_legs ?? 0} of ${d.charges_total_legs ?? 0} recorded`
+}
+
+/** Label for the charges figure: recorded, estimated, or a mix with the counts. */
+export function chargesLabel(d: ChargesBasisFields): string {
+  if (d.charges_basis === 'recorded') return 'Charges (recorded)'
+  if (d.charges_basis === 'mixed') return `Charges (${mixedCounts(d)})`
+  return 'Est. charges'
+}
+
+/** Label for the P&L after charges, named for the kind of charges taken off. */
+export function netLabel(d: ChargesBasisFields): string {
+  if (d.charges_basis === 'recorded') return 'Net P&L (after recorded charges)'
+  if (d.charges_basis === 'mixed') return `Net P&L (after charges, ${mixedCounts(d)})`
+  return 'Net P&L (after est. charges)'
+}
+
+/** One line for a verdict's sample: "42 trades, 11 sessions". */
+export function sampleText(v: { trades: number; trades_total: number; sessions: number }): string {
+  const trades =
+    v.trades === v.trades_total
+      ? `${v.trades} ${v.trades === 1 ? 'trade' : 'trades'}`
+      : `${v.trades} of ${v.trades_total} trades with known charges`
+  return `${trades}, ${v.sessions} ${v.sessions === 1 ? 'session' : 'sessions'}`
+}

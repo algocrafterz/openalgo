@@ -157,11 +157,9 @@ function isNoneSelection(selection?: StrategySelection): boolean {
 function periodParams(
   period: PerformancePeriod,
   range?: DateRange,
-  selection?: StrategySelection,
-  capital?: number | null
+  selection?: StrategySelection
 ): URLSearchParams {
   const params = new URLSearchParams({ period })
-  if (capital !== undefined && capital !== null) params.set('capital', String(capital))
   if (selection) {
     const filter = typeof selection === 'string' ? { include: [selection], exclude: [] } : selection
     for (const [key, value] of strategyFilterParams(filter)) params.append(key, value)
@@ -189,40 +187,6 @@ export type EdgeVerdict =
   | 'positive_inconclusive'
   | 'negative'
   | 'inconclusive'
-
-/** Recorded rupee metrics scaled to a capital per strategy (daily view only). */
-export interface CapitalViewScaled {
-  net_profit: number | null
-  net_after_costs: number | null
-  est_costs: number | null
-  max_drawdown: number | null
-  best_day: number | null
-  worst_day: number | null
-}
-
-/** A straight-line what-if at the capital per strategy the user entered. */
-export interface CapitalView {
-  /** Capital per strategy, as entered. */
-  capital: number
-  /** Strategies that contributed trades to the selection. */
-  strategies: number
-  /** capital x strategies. */
-  total_capital: number | null
-  /** Capital per strategy the recorded trades are taken as sized on. */
-  reference_capital: number
-  /** capital / reference_capital. */
-  scale: number | null
-  scaled: CapitalViewScaled
-  /** Gross realised P&L over the total capital. */
-  return_pct: number | null
-  /** Realised P&L after estimated charges over the total capital. */
-  return_net_pct: number | null
-  /** Max drawdown over the total capital (zero or negative). */
-  max_drawdown_pct_of_capital: number | null
-  best_day_pct: number | null
-  worst_day_pct: number | null
-  basis: Record<string, string>
-}
 
 export type Grade = 'poor' | 'acceptable' | 'good' | 'excellent'
 
@@ -354,6 +318,10 @@ export interface GradingReport {
 }
 
 export interface PerformanceInsights {
+  /** The one verdict, net of charges, with its sample. */
+  verdict?: StrategyVerdict
+  /** Trades with a known charge, and all trades; insights use only the former. */
+  cost_coverage?: { costed: number; total: number }
   validation: ValidationStatus
   concentration: ConcentrationStats
   drawdown: NetDrawdown
@@ -433,6 +401,28 @@ export interface ExcursionResponse {
   message?: string
 }
 
+/** One strategy's single verdict: net of charges, with the sample behind it. */
+export type VerdictState =
+  | 'not_assessed'
+  | 'preliminary'
+  | 'positive'
+  | 'negative'
+  | 'no_clear_edge'
+
+export interface StrategyVerdict {
+  state: VerdictState
+  label: string
+  /** Trades with a known charge (the only ones with a net result). */
+  trades: number
+  trades_total: number
+  sessions: number
+  min_trades: number
+  min_sessions: number
+}
+
+/** Where the charges behind a figure come from. */
+export type ChargesBasis = 'recorded' | 'estimated' | 'mixed'
+
 export interface StrategyDailyPerformance {
   status: 'success' | 'error'
   mode?: 'live' | 'analyze'
@@ -487,6 +477,21 @@ export interface StrategyDailyPerformance {
   equity_curve?: EquityPoint[]
   est_costs?: number | null
   net_after_costs?: number | null
+  /** Recorded (Sandbox ledger), estimated (fee schedule) or mixed, with leg counts. */
+  charges_basis?: ChargesBasis
+  charges_recorded_legs?: number
+  charges_total_legs?: number
+  gross_per_trade?: number | null
+  /** Win rate over trades with a known charge (net), and how many that is. */
+  net_win_rate?: number | null
+  net_trades?: number
+  /** Sharpe and Sortino use trades with a known charge only. */
+  ratio_trades?: number
+  ratio_trades_total?: number
+  /** Net P&L per calendar day on the dates of daily_pnl (trades with a known charge). */
+  daily_pnl_net?: DailyPnlPoint[]
+  verdict?: StrategyVerdict
+  edge_trades_total?: number
   /** Estimated charges as a percent of gross profit; null when there is no gross profit. */
   charges_pct_of_gross?: number | null
   /** Gross traded value (entry plus exit) the charges were estimated on. */
@@ -529,7 +534,7 @@ export interface StrategyDailyPerformance {
   day_t_stat?: number | null
   insights?: PerformanceInsights
   edge_trades?: number
-  /** Trades whose charges could be estimated; the rest count as zero charges. */
+  /** Trades whose charge is known; the rest are left out of the edge check. */
   edge_cost_coverage?: number
   /** Measured entry slippage in rupees (fill against signal price); already inside the P&L. */
   entry_slippage?: number | null
@@ -550,8 +555,6 @@ export interface StrategyDailyPerformance {
   excursion_covered?: number
   excursion_total?: number
   trades?: PerformanceTrade[]
-  /** Present only when a capital was sent with the request. */
-  capital_view?: CapitalView
 }
 
 export interface HourPnl {
@@ -630,6 +633,8 @@ export interface PerformanceTrade {
   opened_at?: string | null
   hold_min?: number | null
   cost: number | null
+  /** 'sandbox_recorded' when the charge was recorded by the Sandbox, else priced from a schedule. */
+  charges_source?: string | null
   r_multiple: number | null
   /** Rupees, positive; upper-bound estimate from 1-minute bars (single-day views only). */
   mfe?: number | null
@@ -654,6 +659,15 @@ export interface StrategyComparisonRow {
   est_costs?: number | null
   net_after_costs?: number | null
   charges_pct_of_gross?: number | null
+  charges_per_trade?: number | null
+  gross_per_trade?: number | null
+  net_win_rate?: number | null
+  net_trades?: number
+  charges_basis?: ChargesBasis
+  charges_recorded_legs?: number
+  charges_total_legs?: number
+  verdict?: StrategyVerdict
+  sessions?: number
   net_expectancy?: number | null
   t_stat?: number | null
   edge_verdict?: EdgeVerdict
@@ -674,6 +688,7 @@ export interface StrategyComparisonRow {
 }
 
 export interface ComparisonPortfolio {
+  verdict?: StrategyVerdict
   net: number
   net_profit_factor: number | null
   return_on_capital_pct: number
@@ -697,6 +712,27 @@ export interface ContributionRow {
   drawdown_change: number
 }
 
+/** One strategy in one mode; every per-trade figure uses trades with a known charge. */
+export interface ModeSide {
+  trades: number
+  net_trades: number
+  net_pnl: number | null
+  net_per_trade: number | null
+  gross_per_trade: number | null
+  charges_per_trade: number | null
+  charges_basis: ChargesBasis
+  /** Entry fill against the alert price, per trade, over trades whose signal was matched. */
+  slippage_per_trade: number | null
+  slippage_covered: number
+  slippage_total: number
+}
+
+export interface ModeComparison {
+  rows: { strategy: string; sandbox: ModeSide | null; live: ModeSide | null }[]
+  sandbox_trades: number
+  live_trades: number
+}
+
 export interface StrategyComparisonResponse {
   status: 'success' | 'error'
   mode?: 'live' | 'analyze'
@@ -709,6 +745,7 @@ export interface StrategyComparisonResponse {
   contribution?: ContributionRow[]
   /** Every strategy with trades, whatever the filter, so an excluded one can be added back. */
   all_strategies?: string[]
+  mode_comparison?: ModeComparison
   included?: string[]
   excluded?: string[]
   message?: string
@@ -909,11 +946,10 @@ export const strategyPnlApi = {
   daily: (
     strategy: StrategySelection,
     period: PerformancePeriod,
-    range?: DateRange,
-    capital?: number | null
+    range?: DateRange
   ): Promise<StrategyDailyPerformance> => {
     if (isNoneSelection(strategy)) return Promise.reject(new Error(NOTHING_SELECTED))
-    const params = periodParams(period, range, strategy, capital)
+    const params = periodParams(period, range, strategy)
     return unwrap(
       webClient.get<StrategyDailyPerformance>(`/api/strategy-pnl/daily?${params.toString()}`),
       'Failed to fetch daily performance'
