@@ -1410,6 +1410,8 @@ def page_closed_trades(path: str | None = None) -> list[dict]:
             "closed_at": _iso(t["closed_at"]),
             "opened_at": _iso(t["opened_at"]),
             "source": "fill-derived",
+            "charges": t.get("charges"),
+            "charges_source": t.get("charges_source"),
             "exit_reason": t["exit_reason"],
             "integrity": list(t.get("integrity", ())),
         }

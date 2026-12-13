@@ -96,6 +96,17 @@ def _entry_order_charge(trade: dict, schedule) -> float:
     return brokerage * (1.0 + schedule.tax_rate)
 
 
+def _has_recorded_charges(trade: dict) -> bool:
+    """True for a fill-derived leg: its charges are the simulator's recorded debit, or None."""
+    return trade.get("charges_source") == "sandbox_recorded"
+
+
+def _recorded_cost(trade: dict) -> float | None:
+    """The recorded charge of a fill-derived leg; None when a fill's charge is unknown (never 0)."""
+    charges = trade.get("charges")
+    return None if charges is None else float(charges)
+
+
 def estimate_trade_costs(trades: list[dict]) -> list[float | None]:
     """Estimated charges per closed-trade row, counting each entry order once.
 
@@ -106,9 +117,13 @@ def estimate_trade_costs(trades: list[dict]) -> list[float | None]:
     on partial exits (2026-10-01: Rs 5,734 estimated against Rs 5,574 from the real order
     count). Output order matches the input.
     """
-    costs: list[float | None] = [estimate_trade_cost(t) for t in trades]
+    costs: list[float | None] = [
+        _recorded_cost(t) if _has_recorded_charges(t) else estimate_trade_cost(t) for t in trades
+    ]
     groups: dict[tuple, list[int]] = {}
     for i, t in enumerate(trades):
+        if _has_recorded_charges(t):
+            continue  # a recorded debit is already per leg: no entry-order dedupe
         key = (
             t.get("strategy"),
             t.get("symbol"),

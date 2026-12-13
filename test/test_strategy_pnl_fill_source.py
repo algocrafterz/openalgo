@@ -425,3 +425,36 @@ def test_flag_on_late_execution_visible_in_page_response(monkeypatch, tmp_path):
     assert x["kind"] == "late_or_unintended_execution" and x["order_ids"] == ["st"]
     assert (x["pnl_headline"], x["pnl_alternative"]) == (638.0, 319.0)
     fa._page_cache.clear()
+
+
+def test_flag_on_daily_charges_are_the_recorded_debit_not_the_schedule_estimate(
+    monkeypatch, paper_db
+):
+    """The fill-derived page shows the simulator's recorded charges, equal to the accounting
+    report's known_charges per strategy, never the broker-schedule estimate (2026-12-09: the
+    page showed Rs 6,702.83 estimated against Rs 7,117.68 recorded)."""
+    monkeypatch.setenv(FLAG, "true")
+    day = "2026-12-09"
+    ok, body, _ = svc.get_daily_performance(None, "custom", start=day, end=day)
+    assert ok
+    recorded = {
+        s["strategy"]: s["charges"]["known_charges"]
+        for s in body["data_quality"]["strategies"]
+        if s["charges"]["unknown_fills"] == 0
+    }
+    assert recorded
+    page = {}
+    for t in body["trades"]:
+        assert t["charges_source"] == "sandbox_recorded"
+        assert t["cost"] == t["charges"]
+        page[t["strategy"]] = page.get(t["strategy"], 0.0) + t["cost"]
+    assert {k: page[k] for k in recorded} == pytest.approx(recorded, abs=0.011)
+    assert body["est_costs"] == pytest.approx(sum(page.values()), abs=0.011)
+
+
+def test_recorded_charge_unknown_is_none_never_estimated_or_zero():
+    from services.strategy_trade_enrichment import estimate_trade_costs
+
+    base = dict(BOOK_ROW, charges_source="sandbox_recorded")
+    costs = estimate_trade_costs([dict(base, charges=None), dict(base, charges=12.345)])
+    assert costs == [None, 12.345]
