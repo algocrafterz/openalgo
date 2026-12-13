@@ -43,6 +43,9 @@ BOOK_ROW = {
 
 @pytest.fixture(autouse=True)
 def _stubs(monkeypatch, tmp_path):
+    import utils.session as session_utils
+
+    monkeypatch.setattr(session_utils, "is_session_expiry_disabled", lambda: True)
     monkeypatch.delenv(FLAG, raising=False)
     monkeypatch.setattr(limiter, "enabled", False)
     monkeypatch.setattr(svc, "_today", lambda: date(2026, 12, 10))
@@ -73,7 +76,6 @@ def _get(url):
     app.secret_key = "t"
     app.register_blueprint(strategy_pnl_module.strategy_pnl_bp)
     app.register_blueprint(auth_bp_module.auth_bp)
-    session_utils.is_session_expiry_disabled = lambda: True
     with app.test_client() as client:
         with client.session_transaction() as s:
             s.update(user="u", logged_in=True, login_time="2026-01-01T09:00:00+05:30")
@@ -458,3 +460,20 @@ def test_recorded_charge_unknown_is_none_never_estimated_or_zero():
     base = dict(BOOK_ROW, charges_source="sandbox_recorded")
     costs = estimate_trade_costs([dict(base, charges=None), dict(base, charges=12.345)])
     assert costs == [None, 12.345]
+
+
+# ------------------------------------------------ the session patch must not leak
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _session_expiry_check_is_restored_after_module():
+    """_get() once assigned is_session_expiry_disabled with no restore, which broke later files.
+
+    A module-scoped teardown runs after every function-scoped monkeypatch has unwound,
+    so it errors if any test in this file leaves the replacement behind.
+    """
+    import utils.session as session_utils
+
+    original = session_utils.is_session_expiry_disabled
+    yield
+    assert session_utils.is_session_expiry_disabled is original
