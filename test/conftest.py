@@ -231,3 +231,22 @@ def module_sleep(monkeypatch):
         return fake
 
     return patch
+
+
+@pytest.fixture(autouse=True)
+def _discretionary_sync_rebuilds_before_read(request, monkeypatch):
+    """The discretionary book is rebuilt at the end of a ledger sync and a page read never
+    writes. The older discretionary tests seed the ledger directly and then read, with no
+    sync in between, so for those modules only the read first performs the rebuild that a
+    sync would have done. Tests of the read-only behaviour live in
+    test_accounting_get_read_only.py, which this does not touch."""
+    if not request.module.__name__.startswith("test_discretionary_"):
+        yield
+        return
+    from services import discretionary_pnl_service as pnl
+
+    def rebuild_as_a_sync_would(fills):
+        return pnl._rebuild_locked(fills)
+
+    monkeypatch.setattr(pnl, "_stored_build_info", rebuild_as_a_sync_would)
+    yield

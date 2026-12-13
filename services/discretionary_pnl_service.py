@@ -569,6 +569,30 @@ def rebuild(force: bool = False) -> dict:
         return _rebuild_locked(_load_ledger_fills(), force)
 
 
+def _stored_build_info(fills: list[dict]) -> dict:
+    """The stored build as it is, with no write. The rebuild runs at the end of a ledger sync
+    (``rebuild``); a read never rebuilds. ``build_id`` is None when no build exists yet, and
+    the table reads then return nothing."""
+    _ensure_tables()
+    meta = book.get_meta()
+    if meta is None:
+        return {
+            "build_id": None,
+            "fingerprint": None,
+            "rebuilt": False,
+            "fills": len(fills),
+            "trades": 0,
+            "positions": 0,
+            "completed_trades": 0,
+        }
+    return {
+        "build_id": meta["build_id"],
+        "fingerprint": meta["fingerprint"],
+        "rebuilt": False,
+        "fills": meta["fill_count"],
+    }
+
+
 def _snapshot(
     filters: dict,
     *,
@@ -586,7 +610,7 @@ def _snapshot(
     for _ in range(3):
         with _rebuild_lock:
             fills = _load_ledger_fills()
-            info = _rebuild_locked(fills)
+            info = _stored_build_info(fills)
             bid = info["build_id"]
             snap = {"build_id": bid, "fills": fills, "info": info}
             if trades:
@@ -601,7 +625,7 @@ def _snapshot(
             if trade_id is not None:
                 snap.update(_completed_trade_read(trade_id, bid))
             meta = book.get_meta()
-        if meta and meta["build_id"] == bid:
+        if (meta["build_id"] if meta else None) == bid:
             return snap
     raise RuntimeError("discretionary book kept changing during a read")
 

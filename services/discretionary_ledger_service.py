@@ -1342,6 +1342,14 @@ def sync_once(user: str, now_fn: Callable[[], datetime] = now_ist) -> dict:
         anchor = get_coverage_anchor(tag_min, started)
         # all brokers and accounts; the run in progress counts as a same-day heartbeat
         attribute_unresolved(None, None, anchor, started, current_start=started)
+        # The derived book is rebuilt here, at the end of the sync, so page reads never write.
+        # A failed rebuild never fails the sync: the next sync retries it.
+        try:
+            from services import discretionary_pnl_service
+
+            discretionary_pnl_service.rebuild()
+        except Exception:
+            logger.exception("Discretionary book rebuild after ledger sync failed")
         status = "partial" if unmapped else "ok"
         _record(broker, account, started, status, len(fills), inserted, error=note, tag_min=tag_min)
         return {
