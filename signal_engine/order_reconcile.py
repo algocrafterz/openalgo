@@ -43,7 +43,25 @@ class Reconciliation:
     ambiguous_complete_ids: tuple[str, ...] = ()
 
 
-@dataclass(frozen=True)
+#: Adoption of a late or recovered entry fill is DISABLED in both modes: no unique order
+#: identifier exists today, and a net broker quantity or a same-size row is not ownership. A
+#: matching completed row is reported as evidence only; the hold stays until the operator
+#: reconciles it (ingest_outbox --resolve-entry). Any future adoption must go through
+#: main._entry_after_time_exit and the stop-through-market check and use the FILLED quantity.
+LATE_ADOPTION_ENABLED = False
+
+#: Entry hold states (the durable copy lives in the TIMEOUT row's context under "timeout_hold").
+WATCHED = "WATCHED"  # inside the 120 s late-fill watch
+UNRESOLVED = "UNRESOLVED"  # watch over: no deadline, only reliable dead-order evidence releases it
+PARTIAL_UNRESOLVED = "PARTIAL_UNRESOLVED"  # a candidate row shows filled quantity > 0
+
+
+def watch_token(strategy: str, symbol: str) -> str:
+    """Identity of a held entry's slot reservation: one per strategy and symbol."""
+    return f"watch:{strategy}:{symbol}"
+
+
+@dataclass
 class UncertainOrder:
     """An order the broker may or may not hold, awaiting reconciliation."""
 
@@ -61,7 +79,13 @@ class UncertainOrder:
     #: the strategy and symbol are held. None = no bounded window (the book was unreadable, or the
     #: order was still working), so only a readable answer releases it.
     watch_until: datetime | None = field(default=None, compare=False)
-
+    #: Late-entry hold (kind ENTRY): state, the durable trades.db row id, and the identity/evidence
+    #: the report and the reconciliation need. Not part of equality.
+    state: str = field(default="", compare=False)
+    row_id: int | None = field(default=None, compare=False)
+    exchange: str = field(default="", compare=False)
+    product: str = field(default="", compare=False)
+    evidence: str = field(default="", compare=False)
 
 # (strategy, symbol) -> the unresolved order. Bounded by strategies x symbols; an entry is
 # removed when a reconcile settles it.
@@ -226,7 +250,41 @@ class BookMatch:
     working: int  # still in flight, stamped at or after `since`
     ambiguous: list  # live or completed, stamp unreadable or within the skew before `since`
     ambiguous_complete: list = field(default_factory=list)  # the completed ones among `ambiguous`
+    #: Dead (cancelled/rejected/expired) rows that are this order or may be it, by what the
+    #: broker says about their FILLED quantity. A dead row with filled > 0 is a real position.
+    partial: list = field(default_factory=list)  # dead, filled_quantity readable and > 0
+    dead_zero: list = field(default_factory=list)  # dead, stamp at/after send, filled exactly 0
+    dead_zero_ambiguous: list = field(default_factory=list)  # dead, filled 0, stamp unreadable/near
+    dead_unknown: list = field(default_factory=list)  # dead, filled_quantity missing/unreadable
+    #: Rows matching `identifier` (disabled hook, evidence only), see classify_book_detail.
+    identified: list = field(default_factory=list)
 
+
+def read_filled_quantity(row: dict) -> int | None:
+    """The row's filled quantity as an int >= 0, or None when absent/unreadable. Never 0 by default."""
+    raw = row.get("filled_quantity")
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        number = float(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
+    if number != number or number < 0 or number != int(number):
+        return None
+    return int(number)
+
+
+def release_proof(match: "BookMatch") -> bool:
+    """True only when the book proves this order dead with ZERO fill and nothing contradicts it.
+
+    Needs at least one definite dead row (stamp at/after the send) whose filled quantity is
+    readable and exactly 0, and no completed, working, ambiguous, partially filled, unreadable-fill
+    or identified candidate. An empty candidate list is never proof.
+    """
+    return bool(match.dead_zero) and not (
+        match.complete or match.working or match.ambiguous or match.partial
+        or match.dead_unknown or match.identified
+    )
 
 def classify_book_detail(
     book: list,
@@ -236,6 +294,7 @@ def classify_book_detail(
     since: datetime,
     strategy: str = "",
     exclude: frozenset[str] = frozenset(),
+    identifier: str = "",
 ) -> BookMatch:
     """Classify the book's copies of an order as DEFINITE (complete/working), AMBIGUOUS or not ours.
 
@@ -249,6 +308,11 @@ def classify_book_detail(
     ambiguous: list[str] = []
     ambiguous_complete: list[str] = []
     working = 0
+    partial: list[str] = []
+    dead_zero: list[str] = []
+    dead_zero_ambiguous: list[str] = []
+    dead_unknown: list[str] = []
+    identified: list[str] = []
     for row in book:
         if not isinstance(row, dict):
             continue
@@ -265,11 +329,30 @@ def classify_book_detail(
         except (TypeError, ValueError):
             continue
         status = str(row.get("order_status") or row.get("status") or "").lower()
-        if status in _DEAD:
-            continue
         order_id = str(row.get("orderid") or row.get("order_id") or "")
+        if status in _DEAD:
+            # A dead row is NOT absent: the filled quantity is read first (a cancelled order can
+            # carry a partial fill, which is real exposure). Unreadable is unknown, never zero.
+            dead_stamp = parse_broker_stamp(row.get("timestamp") or row.get("order_timestamp"))
+            if dead_stamp is not None and dead_stamp < since and (since - dead_stamp).total_seconds() > _SKEW_SECONDS:
+                continue  # clearly earlier than the send: not this order
+            filled = read_filled_quantity(row)
+            label = order_id or "?"
+            if identifier and order_id == identifier:
+                identified.append(label)
+            if filled is None:
+                dead_unknown.append(label)
+            elif filled > 0:
+                partial.append(label)
+            elif dead_stamp is not None and dead_stamp >= since:
+                dead_zero.append(label)
+            else:
+                dead_zero_ambiguous.append(label)
+            continue
         if order_id and order_id in exclude:
             continue
+        if identifier and order_id == identifier:
+            identified.append(order_id)
         raw = row.get("timestamp") or row.get("order_timestamp")
         stamp = parse_broker_stamp(raw)
         if stamp is None or stamp < since:
@@ -289,7 +372,35 @@ def classify_book_detail(
                 complete.append(order_id)
             continue
         working += 1  # open, pending, trigger pending, partially filled: still in flight
-    return BookMatch(complete, working, ambiguous, ambiguous_complete)
+    return BookMatch(
+        complete, working, ambiguous, ambiguous_complete, partial, dead_zero,
+        dead_zero_ambiguous, dead_unknown, identified,
+    )
+
+
+_last_aggregate: list = []
+
+
+def aggregate_due(now: datetime, interval_seconds: float) -> bool:
+    """Rate limit of the ONE aggregate line per sweep pass for unresolved entry holds."""
+    if _last_aggregate and (now - _last_aggregate[0]).total_seconds() < interval_seconds:
+        return False
+    _last_aggregate[:] = [now]
+    return True
+
+
+def entry_holds() -> list[UncertainOrder]:
+    """Every held ENTRY (any state)."""
+    return [o for o in _uncertain.values() if o.kind == "ENTRY"]
+
+
+def instrument_holder(symbol: str, exchange: str) -> UncertainOrder | None:
+    """The held ENTRY on (exchange, symbol), upper-case exact, of any strategy; else None."""
+    sym, exch = str(symbol).upper(), str(exchange).upper()
+    for order in entry_holds():
+        if order.symbol.upper() == sym and (order.exchange or "").upper() == exch:
+            return order
+    return None
 
 
 def classify_book(

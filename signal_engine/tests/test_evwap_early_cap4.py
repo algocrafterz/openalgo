@@ -379,7 +379,9 @@ class TestInFlightEntries:
             action="BUY",
             quantity=10,
         )
-        with h.stack, patch("signal_engine.main._establish_position", _establish):
+        with h.stack, patch("signal_engine.main._establish_position", _establish), patch(
+            "signal_engine.order_reconcile.LATE_ADOPTION_ENABLED", True  # gated path, off in production
+        ):
             main._hold_watched_entry_slot(sig)
             main._clear_unresolved(CAP4, SYMBOLS[0])
             await main._adopt_untracked_entry(pending, "E1")

@@ -29,6 +29,8 @@ from signal_engine.executor import (
     _SCAN_BEFORE_CLEAR,
     _UNCONFIRMED_SL,
     HOLD_MESSAGE,
+    UNRESOLVED_BROKER_IDENTITIES,
+    UNRESOLVED_MANUAL_KEYS,
     PositionStop,
     adopt_resting_stop,
     adopted_stop_level,
@@ -45,6 +47,7 @@ from signal_engine.executor import (
     round_to_tick,
     route_refusal,
     stray_watch_keys,
+    unresolved_identity_key,
 )
 from signal_engine.models import Direction, OrderStatus
 from signal_engine.risk import RiskEngine
@@ -479,6 +482,33 @@ _BASELINE_RETRY_SECONDS = 2.0
 
 #: A failing poll is logged on its first failure and then at most this often while it keeps failing.
 _POLL_ALERT_INTERVAL_S = 300
+
+
+def flag_entry_exposure(symbol, exchange) -> tuple:
+    """Keep the (symbol, exchange) of an entry whose fill is positive or unknown in the unresolved
+    registry (BUG-084): no later hold release or position rebuild may drop it. Returns the key."""
+    key = unresolved_identity_key(symbol, exchange)
+    UNRESOLVED_BROKER_IDENTITIES.add(key)
+    UNRESOLVED_MANUAL_KEYS.add(key)
+    return key
+
+
+def describe_entry_fill(filled) -> str:
+    """Log wording for an entry order's filled quantity: None is UNKNOWN, never zero."""
+    return "UNREADABLE (unknown, treated as possible exposure)" if filled is None else f"{filled} (real exposure)"
+
+
+def describe_kept_stop(sl_order_id) -> str:
+    """Log wording naming the working stop of an entry that is kept with an unproven fill."""
+    if sl_order_id:
+        return (
+            f"last known stop order {sl_order_id}: if the entry did not fill, "
+            "cancel the last known stop by hand or it can open a reverse position"
+        )
+    return (
+        "no stop order id is known: check the broker for a working stop, because if the entry "
+        "did not fill it can open a reverse position"
+    )
 
 
 class PositionTracker:
@@ -1699,6 +1729,22 @@ class PositionTracker:
         status_lower = order_status.lower()
 
         if status_lower in ("rejected", "cancelled", "cancel"):
+            # A cancelled order can carry a partial fill: read the filled quantity BEFORE calling
+            # the entry an orphan. Unreadable or > 0 is never released (real or unknown exposure).
+            filled = await self._entry_filled_quantity(pos)
+            # BUG-084 round 4: an exact zero also reads the stop's fill (check (a), one extra read,
+            # only here); a confirmed stop fill contradicts the zero, so nothing is released.
+            if filled == 0 and await self._refuse_contradicted_zero(key, pos, order_status=status_lower):
+                return _FILL_WAIT  # a zero fill contradicted by stop filled / seen open: nothing released
+            if filled is None or filled > 0:
+                flag_entry_exposure(pos.symbol, getattr(pos, "exchange", "") or _cfg.exchange)
+                if self._should_log_debug(key, "cancel_fill_unread", interval_sec=600):
+                    logger.critical(
+                        f"check_positions: {key} entry order {pos.entry_order_id} is {status_lower} but its "
+                        f"filled quantity is {'unreadable' if filled is None else filled}: NOT releasing the "
+                        f"slot; check the broker position by hand; {describe_kept_stop(pos.sl_order_id)}"
+                    )
+                return _FILL_WAIT
             logger.warning(
                 f"check_positions: {key} order {pos.entry_order_id} "
                 f"was {status_lower} — releasing slot without recording trade"
@@ -1729,6 +1775,21 @@ class PositionTracker:
             return _FILL_WAIT
 
         return await self._resolve_stuck_order(key, pos, age, order_status, absent)
+
+    async def _entry_filled_quantity(self, pos) -> int | None:
+        """The filled quantity the broker's order book shows for this entry order, or None.
+
+        None = book unreadable, order not on it, or the quantity unreadable. Never read as zero.
+        """
+        book = await fetch_orderbook()
+        if not isinstance(book, list):
+            return None
+        for row in book:
+            if isinstance(row, dict) and str(row.get("orderid") or row.get("order_id") or "") == str(
+                pos.entry_order_id
+            ):
+                return order_reconcile.read_filled_quantity(row)
+        return None
 
     async def _resolve_stuck_order(
         self, key: str, pos, age: timedelta, order_status: str, absent: bool = False
@@ -1800,6 +1861,72 @@ class PositionTracker:
             f"released, no trade recorded: {reason}"
         )
 
+    async def _entry_book_status(self, pos) -> str:
+        """The order-book status text of the entry order ('' when unreadable or absent)."""
+        book = await fetch_orderbook()
+        if isinstance(book, list):
+            for row in book:
+                if isinstance(row, dict) and str(row.get("orderid") or row.get("order_id") or "") == str(
+                    pos.entry_order_id
+                ):
+                    return str(row.get("order_status") or row.get("status") or "").strip().lower()
+        return ""
+
+    async def _refuse_contradicted_zero(
+        self, key: str, pos, stop_filled: bool | None = None, order_status: str | None = None
+    ) -> bool:
+        """BUG-084 round 3: an entry that reads exactly 0 filled but whose stop filled (a), whose
+        order is complete (b) or whose position was seen open (c) is contradictory evidence.
+
+        True = refused: nothing released, booked or cancelled, the (exchange, symbol) kept in the
+        unresolved registry, one rate-limited CRITICAL. False = no contradiction (pure zero).
+        `stop_filled` / `order_status` are used when the caller already knows them.
+        """
+        found = []
+        # BUG-084 round 5: only a stop POSITIVELY reported cancelled / rejected / expired lets a
+        # zero fill be released. Filled, unreadable (failed read, non-success reply), pending or
+        # ambiguous (complete with no average price) all keep the entry. An entry with NO stop
+        # order id (never placed) has nothing to read: it keeps the old genuine-zero release.
+        if stop_filled is None and pos.sl_order_id:
+            stop_status = str(await fetch_order_status(pos.sl_order_id, pos.strategy) or "").strip().lower()
+            if stop_status in ("cancelled", "canceled", "cancel", "rejected", "expired"):
+                stop_filled = False  # confirmed not filled
+            elif stop_status == "complete":
+                price = await fetch_order_fill_price(pos.sl_order_id, pos.strategy, max_attempts=1)
+                if price is not None:
+                    stop_filled = True
+                else:
+                    found.append(
+                        f"(a) the protective stop {pos.sl_order_id} status is ambiguous "
+                        "(complete with no average price)"
+                    )
+            else:
+                state = "unreadable" if not stop_status else f"pending or not terminal ({stop_status})"
+                found.append(
+                    f"(a) the protective stop {pos.sl_order_id} status is {state}: it cannot be confirmed "
+                    "not filled"
+                )
+        if stop_filled:
+            found.append(f"(a) the protective stop {pos.sl_order_id} is confirmed filled")
+        if order_status is None:
+            order_status = await self._entry_book_status(pos)
+        if order_status in ("complete", "completed", "filled"):
+            found.append(f"(b) the entry order status is {order_status} while its filled quantity reads 0")
+        if pos.ever_seen_nonzero_qty:
+            found.append("(c) the position was previously observed with a nonzero quantity")
+        if not found:
+            return False
+        flag_entry_exposure(pos.symbol, getattr(pos, "exchange", "") or _cfg.exchange)
+        if self._should_log_debug(key, "zero_fill_contradiction", interval_sec=600):
+            logger.critical(
+                f"check_positions: {key} entry order {pos.entry_order_id} filled quantity 0 "
+                f"(book status {order_status or 'unreadable'}) but the evidence contradicts it: "
+                f"{'; '.join(found)}. NOT releasing as an orphan, nothing booked or cancelled; the "
+                "(exchange, symbol) stays in the unresolved registry; operator reconciliation is "
+                f"required; {describe_kept_stop(pos.sl_order_id)}"
+            )
+        return True
+
     async def _book_broker_close(
         self, key: str, pos, age: timedelta, _settings, book_entry=None
     ) -> bool:
@@ -1820,6 +1947,38 @@ class PositionTracker:
             # to avoid double record_close / phantom zero-PnL trade record.
             if self._positions.get(key) is not pos:
                 return False
+            if pos.fill_price == 0.0 and pos.realized_pnl == 0.0 and pos.entry_order_id:
+                # BUG-084: an entry whose fill is unproven. Read the filled quantity BEFORE the
+                # realised baseline moves or any close is booked: with another strategy closing
+                # the same symbol the book's P&L is not this entry's. A kept entry changes nothing.
+                filled = await self._entry_filled_quantity(pos)
+                if filled is None:
+                    flag_entry_exposure(pos.symbol, getattr(pos, "exchange", "") or _cfg.exchange)
+                    if self._should_log_debug(key, "guard3_fill_unresolved", interval_sec=600):
+                        logger.critical(
+                            f"check_positions: {key} closed in the book with an unconfirmed fill, entry order "
+                            f"{pos.entry_order_id} filled quantity {describe_entry_fill(filled)}: "
+                            "NOT releasing as an orphan, nothing retried or resent; the (exchange, symbol) "
+                            "stays in the unresolved registry. Check the broker position by hand; "
+                            f"{describe_kept_stop(pos.sl_order_id)}"
+                        )
+                    return False
+                if filled > 0:
+                    # The entry DID fill (proven by the order book): book the close normally,
+                    # with the signal price as the fill fallback (as _resolve_stuck_order does).
+                    pos.fill_price = pos.entry_price
+                else:
+                    # Readable exact zero. If other evidence contradicts it (stop filled, order
+                    # complete, position seen open) it is NOT proof: keep everything.
+                    if await self._refuse_contradicted_zero(key, pos):
+                        return False
+                    # Uncontradicted exact zero: the entry never filled. Release it, book no P&L.
+                    logger.warning(
+                        f"check_positions: {key} entry order {pos.entry_order_id} filled quantity 0 "
+                        "- orphan position. Releasing slot."
+                    )
+                    await self._release_orphan(key, pos, "entry order filled quantity 0")
+                    return True
             portfolio_delta, current_realised = await self._advance_realised_baseline()
 
         per_symbol = book_entry.realised if book_entry is not None else None
@@ -1900,6 +2059,25 @@ class PositionTracker:
         # This fires when Guard 2's order-status API call was unavailable (API error) but
         # the broker also shows 0 PnL, indicating the order never actually traded.
         if pnl_delta == 0.0 and pos.fill_price == 0.0 and pos.realized_pnl == 0.0:
+            # BUG-084: zero P&L with no confirmed fill is NOT proof the order never traded. A
+            # cancelled / rejected order can carry a partial fill and the book can be unreadable:
+            # read the order's filled quantity first. Only a readable exact zero is an orphan.
+            filled = await self._entry_filled_quantity(pos) if pos.entry_order_id else None
+            if filled == 0 and await self._refuse_contradicted_zero(
+                key, pos, True if sl_fill is not None else None
+            ):
+                return False
+            if filled != 0:
+                flag_entry_exposure(pos.symbol, getattr(pos, "exchange", "") or _cfg.exchange)
+                if self._should_log_debug(key, "guard3_fill_unresolved", interval_sec=600):
+                    logger.critical(
+                        f"check_positions: {key} zero PnL delta with unconfirmed fill, entry order "
+                        f"{pos.entry_order_id or '(none)'} filled quantity {describe_entry_fill(filled)}: "
+                        "NOT releasing as an orphan, nothing retried or resent; the (exchange, symbol) "
+                        "stays in the unresolved registry. Check the broker position by hand; "
+                        f"{describe_kept_stop(pos.sl_order_id)}"
+                    )
+                return False
             logger.warning(
                 f"check_positions: {key} — zero PnL delta with unconfirmed fill "
                 "(orphan position, likely broker rejection). Releasing slot."
@@ -2129,6 +2307,8 @@ class PositionTracker:
                 continue
             if pos.time_exit_left_open:
                 continue
+            if pos.fill_price == 0.0 and not pos.ever_seen_nonzero_qty:
+                continue  # BUG-084: fill not established; a qty-0 row proves nothing, never act on it
             if not pos.product:
                 log_unknown_product_once(pos, "no-progress check")
                 continue
@@ -3797,12 +3977,29 @@ class PositionTracker:
             try:
                 if self._positions:
                     await self.check_positions()
+                elif order_reconcile.all_uncertain():
+                    await self._sweep_holds_only()
                 self._last_poll_ok_at = datetime.now(IST)
                 await self._note_poll_ok()
             except Exception:  # noqa: BLE001 - CancelledError is a BaseException and still ends the loop
                 logger.exception("Position tracker poll failed; retrying at the next interval")
                 await self._note_poll_failed()
             await asyncio.sleep(self._poll_interval)
+
+    async def _sweep_holds_only(self) -> None:
+        """No tracked position, but an unresolved order is held: sweep it (the rest of the poll is moot)."""
+        await self._check_mode_flip()
+        from signal_engine import mode_guard
+
+        if mode_guard.mode_halted():
+            self._log_standdown()
+            return
+        try:
+            from signal_engine.main import sweep_unresolved_orders
+
+            await sweep_unresolved_orders(entry_only=True)
+        except Exception:  # noqa: BLE001 - the sweep must never break the poll
+            logger.exception("Sweep of unresolved orders failed")
 
     @property
     def last_poll_ok_at(self) -> datetime | None:

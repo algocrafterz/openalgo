@@ -1151,3 +1151,92 @@ def get_strategy_version(strategy: str) -> dict | None:
     except Exception as e:
         logger.error(f"get_strategy_version failed for {strategy}: {e}")
         return None
+
+
+# --- late-entry hold: the durable copy of an unresolved TIMEOUT entry ---------------------------
+# The hold lives in the TIMEOUT row's own context JSON under "timeout_hold" (no new table). Every
+# other reader of trades.context json-parses a dict and reads known keys, so an extra key is
+# ignored. A TIMEOUT row WITHOUT the key (legacy rows) is never a hold.
+TIMEOUT_HOLD_KEY = "timeout_hold"
+
+
+def _hold_row(conn, row_id: int):
+    row = conn.execute(
+        "SELECT status, direction, context FROM trades WHERE id = ?", (row_id,)
+    ).fetchone()
+    if row is None or row[0] != "TIMEOUT" or row[1] not in ("LONG", "SHORT"):
+        return None
+    try:
+        ctx = json.loads(row[2]) if row[2] else {}
+    except (TypeError, ValueError):
+        return None
+    return ctx if isinstance(ctx, dict) else None
+
+
+def update_timeout_hold(row_id: int, fields: dict, *, unresolved_only: bool = False) -> bool:
+    """Merge `fields` into the TIMEOUT entry row's context["timeout_hold"]. False if not a TIMEOUT entry row.
+
+    The read and the write share one transaction, so two writers cannot lose each other's keys.
+    With `unresolved_only` the write is refused (False) when the hold already has a resolution.
+    """
+    conn = None
+    try:
+        conn = _get_connection()
+        conn.execute("BEGIN IMMEDIATE")
+        ctx = _hold_row(conn, row_id)
+        if ctx is None:
+            conn.execute("ROLLBACK")
+            return False
+        hold = ctx.get(TIMEOUT_HOLD_KEY)
+        hold = dict(hold) if isinstance(hold, dict) else {}
+        if unresolved_only and (not hold or hold.get("resolution")):
+            conn.execute("ROLLBACK")
+            return False
+        hold.update(fields)
+        ctx[TIMEOUT_HOLD_KEY] = hold
+        conn.execute("UPDATE trades SET context = ? WHERE id = ?", (json.dumps(ctx), row_id))
+        conn.execute("COMMIT")
+        return True
+    except Exception as e:
+        try:
+            if conn is not None and conn.in_transaction:
+                conn.execute("ROLLBACK")
+        except Exception:  # noqa: BLE001
+            pass
+        logger.error(f"update_timeout_hold failed for row {row_id}: {e}")
+        return False
+
+
+def get_timeout_hold(row_id: int) -> dict | None:
+    """The row's timeout_hold dict (with row_id), or None when the row is not a held TIMEOUT entry."""
+    try:
+        ctx = _hold_row(_get_connection(), row_id)
+        hold = ctx.get(TIMEOUT_HOLD_KEY) if ctx else None
+        return {**hold, "row_id": row_id} if isinstance(hold, dict) else None
+    except Exception as e:
+        logger.error(f"get_timeout_hold failed for row {row_id}: {e}")
+        return None
+
+
+def fetch_unresolved_timeout_holds() -> list[dict]:
+    """Unresolved entry holds of ANY date, written in the current trade mode (or by a legacy row with no mode)."""
+    out: list[dict] = []
+    try:
+        rows = _get_connection().execute(
+            "SELECT id FROM trades WHERE status = 'TIMEOUT' AND direction IN ('LONG', 'SHORT') "
+            "AND context LIKE '%\"timeout_hold\"%' "
+            "AND (trade_mode = ? OR trade_mode IS NULL OR trade_mode = '') ORDER BY id",
+            (_TRADE_MODE,),
+        ).fetchall()
+        for (row_id,) in rows:
+            hold = get_timeout_hold(row_id)
+            if hold and not hold.get("resolution"):
+                out.append(hold)
+    except Exception as e:
+        logger.error(f"fetch_unresolved_timeout_holds failed: {e}")
+    return out
+
+
+def record_timeout_resolution(row_id: int, resolution: dict) -> bool:
+    """Write the resolution into an UNRESOLVED hold (atomic compare-and-set); refuses a row that is not one."""
+    return update_timeout_hold(row_id, {"resolution": resolution}, unresolved_only=True)

@@ -175,3 +175,71 @@ approval before it is edited.**
 - Session-long holds take risk slots and symbols out of use for the day.
 - The root cause of the stalls (BUG-007, the quote call inside order placement) is separate.
   Removing the stall reduces how often this design is exercised; it does not replace it.
+
+## 9. Late-entry hold (MVP, supersedes the entry rules above where they differ)
+
+A timed-out ENTRY that the order book cannot settle is an unresolved HOLD:
+
+- States: WATCHED (120 s late-fill watch), UNRESOLVED (no deadline), PARTIAL_UNRESOLVED (a
+  candidate row, even a cancelled one, shows filled quantity > 0). The durable copy is the key
+  `timeout_hold` in the TIMEOUT row's `trades.context` (JSON): state, since, quantity, exchange,
+  product, side, strategy, symbol, evidence, resolution. Other readers of `context` ignore unknown
+  keys. A TIMEOUT row without the key (legacy) is never restored as a hold.
+- Release: ONLY by the operator (BUG-084). NEVER by an empty or unreadable book, an unreadable
+  filled quantity, ambiguity, the date, or matching dead rows: there is no automatic release of
+  any kind. A candidate set that is all dead (cancelled/rejected/expired) with a readable filled
+  quantity of exactly 0, stamped at or after the send, is REPORTED as evidence ("candidates dead
+  with zero fill: operator may confirm via --resolve-entry", rate limited with the 600 s repeat);
+  without a unique order id those rows cannot be proven to be this order. The operator reconciles
+  (section below); the running sweep applies the stored resolution.
+- No automatic adoption in either mode (`order_reconcile.LATE_ADOPTION_ENABLED = False`; the
+  `identifier=` parameter of `classify_book_detail` returns matches as evidence only). Net broker
+  quantity at startup no longer adopts a TIMEOUT row. A later adoption path must go through
+  `_entry_after_time_exit`, the stop-through-market check and use the FILLED quantity.
+- Scope: while any strategy holds an unresolved entry on (exchange, symbol) no strategy may send a
+  NEW entry there (WARNING per refusal naming the holder). Exits of tracked positions are not
+  blocked. The time exit only touches tracked positions, so it never closes or cancels for a held
+  symbol; an unowned fill is never auto-closed.
+- Capacity: the held reservation keeps consuming position and concentration capacity. A hold from
+  an earlier date does not consume the NEW day's trades-per-day allowance (risk.reserve_entry
+  `since`). A hold is never dropped to free capacity.
+- Restart: holds are restored at startup from the TIMEOUT rows of any date (slot reserved,
+  direction claim, registry entry, CRITICAL, aggregate line). Day rollover logs "HELD ACROSS DAY".
+- Reporting: CRITICAL at the transition, repeated every 600 s (`_UNRESOLVED_ALERT_SECONDS`), plus one
+  aggregate "Unresolved entry holds" line per sweep pass (same limit).
+- Known limits: no unique order identifier exists, so ownership of a fill is never inferred. A
+  confirmed fill stays in the unresolved registry (manual exposure) until a startup positionbook
+  shows it flat; there is no `--clear-manual-exposure`. Held entries are not in the day summary.
+- Fix round 1: a hold carried from an earlier date is never auto-released (only the operator
+  releases it); the tracker sweeps holds even with no tracked position; reservations are bound to the
+  strategy key so an in-process midnight rollover keeps them; an auto-release is a compare-and-set
+  write (an operator resolution written meanwhile wins); the registry key stays while another hold
+  or a startup-found broker row uses it; restore only takes holds written in the current trade mode
+  (or legacy rows with no mode). (Fix round 1's same-day dead-row auto-release and its compare-and-set
+  were removed again in BUG-084: the dead-row residual below no longer applies.)
+- BUG-084 partial-fill paths: tracker Guard 3 (zero P&L, unconfirmed fill) and
+  `main._abort_exit_on_rejected_entry` read the order's filled quantity before treating a
+  cancelled / rejected entry as unfilled. Positive or unreadable (unknown, never 0): the entry stays
+  tracked with its stop, the (exchange, symbol) stays in the unresolved registry (manual keys),
+  CRITICAL (rate limited), nothing is retried, resent or closed. Only a readable exact 0 keeps the
+  old orphan release. The Flattrade order book maps a missing / malformed `fillshares` to None.
+- BUG-084 round 3, contradictory zero fill: a readable exact 0 is released as an orphan ONLY when
+  nothing contradicts it. If the stop is confirmed filled (a), the entry order's status is
+  complete / filled while the quantity reads 0 (b), or the position was ever seen open (c), the entry
+  is kept like an unknown fill: nothing released, booked or cancelled, the registry key stays, one
+  CRITICAL per 600 s names the evidence, the entry order, the last known stop and says operator
+  reconciliation is required (tracker `_book_broker_close`, Guard 3, Guard 2 and
+  `_abort_exit_on_rejected_entry`: a, b, c; in Guard 2 and abort-exit (b) cannot apply because a
+  cancelled status excludes it, and (a) costs one stop status read, made only when the entry
+  quantity reads exactly 0). Check (a) in round 5: the stop must be POSITIVELY confirmed not
+  filled (status cancelled / rejected / expired) for the zero to be released. A stop that is
+  confirmed filled, or whose status is unreadable (failed read, non-success reply), pending
+  (open / trigger pending) or ambiguous (complete with no average price) now RETAINS the
+  entry: nothing released, booked or cancelled, the registry key stays, one CRITICAL per 600 s
+  says so. An entry with no stop order id (never placed) keeps the old release: there is
+  nothing to read.
+- Adapter divergence (BUG-084): `broker/flattrade/mapping/order_data.py` maps a missing, empty or
+  malformed `fillshares` to `filled_quantity` None and `pending_quantity` None (an explicit 0 stays
+  0), so "unknown" is never read as "nothing filled". Consumers read it with `or 0` where a number
+  is needed. Upstream merge risk: this core file is a fork divergence; re-apply the mapping after an
+  upstream merge of the Flattrade adapter.

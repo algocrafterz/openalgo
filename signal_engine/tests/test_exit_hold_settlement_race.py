@@ -347,24 +347,21 @@ async def test_an_entry_that_loses_its_hold_to_the_sweep_is_declined_with_a_warn
     for p in patches:
         p.start()
     try:
+        # POLICY CHANGE (late-entry MVP): the entry gate no longer reads the book for a held ENTRY
+        # and nothing is adopted, so there is no settlement race left: the new entry is refused
+        # by the instrument hold, the sweep reports the fill as evidence and tracks nothing.
         held = asyncio.create_task(main._entry_held_by_unresolved_order(signal), name="signal")
-        await asyncio.wait_for(book.entered.wait(), 5)
-        await main.sweep_unresolved_orders()  # adopts the late entry
-        book.release.set()
         assert await asyncio.wait_for(held, 5) is True
+        await main.sweep_unresolved_orders()
     finally:
         for p in patches:
             p.stop()
-    assert logged.has("declined", "WARNING") and logged.has(SYM, "WARNING")
+    assert logged.has("ENTRY REFUSED", "WARNING") and logged.has(SYM, "WARNING")
     declined.assert_called_once()
-    assert declined.call_args.kwargs["stage"] == "unconfirmed_order"
-    reason = declined.call_args.kwargs["reason"]
-    assert "settled while this entry was checking it" in reason
-    assert "potentially doubling the position" in reason
-    # The entry path did not see the broker confirm anything: the text must not say so.
-    assert "confirmed at the broker" not in reason
-    assert not logged.has("confirmed at the broker", "DEBUG")
-    assert tracker.tracked_count == 1  # adopted once, by the sweep
+    assert declined.call_args.kwargs["stage"] == "unresolved_entry_hold"
+    assert "unresolved entry hold" in declined.call_args.kwargs["reason"]
+    assert tracker.tracked_count == 0  # never adopted
+    assert order_reconcile.get_uncertain(STRAT, SYM) is pending
 
 
 # --- a settled exit is neither a failure nor an unconfirmed exit -----------------------------------

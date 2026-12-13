@@ -335,10 +335,13 @@ class TestEntryTimeouts:
         assert pending is not None and pending.kind == "ENTRY"
         assert pending.watch_until is not None
 
-    async def test_filled_entry_is_still_recovered(self):
+    async def test_filled_entry_is_held_as_evidence_not_adopted(self):
+        # POLICY CHANGE (late-entry MVP): no adoption; the fill is reported, the hold stays.
         row = _filled_row("E1", "KALYANKJIL", 188, action="BUY")
         result, _ = await _run_entry_recovery([[row]])
-        assert (result.status, result.order_id) == (OrderStatus.SUCCESS, "E1")
+        assert result.status == OrderStatus.TIMEOUT
+        pending = oc.get_uncertain("BREAKOUT-PY", "KALYANKJIL")
+        assert pending is not None and "E1" in pending.evidence
 
     async def test_entry_still_working_is_uncertain_not_a_failure(self):
         row = _filled_row("E1", "KALYANKJIL", 188, status="open", action="BUY")
@@ -371,17 +374,19 @@ class TestUnresolvedEntryBlocksNewOrders:
         held, _ = await self._held([None] * 3)
         assert held is True and oc.get_uncertain("BREAKOUT-PY", "KALYANKJIL") is not None
 
-    async def test_order_found_complete_releases_the_hold_but_blocks_and_alerts(self):
+    async def test_order_found_complete_keeps_the_hold_and_blocks(self):
+        # POLICY CHANGE (late-entry MVP): a completed copy is evidence, not adoption or release.
         self._mark()
         row = _filled_row("E1", "KALYANKJIL", 188, action="BUY")
         held, notify = await self._held([[row]])
-        assert held is True and oc.get_uncertain("BREAKOUT-PY", "KALYANKJIL") is None
-        assert "UNTRACKED FILL" in notify.text()
+        assert held is True and oc.get_uncertain("BREAKOUT-PY", "KALYANKJIL") is not None
+        assert notify.has("ENTRY REFUSED for KALYANKJIL", "WARNING")  # the refusal is logged, naming the hold
 
-    async def test_order_confirmed_absent_releases_the_hold_and_allows_entry(self):
+    async def test_order_confirmed_absent_keeps_the_hold_and_blocks_entry(self):
+        # POLICY CHANGE: an empty book never releases an entry hold.
         self._mark()
         held, _ = await self._held([[], [], []])
-        assert held is False and oc.get_uncertain("BREAKOUT-PY", "KALYANKJIL") is None
+        assert held is True and oc.get_uncertain("BREAKOUT-PY", "KALYANKJIL") is not None
 
 
 # ---- sweeper and stop protection ----------------------------------------------------------
@@ -481,7 +486,7 @@ class TestSweeper:
         notify2 = await _sweep([None], position=pos)
         assert notify2.messages("ERROR") == []
 
-    async def test_entry_found_filled_is_adopted_with_its_stop(self):
+    async def test_entry_found_filled_is_reported_not_adopted(self):
         from signal_engine.main import sweep_unresolved_orders
 
         oc.mark_uncertain(oc.UncertainOrder(
@@ -495,15 +500,13 @@ class TestSweeper:
             patch("signal_engine.main.save", save)
         ):
             await sweep_unresolved_orders()
-        establish.assert_awaited_once()
-        assert establish.await_args.args[3].order_id == "E1"
-        # 2026-10-23: _establish_position writes the entry row itself when given no row id, so the
-        # adoption does not save a second copy (one row: test_entry_persist_on_accept.py).
-        assert establish.await_args.kwargs.get("entry_row_id") is None
+        # POLICY CHANGE (late-entry MVP): adoption is disabled; the hold stays with the evidence.
+        establish.assert_not_awaited()
         save.assert_not_called()
-        assert oc.get_uncertain("BREAKOUT-PY", "KALYANKJIL") is None
+        pending = oc.get_uncertain("BREAKOUT-PY", "KALYANKJIL")
+        assert pending is not None and "E1" in pending.evidence
 
-    async def test_entry_not_on_the_broker_just_releases_the_hold(self):
+    async def test_entry_not_on_the_broker_keeps_the_hold(self):
         oc.mark_uncertain(oc.UncertainOrder(
             "BREAKOUT-PY", "KALYANKJIL", "BUY", 188, datetime.now(IST).replace(microsecond=0),
             "ENTRY", signal=_entry_signal(), order=_entry_order()))
@@ -516,7 +519,8 @@ class TestSweeper:
 
             await sweep_unresolved_orders()
         establish.assert_not_awaited()
-        assert oc.get_uncertain("BREAKOUT-PY", "KALYANKJIL") is None
+        # POLICY CHANGE: an empty book never releases an entry hold.
+        assert oc.get_uncertain("BREAKOUT-PY", "KALYANKJIL") is not None
 
     async def test_a_hold_from_an_earlier_day_is_dropped_with_a_critical_log(self):
         _mark_exit(since=datetime(2026, 10, 12, 14, 0, 0, tzinfo=IST))
@@ -823,12 +827,14 @@ class TestEntryRecoveryFailSafeMatching:
         result, _ = await _run_entry_recovery([[_entry_fill("THEIRS", stamp, strategy="ORB")]] * 3)
         assert result is None or result.order_id != "THEIRS"
 
-    async def test_a_delayed_flattrade_fill_after_the_send_is_adopted(self):
+    async def test_a_delayed_flattrade_fill_after_the_send_is_held_not_adopted(self):
         from datetime import timedelta
 
         later = (datetime.now(IST) + timedelta(seconds=3)).strftime("%H:%M:%S %d-%m-%Y")
         result, _ = await _run_entry_recovery([[], [_entry_fill("E1", later)], [_entry_fill("E1", later)]])
-        assert result is not None and result.order_id == "E1"
+        # POLICY CHANGE (late-entry MVP): the definite fill is evidence only, never adopted.
+        assert result is not None and result.status == OrderStatus.TIMEOUT
+        assert "E1" in oc.get_uncertain("BREAKOUT-PY", "KALYANKJIL").evidence
 
 
 @pytest.mark.asyncio

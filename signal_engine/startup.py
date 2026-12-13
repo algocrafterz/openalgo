@@ -305,6 +305,8 @@ async def reconcile_open_positions(risk_engine, tracker) -> None:
 
     locally_open = db.fetch_all_open_positions()
     nothing_known = risk_engine.total_open_positions() <= 0 and not locally_open
+    # Unresolved entry holds come back first (any date), whatever the broker answers below.
+    _restore_entry_holds(risk_engine)
 
     from signal_engine.api_client import fetch_positionbook
 
@@ -326,6 +328,9 @@ async def reconcile_open_positions(risk_engine, tracker) -> None:
     # fill follows awaits, and a reader must not see "ready" over a half-built registry. A
     # failure between the clear and the fill leaves the previous readiness value.
     UNRESOLVED_BROKER_IDENTITIES.clear()
+    _executor.UNRESOLVED_STARTUP_KEYS.clear()
+    _executor.UNRESOLVED_MANUAL_KEYS.clear()
+    _readd_hold_registry()  # held entries stay unresolved across the rebuild
     if nothing_known and not any(int(p.get("quantity", 0)) != 0 for p in positions):
         _executor.UNRESOLVED_REGISTRY_READY = True  # valid book, nothing unresolved: empty set
         return
@@ -517,6 +522,9 @@ async def reconcile_open_positions(risk_engine, tracker) -> None:
     UNRESOLVED_BROKER_IDENTITIES.update(
         unresolved_identity_key(u["symbol"], u["exchange"]) for u in unresolved
     )
+    _executor.UNRESOLVED_STARTUP_KEYS.update(
+        unresolved_identity_key(u["symbol"], u["exchange"]) for u in unresolved
+    )
     _executor.UNRESOLVED_REGISTRY_READY = True  # the registry is complete only from here
     if restored > 0:
         logger.info(f"Tracker restoration complete: {restored}/{actual_open} position(s) restored")
@@ -526,6 +534,7 @@ async def reconcile_open_positions(risk_engine, tracker) -> None:
         open_broker_symbols, tracker, risk_engine, mismatched,
     )
     _log_unresolved_summary(unresolved)
+    _log_entry_holds_summary()
 
 
 def _pnl_text(row: dict) -> str:
@@ -553,6 +562,18 @@ def _unresolved_entry(row: dict, reason: str) -> dict:
         "product": row.get("product"), "quantity": row.get("quantity", 0),
         "reason": reason, "pnl_text": _pnl_text(row),
     }
+
+
+def _log_entry_holds_summary() -> None:
+    """Aggregate line for the held (unresolved) entries, after the restore."""
+    holds = order_reconcile.entry_holds()
+    if holds:
+        listed = "; ".join(
+            f"{h.strategy}/{h.symbol}/{h.exchange}/{h.action} {h.quantity} {h.state} "
+            f"since={h.since.isoformat()} row_id={h.row_id} evidence={h.evidence or 'none'}"
+            for h in holds
+        )
+        logger.critical(f"Unresolved entry holds: count={len(holds)}: {listed}")
 
 
 def _log_unresolved_summary(unresolved: list) -> None:
@@ -1208,38 +1229,72 @@ def _gather_candidate_entries(
     return candidates
 
 
-def _unconfirmed_entry_legs(
-    bsymbol: str, broker_qty: int, is_long: bool, product: str = "", skipped: list | None = None
-) -> list:
-    """A broker position that no confirmed entry explains, matched to an entry whose response timed out.
+# A TIMEOUT entry row is never matched to a broker position by net quantity: ownership of an
+# unconfirmed entry is not reconstructed from broker rows (the former _unconfirmed_entry_legs
+# adopted it on side + exact quantity, NTPC 2026-10-15). Unresolved entries are durable holds
+# (trades.context.timeout_hold, restored below) that the operator reconciles.
 
-    NTPC 2026-10-15: the entry timed out, the order filled seconds later, and nothing tracked it.
-    The watch that covers this lives in memory and a restart loses it, so the startup restore
-    accepts a TIMEOUT entry row when it agrees with the broker on side AND exact quantity. The
-    restored position has no stop id, so the poll loop's missing-stop retry places one.
+
+def _restore_entry_holds(risk_engine) -> list:
+    """Restore unresolved late-entry holds from their TIMEOUT rows (ANY date); never adopts.
+
+    Only rows carrying context.timeout_hold with no resolution are restored; a legacy TIMEOUT row
+    without the key is not. Each hold gets its slot reserved (dated, so a carried hold does not use
+    the new day's trades-per-day cap), its direction claim and its registry entry, and a CRITICAL.
     """
-    if broker_qty <= 0:
-        return []
-    wanted_direction = "LONG" if is_long else "SHORT"
-    legs = []
-    for strategy in ["ORB", *settings.strategy_profiles.keys()]:
-        if any(strategy.upper() == s.upper() for s, _ in legs):
+    from datetime import datetime as _dt
+    from types import SimpleNamespace
+
+    from signal_engine import db
+    from signal_engine.models import Direction
+
+    restored = []
+    for hold in db.fetch_unresolved_timeout_holds():
+        try:
+            strategy, symbol = hold["strategy"], hold["symbol"]
+            if order_reconcile.get_uncertain(strategy, symbol) is not None:
+                continue
+            since = _dt.fromisoformat(hold["since"])
+            state = hold.get("state") or order_reconcile.UNRESOLVED
+            if state == order_reconcile.WATCHED:
+                state = order_reconcile.UNRESOLVED  # the watch is over after a restart: no deadline
+            pending = order_reconcile.UncertainOrder(
+                strategy=strategy, symbol=symbol, action=hold["side"], quantity=int(hold["quantity"]),
+                since=since, kind="ENTRY", state=state, row_id=hold["row_id"],
+                exchange=str(hold.get("exchange") or ""), product=str(hold.get("product") or ""),
+                evidence=str(hold.get("evidence") or ""),
+            )
+        except (KeyError, TypeError, ValueError):
+            logger.critical(f"Entry hold row {hold.get('row_id')} is unreadable and was NOT restored: {hold}")
             continue
-        row = fetch_last_entry_trade(bsymbol, strategy, include_unconfirmed=True)
-        if (
-            row is not None
-            and str(getattr(row.get("direction"), "value", row.get("direction", ""))).upper() == wanted_direction
-            and int(row.get("quantity", 0) or 0) == int(broker_qty)
-            and _fits_product(strategy, product, skipped)
-        ):
-            legs.append((strategy, row))
-    if len(legs) == 1:
+        order_reconcile.mark_uncertain(pending)
+        token = order_reconcile.watch_token(strategy, symbol)
+        risk_engine.reserve_entry(token, strategy, symbol, since=since.date())
+        try:
+            from signal_engine import main as _main
+
+            direction = Direction(hold.get("direction") or ("LONG" if pending.action == "BUY" else "SHORT"))
+            _main._claim_direction_slot(
+                token, SimpleNamespace(strategy=strategy, symbol=symbol, direction=direction)
+            )
+        except Exception:  # noqa: BLE001 - the claim only matters for capped strategies
+            logger.exception("restoring the direction claim of an entry hold failed")
+        restored.append(pending)
+    _readd_hold_registry()
+    for p in restored:
         logger.critical(
-            f"Tracker restore [{bsymbol}]: broker holds {wanted_direction} {broker_qty} that only an "
-            f"unconfirmed (timed-out) entry of {legs[0][0]} explains - adopting it; a stop will be placed"
+            f"ENTRY HOLD RESTORED: strategy={p.strategy} symbol={p.symbol} exchange={p.exchange} "
+            f"side={p.action} qty={p.quantity} state={p.state} since={p.since.isoformat()} "
+            f"row_id={p.row_id} evidence={p.evidence or 'none'}; no new entry on this instrument "
+            "until reconciled (python -m signal_engine.ingest_outbox --resolve-entry ROW_ID ...)"
         )
-        return legs
-    return []  # none, or ambiguous between strategies: never guess
+    return restored
+
+
+def _readd_hold_registry() -> None:
+    """Put every held entry's (symbol, exchange) in the unresolved registry (it is rebuilt each run)."""
+    for hold in order_reconcile.entry_holds():
+        UNRESOLVED_BROKER_IDENTITIES.add(unresolved_identity_key(hold.symbol, hold.exchange))
 
 
 def _lookup_entry_trade(
@@ -1325,10 +1380,7 @@ def _lookup_entry_legs(
         candidates = _gather_candidate_entries(bsymbol, overnight=True, **extra)
         earlier = bool(candidates)
     if not candidates:
-        return _unconfirmed_entry_legs(
-            bsymbol, broker_qty, is_long,
-            **({"product": product, "skipped": skipped} if product else {}),
-        )
+        return []  # a TIMEOUT row is never adopted from the broker's net quantity
 
     wanted_direction = "LONG" if is_long else "SHORT"
     if earlier:

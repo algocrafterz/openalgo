@@ -1512,13 +1512,107 @@ def _log_end(task: asyncio.Task) -> None:
         )
 
 
+_DEAD_STATUSES = frozenset({"cancelled", "canceled", "rejected", "expired"})
+_COMPLETE_STATUSES = frozenset({"complete", "completed", "filled"})
+
+
+def _parse_qty(text: str) -> int | None:
+    """A non-negative whole number from the command line, else None (no float, no sign, no blank)."""
+    raw = str(text).strip()
+    return int(raw) if raw.isascii() and raw.isdigit() else None
+
+
+def resolve_entry_hold(
+    row_id: int, symbol: str, exchange: str, order_id: str, status: str, filled_qty: str,
+    note: str, confirm_none: bool = False, trades_db: str | None = None,
+) -> tuple[bool, str]:
+    """Record an operator's reconciliation of an unresolved late-entry hold in its TIMEOUT row.
+
+    Returns (ok, message). Refuses (and the hold stays) when any evidence is missing, unknown or
+    contradictory. Sends nothing, adopts nothing: the running engine reads the resolution at its
+    next sweep and releases the slot; a confirmed fill stays an unresolved (manual) exposure.
+    """
+    import getpass
+    from datetime import datetime as _dt
+
+    from signal_engine import db
+    from signal_engine.timeutils import IST
+
+    if trades_db:
+        db._DB_PATH = trades_db
+    note = (note or "").strip()
+    order_id = (order_id or "").strip()
+    status_l = (status or "").strip().lower()
+    if not note:
+        return False, "refused: --note must record the evidence (what you saw at the broker)"
+    if not order_id:
+        return False, "refused: --order-id is required (a broker order id, or NONE with --confirm-none)"
+    if status_l not in _DEAD_STATUSES | _COMPLETE_STATUSES:
+        return False, (
+            f"refused: --status {status!r} is not a final broker status "
+            "(cancelled, rejected, expired, complete); a working order is not a resolution"
+        )
+    qty = _parse_qty(filled_qty)
+    if qty is None:
+        return False, "refused: --filled-qty must be a whole number >= 0 as read from the broker"
+    hold = db.get_timeout_hold(row_id)
+    if hold is None or hold.get("resolution"):
+        return False, f"refused: row {row_id} is not an unresolved entry hold"
+    if str(hold.get("symbol", "")).upper() != (symbol or "").strip().upper() or str(
+        hold.get("exchange", "")
+    ).upper() != (exchange or "").strip().upper():
+        return False, (
+            f"refused: row {row_id} is {hold.get('symbol')} on {hold.get('exchange')}, not "
+            f"{symbol} on {exchange}"
+        )
+    if qty > int(hold.get("quantity") or 0):
+        return False, f"refused: filled {qty} exceeds the held order quantity {hold.get('quantity')}"
+    if order_id.upper() == "NONE":
+        if not confirm_none:
+            return False, "refused: NONE (no order exists at the broker) needs --confirm-none"
+        if qty != 0 or status_l not in _DEAD_STATUSES:
+            return False, "refused: NONE needs a dead status and --filled-qty 0"
+    else:
+        if confirm_none:
+            return False, "refused: --confirm-none contradicts a supplied --order-id"
+        if status_l in _COMPLETE_STATUSES and qty != int(hold.get("quantity") or 0):
+            return False, "refused: a complete order must show filled-qty equal to the order quantity"
+    if status_l in _COMPLETE_STATUSES and qty == 0:
+        return False, "refused: status complete contradicts filled-qty 0"
+    resolution = {
+        "order_id": order_id, "status": status_l, "filled_qty": qty, "note": note,
+        "operator": getpass.getuser(), "at": _dt.now(IST).replace(microsecond=0).isoformat(),
+    }
+    if not db.record_timeout_resolution(row_id, resolution):
+        return False, f"refused: row {row_id} could not be updated (not an unresolved entry hold)"
+    kept = "" if qty == 0 and status_l in _DEAD_STATUSES else (
+        " The (exchange, symbol) stays UNRESOLVED as manual exposure until a startup positionbook shows it flat."
+    )
+    return True, (
+        f"Row {row_id} resolved by {resolution['operator']} at {resolution['at']}. The running "
+        f"engine releases the entry slot at its next sweep (about 30 s). Nothing was sent.{kept}"
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
-    """`--resolve ROW --symbol SYMBOL --note TEXT`: record that an operator checked an order."""
+    """`--resolve ROW --symbol SYMBOL --note TEXT`: record that an operator checked an order.
+
+    `--resolve-entry ROW ...` reconciles an unresolved late-entry hold (see resolve_entry_hold).
+    """
     parser = argparse.ArgumentParser(
         prog="python -m signal_engine.ingest_outbox",
         description="Mark an 'unconfirmed' order (entry or exit) as checked by hand. Sends nothing.",
     )
-    parser.add_argument("--resolve", type=int, required=True, metavar="ROW_ID")
+    parser.add_argument("--resolve", type=int, default=None, metavar="ROW_ID")
+    parser.add_argument("--resolve-entry", type=int, default=None, metavar="ROW_ID",
+                        help="reconcile an unresolved late-entry hold (trades.db TIMEOUT row)")
+    parser.add_argument("--exchange", default="", help="--resolve-entry: the exchange of the held entry")
+    parser.add_argument("--order-id", default="", help="--resolve-entry: broker order id, or NONE")
+    parser.add_argument("--status", default="", help="--resolve-entry: final broker status")
+    parser.add_argument("--filled-qty", default="", help="--resolve-entry: filled quantity read at the broker")
+    parser.add_argument("--confirm-none", action="store_true",
+                        help="--resolve-entry NONE: you checked that no such order exists")
+    parser.add_argument("--trades-db", default=None, help="trades.db (default: the live one)")
     parser.add_argument(
         "--symbol", required=True, help="the symbol on that row; guards against a mistyped row id"
     )
@@ -1530,6 +1624,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--note", required=True, help="what you found at the broker")
     parser.add_argument("--db-path", default=None, help="breakingtrade.db (default: the live one)")
     args = parser.parse_args(argv)
+    if args.resolve_entry is not None:
+        if args.resolve is not None:
+            parser.error("use --resolve or --resolve-entry, not both")
+        ok, message = resolve_entry_hold(
+            args.resolve_entry, args.symbol, args.exchange, args.order_id, args.status,
+            args.filled_qty, args.note, confirm_none=args.confirm_none, trades_db=args.trades_db,
+        )
+        sys.stdout.write(message + "\n")
+        return 0 if ok else 1
+    if args.resolve is None:
+        parser.error("one of --resolve or --resolve-entry is required")
     if not args.note.strip():
         parser.error("--note must say what you found at the broker")
     target = args.db_path or DB_PATH

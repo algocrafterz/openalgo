@@ -236,7 +236,12 @@ async def test_rejected_entry_with_unknown_fill_is_still_released_as_orphan():
     pos = _make_position(fill_price=0.0, entry_order_id="ENTRY_REJ")
     pos.sl_order_id = "SL_ORPHAN"
     tracker = _tracker(pos)
-    with _Poll([], status="rejected") as poll:
+    # The order book must show the dead entry with a readable ZERO fill (a cancelled order can
+    # carry a partial fill: see test_late_entry_hold.py for the unreadable / >0 cases).
+    book = [{"orderid": "ENTRY_REJ", "filled_quantity": 0}]
+    with patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=book)), _Poll(
+        [], status="rejected"
+    ) as poll:
         await tracker.check_positions()
     assert tracker.tracked_count == 0
     poll.cancel.assert_awaited_once_with("SL_ORPHAN", ORB)
@@ -286,10 +291,26 @@ async def test_absent_row_and_unreadable_entry_status_counts_toward_the_alert():
 async def test_absent_row_and_a_refused_entry_is_released_as_an_orphan(status):
     pos = _stuck_entry()
     tracker = _tracker(pos)
-    with _Poll([], status=status) as poll:
+    book = [{"orderid": "ENTRY1", "filled_quantity": 0}]  # dead with a readable zero fill
+    with patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=book)), _Poll(
+        [], status=status
+    ) as poll:
         await tracker.check_positions()
     assert tracker.tracked_count == 0
     poll.cancel.assert_awaited_once_with("SL_ORPHAN", ORB)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("book", [[{"orderid": "ENTRY1", "filled_quantity": 25}], [], None])
+async def test_a_cancelled_entry_with_a_fill_or_an_unreadable_fill_is_not_released(book):
+    pos = _stuck_entry()
+    tracker = _tracker(pos)
+    with patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=book)), _Poll(
+        [], status="cancelled"
+    ) as poll:
+        await tracker.check_positions()
+    assert tracker.tracked_count == 1
+    poll.cancel.assert_not_awaited()
 
 
 @pytest.mark.asyncio

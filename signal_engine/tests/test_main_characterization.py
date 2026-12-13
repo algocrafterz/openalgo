@@ -286,6 +286,18 @@ class TestExitGuards:
         tracker.register(_position(fill_price=0.0, entry_order_id="E1", sl_order_id="SL1"))
 
         h = harness(tracker=tracker, fetch_order_status=AsyncMock(return_value="REJECTED"))
+        # BUG-084: the entry's filled quantity is read before the entry counts as unfilled; a
+        # readable exact zero keeps this existing behaviour (positive / unknown: new test file).
+        h.stack.enter_context(
+            patch(
+                "signal_engine.tracker.fetch_orderbook",
+                AsyncMock(return_value=[{"orderid": "E1", "filled_quantity": 0}]),
+            )
+        )
+        # Round 5: a readable exact zero is released only when the stop is positively cancelled.
+        h.stack.enter_context(
+            patch("signal_engine.tracker.fetch_order_status", AsyncMock(return_value="cancelled"))
+        )
         with h.stack:
             await _handle_exit(_exit_signal(tp_level="TP1"))
             h.send_order.assert_not_awaited()
@@ -790,9 +802,16 @@ class TestEntryPostFill:
         )
         with h.stack, self._sized(h):
             await _handle_entry(_entry_signal())
-        pos = tracker.find_position("RELIANCE", "ORB")
-        assert pos is not None
-        assert pos.entry_order_id == "RECOVERED1"
+        # POLICY CHANGE (late-entry MVP): a matching completed order is reported as evidence, not
+        # adopted: nothing is tracked and the entry stays an unresolved hold.
+        from signal_engine import order_reconcile as _oc
+
+        pending = _oc.get_uncertain("ORB", "RELIANCE")
+        try:
+            assert tracker.find_position("RELIANCE", "ORB") is None
+            assert pending is not None and "RECOVERED1" in pending.evidence
+        finally:
+            _oc.clear_uncertain("ORB", "RELIANCE")
 
     @pytest.mark.asyncio
     async def test_entry_timeout_with_no_broker_fill_is_treated_as_rejected(self):

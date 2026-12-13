@@ -199,6 +199,8 @@ class RiskEngine:
         # Entries that passed the exposure gate and have not yet become a recorded trade:
         # token -> (the strategy's counter bucket, concentration key, symbol). See reserve_entry().
         self._pending_entries: dict[str, tuple[object, str, str]] = {}
+        # token -> date an unresolved hold was first taken (carried holds skip the daily trade cap).
+        self._pending_since: dict[str, object] = {}
 
         self._restore()
 
@@ -687,7 +689,7 @@ class RiskEngine:
             return False
 
         trades_cap = self._limit(strategy, "max_trades_per_day")
-        if trades_cap > 0 and state.trades_today + pending >= trades_cap:
+        if trades_cap > 0 and state.trades_today + self._pending_for_trades(state) >= trades_cap:
             logger.warning(f"[{strategy}] Max trades per day reached")
             return False
 
@@ -715,18 +717,40 @@ class RiskEngine:
                     f"{monthly:,.0f})"
                 )
         effective_max = self._effective_max_open_positions(capital, strategy)
-        pending = self._pending_for_state(state)
-        if effective_max > 0 and state.open_positions + pending >= effective_max:
-            return f"Max positions ({state.open_positions + pending}/{effective_max})"
+        pending = self._pending_for_trades(state)
+        if effective_max > 0 and state.open_positions + self._pending_for_state(state) >= effective_max:
+            return f"Max positions ({state.open_positions + self._pending_for_state(state)}/{effective_max})"
         trades_cap = self._limit(strategy, "max_trades_per_day")
         if trades_cap > 0 and state.trades_today + pending >= trades_cap:
             return f"Max trades/day ({state.trades_today + pending}/{trades_cap})"
         return "Unknown"
 
     def _pending_for_state(self, state) -> int:
-        return sum(1 for bucket, _key, _symbol in self._pending_entries.values() if bucket is state)
+        # The bucket is the strategy KEY, resolved to the live state here: _maybe_reset_daily
+        # replaces the state objects, and an identity check would then drop a carried hold.
+        return sum(
+            1 for bucket, _key, _symbol in self._pending_entries.values()
+            if self._by_strategy.get(bucket) is state
+        )
 
-    def reserve_entry(self, token: str, strategy: str, symbol: str = "") -> None:
+    def _pending_for_trades(self, state) -> int:
+        """Pending reservations that count against TODAY's trades-per-day cap.
+
+        A reservation carried from an earlier date (an unresolved late-entry hold) still consumes
+        position and concentration capacity but not the new day's trade allowance.
+        """
+        today = datetime.now(IST).date()
+        return sum(
+            1
+            for token, (bucket, _key, _symbol) in self._pending_entries.items()
+            if self._by_strategy.get(bucket) is state and not self._carried_before(token, today)
+        )
+
+    def _carried_before(self, token: str, today) -> bool:
+        since = self._pending_since.get(token)
+        return since is not None and since < today
+
+    def reserve_entry(self, token: str, strategy: str, symbol: str = "", since=None) -> None:
         """Hold one slot for an entry that passed the risk gates and is about to be sent.
 
         Call it in the same synchronous step as the gates, with no await between them, so two
@@ -735,15 +759,19 @@ class RiskEngine:
         trip). The reservation counts against the position cap, the daily trade cap and, when a
         symbol is given, the symbol and sector concentration limits. Release it with
         release_entry() immediately before record_trade() or on any path that ends without a
-        position. Re-reserving a token is a no-op.
+        position. Re-reserving a token is a no-op. `since` (a date) marks an unresolved hold: once
+        today is later than `since` it stops counting against the daily trade cap only.
         """
         self._pending_entries.setdefault(
-            token, (self._state(strategy), self._concentration_key(strategy), symbol)
+            token, (self._key(strategy), self._concentration_key(strategy), symbol)
         )
+        if since is not None:
+            self._pending_since.setdefault(token, since)
 
     def release_entry(self, token: str) -> None:
         """Drop a reservation. Idempotent: an unknown or already-released token is ignored."""
         self._pending_entries.pop(token, None)
+        self._pending_since.pop(token, None)
 
     def pending_entries_for(self, strategy: str) -> int:
         return self._pending_for_state(self._state(strategy))

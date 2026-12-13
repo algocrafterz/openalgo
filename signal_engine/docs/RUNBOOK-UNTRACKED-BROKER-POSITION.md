@@ -102,3 +102,33 @@ quantity (`startup._lookup_entry_legs`). Write that row with the engine's own wr
 * Find why both writes failed (`errors_<DAY>.jsonl`: `Failed to save trade`), for example a locked
   database or a full disk, before the next session.
 * Record the incident and the chosen path in the EOD review.
+
+## 5. Unresolved late-entry hold (timed-out entry): operator reconciliation
+
+Symptom: CRITICAL "ENTRY HOLD OPENED / ENTRY UNRESOLVED ... row_id=N" (repeated every 600 s) and
+"Unresolved entry holds: count=..". No new entry goes out on that (exchange, symbol) for any
+strategy. Nothing is adopted and nothing is closed automatically. A hold is NEVER released
+automatically (BUG-084): an empty book, a cancelled / rejected row with zero fill or the date do not
+release it. Only the operator command below does. A dead zero-fill row is shown in the CRITICAL
+evidence ("candidates dead with zero fill: operator may confirm via --resolve-entry"); confirm it at
+the broker first. A tracked entry whose order reads 0 filled but whose stop filled, whose order is
+complete, or whose position was seen open is kept the same way (CRITICAL "operator reconciliation is
+required", registry key kept, nothing released or booked): check the broker position by hand.
+
+Possible shared-symbol pin: If a `previously observed with a nonzero quantity` CRITICAL occurs on a symbol traded by multiple strategies, another strategy's position may have triggered the quantity check. The affected entry remains unresolved. Do not clear it based on this explanation alone; inspect broker positions, orders and executions, then reconcile.
+
+1. At the broker (UI or order book) find the order of that strategy and symbol sent at "since".
+2. Record what you saw (the engine reads it at its next sweep, about 30 s; no restart):
+
+       python -m signal_engine.ingest_outbox --resolve-entry ROW_ID --symbol S --exchange E \
+           --order-id BROKER_ORDER_ID --status cancelled|rejected|expired|complete \
+           --filled-qty N --note "what you saw"
+
+   No such order exists: `--order-id NONE --confirm-none --status cancelled --filled-qty 0` with a
+   note that states the evidence. Missing, unknown or contradictory evidence is refused and the
+   hold stays. The operator (OS user) and time are stored in the row.
+3. Dead with filled 0: slot, symbol block and registry entry are released. A confirmed fill
+   (filled-qty > 0): the slot is released but (exchange, symbol) stays unresolved as manual
+   exposure (no stop, not tracked): protect or close it at the broker by hand; the registry entry
+   clears when a later startup positionbook shows the symbol flat.
+4. Not done in this MVP: `--clear-manual-exposure`, automatic adoption, listing holds in `ops exits`.

@@ -36,6 +36,7 @@ from signal_engine.api_client import (
     fetch_trading_mode,
 )
 from signal_engine.config import resolved_product, settings
+from signal_engine import db as _db
 from signal_engine.db import (
     EXIT_ENTRY_REJECTED_SLIPPAGE,
     EXIT_ENTRY_REJECTED_STOP_BREACHED,
@@ -51,6 +52,7 @@ from signal_engine.db import (
 )
 from signal_engine.executor import (
     UNRESOLVED_BROKER_IDENTITIES,
+    UNRESOLVED_STARTUP_KEYS,
     unresolved_identity_key,
     adopted_stop_level,
     build_exit_order,
@@ -75,7 +77,15 @@ from signal_engine.risk_store import RISK_DB_PATH, RiskStore
 from signal_engine.runtime import build_risk_engine
 from signal_engine.strategy_core import trade_policy
 from signal_engine.timeutils import IST
-from signal_engine.tracker import PositionTracker, TrackedPosition, _compute_r, leg_pnl
+from signal_engine.tracker import (
+    PositionTracker,
+    TrackedPosition,
+    _compute_r,
+    describe_entry_fill,
+    describe_kept_stop,
+    flag_entry_exposure,
+    leg_pnl,
+)
 from signal_engine.validator import validate
 
 _OPENALGO_DB = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "db", "openalgo.db"))
@@ -768,6 +778,37 @@ async def _abort_exit_on_rejected_entry(signal, pos) -> bool:
     status_lower = order_status.lower()
     if status_lower not in ("rejected", "cancelled", "cancel"):
         return False
+
+    # BUG-084: a cancelled / rejected order can carry a partial fill. Read the filled quantity
+    # BEFORE calling the entry unfilled. Positive or unreadable = real / unknown exposure: the
+    # exit is abandoned WITHOUT cancelling the stop, releasing the slot or unregistering, and
+    # nothing is sent (ownership of the exposure is unknown, so nothing is closed either).
+    filled = await tracker._entry_filled_quantity(pos)
+    # Round 3: a zero fill contradicted by "the position was seen open" is not proof of no fill.
+    contradicted = filled == 0 and pos.ever_seen_nonzero_qty
+    # Round 4: an exact zero is also contradicted by a CONFIRMED FILLED stop (check (a), one extra
+    # read, only here). The tracker helper emits its own rate-limited CRITICAL and keeps the registry.
+    if filled == 0 and not contradicted and await tracker._refuse_contradicted_zero(
+        tracker._key(pos.symbol, pos.strategy), pos, order_status=status_lower
+    ):
+        pos.exit_pending = False  # the entry stays managed, nothing is exiting
+        return True
+    if filled != 0 or contradicted:
+        flag_entry_exposure(pos.symbol, getattr(pos, "exchange", "") or settings.exchange)
+        pos.exit_pending = False  # the caller set it; the entry stays managed, nothing is exiting
+        key = _exit_lock_key(pos.symbol, pos.strategy) + "|abort_exit_fill"
+        now = time.monotonic()
+        last = _sl_hit_unproven_alerted.get(key)
+        if last is None or now - last >= _SL_HIT_UNPROVEN_ALERT_INTERVAL_S:
+            _sl_hit_unproven_alerted[key] = now
+            logger.critical(
+                f"EXIT: {pos.symbol} [{pos.strategy}] entry order {pos.entry_order_id} is {status_lower} but its "
+                f"filled quantity is {describe_entry_fill(filled)}"
+                f"{' but the position was previously observed with a nonzero quantity (contradictory); operator reconciliation is required' if contradicted else ''}: exit abandoned, the entry stays "
+                "tracked with its stop, nothing released, cancelled or resent; the (exchange, symbol) stays in the "
+                f"unresolved registry. Check the broker position by hand; {describe_kept_stop(pos.sl_order_id)}"
+            )
+        return True
 
     logger.warning(
         f"EXIT: {pos.symbol} entry order {pos.entry_order_id} was {status_lower} "
@@ -2176,13 +2217,18 @@ def _same_direction_symbols(strategy: str, direction) -> set[str]:
     return symbols
 
 
-def _hold_watched_entry_slot(signal) -> None:
+def _hold_watched_entry_slot(signal, since: datetime | None = None) -> None:
     """Keep the slot of an entry whose fate is unknown reserved while it is watched.
 
     The entry's own reservation is released when the send returns. Without this a competing entry
     could take the slot, and a late fill adopted afterwards would leave the account over its cap.
+    `since` dates the hold: carried past midnight it keeps its position slot but stops counting
+    against the new day's trades-per-day cap (risk.reserve_entry).
     """
-    risk_engine.reserve_entry(_watch_token(signal.strategy, signal.symbol), signal.strategy, signal.symbol)
+    risk_engine.reserve_entry(
+        _watch_token(signal.strategy, signal.symbol), signal.strategy, signal.symbol,
+        since=since.date() if since is not None else None,
+    )
     _claim_direction_slot(_watch_token(signal.strategy, signal.symbol), signal)
 
 
@@ -2195,6 +2241,83 @@ def _clear_unresolved(strategy: str, symbol: str) -> None:
     risk_engine.release_entry(_watch_token(strategy, symbol))
     _release_direction_slot(_watch_token(strategy, symbol))
     order_reconcile.clear_uncertain(strategy, symbol)
+
+
+def _entry_hold_record(pending) -> dict:
+    """The durable timeout_hold dict for a held entry (stored in the TIMEOUT row's context)."""
+    return {
+        "state": pending.state,
+        "since": pending.since.isoformat(),
+        "quantity": pending.quantity,
+        "exchange": pending.exchange,
+        "product": pending.product,
+        "side": pending.action,
+        "direction": "LONG" if str(pending.action).upper() == "BUY" else "SHORT",
+        "strategy": pending.strategy,
+        "symbol": pending.symbol,
+        "evidence": pending.evidence,
+    }
+
+
+def _begin_entry_hold(
+    signal, order, since: datetime, *, state: str, watch_until: datetime | None = None,
+    evidence: str = "",
+):
+    """Register a held ENTRY: registry, slot, direction claim, instrument block (no durable row yet)."""
+    exchange = str(getattr(order, "exchange", "") or getattr(signal, "exchange", "") or "").upper()
+    pending = order_reconcile.UncertainOrder(
+        strategy=signal.strategy, symbol=signal.symbol, action=order.action.value,
+        quantity=order.quantity, since=since, kind="ENTRY", signal=signal, order=order,
+        watch_until=watch_until, state=state, exchange=exchange,
+        product=str(getattr(signal, "product", "") or ""), evidence=evidence,
+    )
+    order_reconcile.mark_uncertain(pending)
+    _hold_watched_entry_slot(signal, since)
+    UNRESOLVED_BROKER_IDENTITIES.add(unresolved_identity_key(signal.symbol, exchange))
+    return pending
+
+
+def _persist_entry_hold(pending, row_id) -> None:
+    """Attach the hold to its TIMEOUT row (durable, survives restart and day rollover)."""
+    if not isinstance(row_id, int) or order_reconcile.get_uncertain(pending.strategy, pending.symbol) is not pending:
+        if order_reconcile.get_uncertain(pending.strategy, pending.symbol) is pending:
+            logger.critical(
+                f"ENTRY HOLD {pending.symbol} [{pending.strategy}] has NO durable row (save failed): "
+                "it cannot be resolved by --resolve-entry and a restart loses it. Check the broker."
+            )
+        return
+    pending.row_id = row_id
+    if not _db.update_timeout_hold(row_id, _entry_hold_record(pending)):
+        logger.critical(
+            f"ENTRY HOLD {pending.symbol} [{pending.strategy}] row {row_id} could NOT be persisted: "
+            "a restart would lose this hold. Check the broker."
+        )
+    _report_entry_hold(pending, "ENTRY HOLD OPENED")
+
+
+def _report_entry_hold(pending, headline: str) -> None:
+    """CRITICAL line naming everything an operator needs to reconcile the hold."""
+    today = datetime.now(IST).date()
+    across = f" HELD ACROSS DAY (since {pending.since.date()})" if pending.since.date() != today else ""
+    logger.critical(
+        f"{headline}{across}: strategy={pending.strategy} symbol={pending.symbol} "
+        f"exchange={pending.exchange} side={pending.action} qty={pending.quantity} "
+        f"state={pending.state} since={pending.since.isoformat()} row_id={pending.row_id} "
+        f"evidence={pending.evidence or 'none'}. No new entry on this instrument; reconcile at the broker "
+        "then: python -m signal_engine.ingest_outbox --resolve-entry ROW_ID ..."
+    )
+
+
+def _report_entry_holds_aggregate(now: datetime) -> None:
+    """ONE aggregate line per sweep pass while any entry hold is unresolved (rate limited)."""
+    holds = order_reconcile.entry_holds()
+    if holds and order_reconcile.aggregate_due(now, _UNRESOLVED_ALERT_SECONDS):
+        listed = "; ".join(
+            f"{h.strategy}/{h.symbol}/{h.exchange}/{h.action} {h.quantity} {h.state} "
+            f"since={h.since.isoformat()} row_id={h.row_id} evidence={h.evidence or 'none'}"
+            for h in holds
+        )
+        logger.critical(f"Unresolved entry holds: count={len(holds)}: {listed}")
 
 
 async def _handle_entry(signal) -> None:
@@ -2263,10 +2386,19 @@ async def _place_reserved_entry(signal) -> None:
         if recovered is not None:
             trade_result = recovered
     entry_row_id = None
+    timeout_row_saved = False
     if trade_result.status == OrderStatus.SUCCESS:
         # Written the moment the broker accepted the order: a crash in the notice, the stop, the
         # fill lookup or the bad-fill guard below must still leave a row a restart can restore.
         entry_row_id = save(signal, order, trade_result)
+    elif trade_result.status == OrderStatus.TIMEOUT:
+        # The TIMEOUT row is written at once and carries the hold (context.timeout_hold), so a
+        # restart or a day rollover cannot lose an unresolved entry.
+        timeout_row_id = save(signal, order, trade_result)
+        timeout_row_saved = True
+        held = order_reconcile.get_uncertain(signal.strategy, signal.symbol)
+        if held is not None and held.kind == "ENTRY" and held.row_id is None:
+            _persist_entry_hold(held, timeout_row_id)
     await _notify_entry_outcome(signal, trade_result, rr)
 
     if trade_result.status == OrderStatus.SUCCESS:
@@ -2277,7 +2409,8 @@ async def _place_reserved_entry(signal) -> None:
         await _establish_position(signal, order, quantity, trade_result, entry_row_id=entry_row_id)
         return
 
-    save(signal, order, trade_result)
+    if not timeout_row_saved:
+        save(signal, order, trade_result)
 
 
 async def _entry_halted(signal) -> bool:
@@ -2731,6 +2864,7 @@ async def _recover_ambiguous_entry_timeout(
     booked_ids = fetch_order_ids_today(signal.symbol)
     since = sent_at or datetime.now(IST).replace(microsecond=0)
     last_read_clean = False
+    last_evidence = "order book unreadable"
     for attempt in range(1, settings.entry_timeout_recovery_attempts + 1):
         await asyncio.sleep(settings.entry_timeout_recovery_delay_seconds)
         orderbook = await fetch_orderbook()
@@ -2746,44 +2880,67 @@ async def _recover_ambiguous_entry_timeout(
             orderbook, signal.symbol, action, order.quantity, since,
             strategy=signal.strategy, exclude=frozenset(booked_ids) | tracked,
         )
-        if match.complete:
-            order_id = match.complete[0]
-            logger.warning(
-                f"Entry order timeout for {signal.symbol} was ambiguous — order DID fill on "
-                f"the broker (id={order_id}, attempt {attempt}/"
-                f"{settings.entry_timeout_recovery_attempts}) — recovering the position that "
-                "would otherwise have been orphaned"
+        if match.partial or match.complete:
+            # A fill is real exposure, but it is NOT adopted (no unique order identifier exists):
+            # the hold stays and the matching rows are reported as evidence for the operator.
+            state = order_reconcile.PARTIAL_UNRESOLVED if match.partial else order_reconcile.UNRESOLVED
+            return await _hold_uncertain_entry(
+                signal, order, since, state=state, evidence=_match_evidence(match)
             )
-            return TradeResult(
-                order_id=order_id, status=OrderStatus.SUCCESS, message="recovered after timeout"
+        if order_reconcile.release_proof(match):
+            # BUG-084: dead rows with zero fill are EVIDENCE only. There is no unique order id,
+            # so the rows cannot be proven to be this order: the hold stays until the operator
+            # confirms through --resolve-entry. Never an automatic release.
+            return await _hold_uncertain_entry(
+                signal, order, since,
+                evidence=_match_evidence(match) + _DEAD_ZERO_NOTE,
             )
         if match.ambiguous:
             logger.critical(
                 f"Entry order timeout for {signal.symbol} [{signal.strategy}]: ambiguous broker "
                 f"copies {', '.join(match.ambiguous)} can neither be adopted nor ruled out"
             )
-        # Still working, or only ambiguous copies: not a clean "no".
-        last_read_clean = not (match.working or match.ambiguous)
+        # Still working, ambiguous, or a dead row whose fill cannot be read: not a clean "no".
+        last_read_clean = not (match.working or match.ambiguous or match.dead_unknown)
+        last_evidence = _match_evidence(match)
     if not last_read_clean:
-        return await _hold_uncertain_entry(signal, order, since)
+        return await _hold_uncertain_entry(signal, order, since, evidence=last_evidence)
     # A clean read right after a timeout is not proof the order never lands: NTPC, AXISBANK and
     # KOTAKBANK 2026-10-15 filled seconds after the checks above and sat unprotected for an hour.
-    # Watch the entry for a bounded window so a late fill is adopted (stop included) and no second
-    # entry is sent meanwhile.
-    order_reconcile.mark_uncertain(
-        order_reconcile.UncertainOrder(
-            strategy=signal.strategy, symbol=signal.symbol, action=order.action.value,
-            quantity=order.quantity, since=since, kind="ENTRY", signal=signal, order=order,
-            watch_until=datetime.now(IST) + timedelta(seconds=_LATE_FILL_WATCH_SECONDS),
-        )
+    # Watch the entry for a bounded window (state WATCHED); afterwards it becomes UNRESOLVED with
+    # no deadline: an empty book never releases it, and a late fill is reported, never adopted.
+    _begin_entry_hold(
+        signal, order, since, state=order_reconcile.WATCHED,
+        watch_until=datetime.now(IST) + timedelta(seconds=_LATE_FILL_WATCH_SECONDS),
+        evidence="order book empty after timeout",
     )
-    _hold_watched_entry_slot(signal)
     logger.warning(
         f"Entry timeout recovery for {signal.symbol}: no matching completed order after "
         f"{settings.entry_timeout_recovery_attempts} clean checks - not a confirmed failure; watching for a "
         f"late fill for {_LATE_FILL_WATCH_SECONDS:.0f}s and holding new entries for this symbol"
     )
     return None
+
+
+#: Appended to the evidence when the book shows only dead rows with a readable zero fill. It is a
+#: report, never a release (BUG-084): the operator decides through --resolve-entry.
+_DEAD_ZERO_NOTE = "; candidates dead with zero fill: operator may confirm via --resolve-entry"
+
+
+def _match_evidence(match) -> str:
+    """One-line description of what the order book showed (ids and counts only)."""
+    parts = []
+    for label, ids in (
+        ("complete", match.complete), ("partial_fill", match.partial),
+        ("ambiguous", match.ambiguous), ("dead_unreadable_fill", match.dead_unknown),
+        ("dead_zero", match.dead_zero), ("dead_zero_ambiguous", match.dead_zero_ambiguous),
+        ("identified", match.identified),
+    ):
+        if ids:
+            parts.append(f"{label}={list(ids)}")
+    if match.working:
+        parts.append(f"working={match.working}")
+    return ", ".join(parts) or "no matching row"
 
 
 #: How long a timed-out entry that a clean read could not find stays watched for a late fill.
@@ -2796,19 +2953,15 @@ _LATE_DUPLICATE_WATCH_SECONDS = 600.0
 _EXIT_WATCH_POLL_SECONDS = 5.0
 
 
-async def _hold_uncertain_entry(signal, order, since: datetime) -> TradeResult:
-    """The entry's fate is unknown (book unreadable or the order still working): block new
-    orders for this strategy and symbol until it is reconciled, and alert.
+async def _hold_uncertain_entry(
+    signal, order, since: datetime, *, state: str = order_reconcile.UNRESOLVED, evidence: str = ""
+) -> TradeResult:
+    """The entry's fate is unknown (book unreadable, order still working, or a fill that is not
+    adopted): block new orders for this instrument until the operator reconciles it, and alert.
 
     KALYANKJIL 2026-10-13: a timed-out BUY 188 filled on the broker and nothing tracked it.
     """
-    order_reconcile.mark_uncertain(
-        order_reconcile.UncertainOrder(
-            strategy=signal.strategy, symbol=signal.symbol, action=order.action.value,
-            quantity=order.quantity, since=since, kind="ENTRY", signal=signal, order=order,
-        )
-    )
-    _hold_watched_entry_slot(signal)
+    _begin_entry_hold(signal, order, since, state=state, evidence=evidence or "order book unreadable")
     message = (
         f"UNCERTAIN: {order.action.value} {order.quantity} {signal.symbol} [{signal.strategy}] "
         "entry was sent but its outcome is unknown, and the broker order book could not confirm it; no further orders for "
@@ -2819,12 +2972,27 @@ async def _hold_uncertain_entry(signal, order, since: datetime) -> TradeResult:
 
 
 async def _entry_held_by_unresolved_order(signal) -> bool:
-    """True when an earlier order for this strategy and symbol is still unconfirmed.
+    """True when an earlier order on this instrument (or by this strategy) is still unconfirmed.
 
-    Reconciles first. A completed or absent order releases the hold; a completed one is
-    alerted (the engine does not track it; an exit signal or the time exit will manage it).
+    An unresolved ENTRY hold blocks every strategy's NEW entry on the same (exchange, symbol):
+    the broker net position is shared, so one strategy's unowned fill is every strategy's
+    unknown. Exits of tracked positions never come through here. An unresolved EXIT is
+    reconciled first, as before; a completed exit is alerted and the tracker poll books it.
     """
-    pending = order_reconcile.get_uncertain(signal.strategy, signal.symbol)
+    exchange = str(getattr(signal, "exchange", "") or getattr(settings, "exchange", "") or "")
+    holder = order_reconcile.instrument_holder(signal.symbol, exchange)
+    own = order_reconcile.get_uncertain(signal.strategy, signal.symbol)
+    if holder is None and own is not None and own.kind == "ENTRY":
+        holder = own  # an entry hold recorded without an exchange still blocks its own strategy
+    if holder is not None:
+        reason = (
+            f"unresolved entry hold on {signal.symbol} exchange={exchange} held by strategy "
+            f"{holder.strategy} (state {holder.state}, row {holder.row_id}); reconcile it first"
+        )
+        logger.warning(f"ENTRY REFUSED for {signal.symbol} [{signal.strategy}]: {reason}")
+        await _decline(signal, stage="unresolved_entry_hold", reason=reason)
+        return True
+    pending = own
     if pending is None:
         return False
     result = await order_reconcile.reconcile_timed_out_order(
@@ -2836,8 +3004,7 @@ async def _entry_held_by_unresolved_order(signal) -> bool:
         exclude=_booked_ids_today(pending.symbol),
     )
     if order_reconcile.get_uncertain(signal.strategy, signal.symbol) is not pending:
-        # The sweep settled this hold during the book read and adopts the fill itself. Adopting it
-        # here as well would register the position and place its stop twice; a new entry waits.
+        # The sweep settled this hold during the book read; a new entry waits.
         reason = (
             "an earlier order for this stock was settled while this entry was checking it; "
             "entry declined to avoid potentially doubling the position"
@@ -2855,12 +3022,6 @@ async def _entry_held_by_unresolved_order(signal) -> bool:
             f"order is still unconfirmed ({result.detail})"
         )
         return True
-    if result.outcome == order_reconcile.ABSENT and order_reconcile.watch_open(pending, datetime.now(IST)):
-        logger.warning(
-            f"ENTRY held for {signal.symbol} [{signal.strategy}]: an earlier entry has an unknown outcome and may still "
-            "land; waiting out its late-fill watch before allowing another"
-        )
-        return True
     _clear_unresolved(signal.strategy, signal.symbol)
     if result.outcome == order_reconcile.FILLED:
         await _adopt_untracked_entry(pending, result.order_id)
@@ -2869,6 +3030,24 @@ async def _entry_held_by_unresolved_order(signal) -> bool:
 
 
 async def _adopt_untracked_entry(pending, order_id: str) -> None:
+    """DISABLED (order_reconcile.LATE_ADOPTION_ENABLED = False): a late fill is reported, never adopted.
+
+    No unique order identifier exists today, so a same-size completed row is not proof of
+    ownership. The matching order is logged as evidence and the operator reconciles it. A future
+    enabled path must go through _entry_after_time_exit and the stop-through-market check and
+    size the position from the FILLED quantity, not the ordered one.
+    """
+    if not order_reconcile.LATE_ADOPTION_ENABLED:
+        logger.critical(
+            f"UNADOPTED FILL {pending.action} {pending.quantity} {pending.symbol} [{pending.strategy}] "
+            f"order {order_id}: adoption is disabled; the fill has no stop and is not tracked. "
+            "Check the broker and protect or close it by hand."
+        )
+        return
+    await _adopt_untracked_entry_enabled(pending, order_id)
+
+
+async def _adopt_untracked_entry_enabled(pending, order_id: str) -> None:
     """An entry that timed out was found filled at the broker: track it and place its stop.
 
     Runs the same establishment path as a normal entry, so the signal's stop goes in, the fill is
@@ -2960,8 +3139,11 @@ def _hold_taken_over(pending) -> bool:
     return lock is not None and lock.locked()
 
 
-async def sweep_unresolved_orders() -> None:
+async def sweep_unresolved_orders(entry_only: bool = False) -> None:
     """Resolve timed-out orders left UNCERTAIN, from the tracker poll once the broker answers.
+
+    entry_only (the zero-position poll): only the entry-hold sweep runs; no exit hold is
+    touched and no late-duplicate handling runs, so nothing here can close or cancel an order.
 
     Without this a held order waits for the next signal on its symbol, and a position whose stop
     was cancelled for an exit that never confirmed stays naked in between. Stop protection is
@@ -2970,6 +3152,11 @@ async def sweep_unresolved_orders() -> None:
     """
     now = datetime.now(IST)
     for pending in order_reconcile.all_uncertain():
+        if pending.kind == "ENTRY":
+            await _sweep_entry_hold(pending, now)
+            continue
+        if entry_only:
+            continue
         if pending.since.date() != now.date():
             logger.critical(
                 f"Unresolved {pending.kind} order for {pending.symbol} [{pending.strategy}] is from "
@@ -3006,12 +3193,8 @@ async def sweep_unresolved_orders() -> None:
             if decision == "hold":
                 continue
         _clear_unresolved(pending.strategy, pending.symbol)
-        if pending.kind == "ENTRY":
-            if result.outcome == order_reconcile.FILLED:
-                await _adopt_untracked_entry(pending, result.order_id)
-            else:
-                logger.warning(f"ENTRY {pending.symbol} [{pending.strategy}]: not on the broker, hold released")
-            continue
+        # (ENTRY holds never reach here: _sweep_entry_hold owns them; no entry is adopted or
+        # released by an empty book.)
         pos = tracker.find_position(pending.symbol, pending.strategy)
         if result.outcome == order_reconcile.FILLED:
             logger.critical(
@@ -3042,7 +3225,106 @@ async def sweep_unresolved_orders() -> None:
             )
             continue
         await _restore_stop_after_absent_exit(pending)
-    await _sweep_late_duplicates(now)
+    if not entry_only:
+        await _sweep_late_duplicates(now)
+    _report_entry_holds_aggregate(now)
+
+
+def _release_entry_hold(pending, *, by: str, evidence: str, remove_registry: bool) -> None:
+    """Release an entry hold: slot, direction claim, instrument block and (optionally) registry.
+
+    The registry key goes only when nothing else owns it: another hold on the same instrument
+    or a broker row the startup reconcile put there keeps it.
+    """
+    _clear_unresolved(pending.strategy, pending.symbol)
+    key = unresolved_identity_key(pending.symbol, pending.exchange)
+    shared = key in UNRESOLVED_STARTUP_KEYS or key in _executor.UNRESOLVED_MANUAL_KEYS or any(
+        unresolved_identity_key(h.symbol, h.exchange) == key for h in order_reconcile.entry_holds()
+    )
+    cleared = remove_registry and not shared
+    if cleared:
+        UNRESOLVED_BROKER_IDENTITIES.discard(key)
+    logger.critical(
+        f"ENTRY HOLD RELEASED ({by}): strategy={pending.strategy} symbol={pending.symbol} "
+        f"exchange={pending.exchange} row_id={pending.row_id} registry_cleared={cleared} "
+        f"evidence={evidence}"
+    )
+
+
+def _apply_hold_resolution(pending, resolution: dict) -> None:
+    """The operator recorded a reconciliation in the row: release the slot, keep manual exposure."""
+    try:
+        filled = int(resolution.get("filled_qty", -1))
+    except (TypeError, ValueError):
+        if order_reconcile.alert_due(pending, datetime.now(IST), _UNRESOLVED_ALERT_SECONDS):
+            logger.critical(
+                f"ENTRY HOLD {pending.symbol} [{pending.strategy}] row {pending.row_id}: stored resolution "
+                f"is malformed ({resolution!r}); hold kept, fix the row or resolve it again"
+            )
+        return
+    dead = str(resolution.get("status", "")).lower() in order_reconcile._DEAD
+    evidence = (
+        f"operator={resolution.get('operator')} at={resolution.get('at')} "
+        f"order_id={resolution.get('order_id')} status={resolution.get('status')} "
+        f"filled_qty={filled} note={resolution.get('note')!r}"
+    )
+    if filled == 0 and dead:
+        _release_entry_hold(pending, by="operator", evidence=evidence, remove_registry=True)
+        return
+    # A confirmed fill is manual / unattributed exposure: the entry reservation is released, the
+    # (exchange, symbol) stays in the unresolved registry, and nothing is adopted.
+    _executor.UNRESOLVED_MANUAL_KEYS.add(unresolved_identity_key(pending.symbol, pending.exchange))
+    _release_entry_hold(pending, by="operator", evidence=evidence, remove_registry=False)
+    logger.critical(
+        f"MANUAL EXPOSURE {pending.symbol} exchange={pending.exchange} filled_qty={filled} "
+        f"[{pending.strategy}]: not tracked, no stop, kept in the unresolved registry until a "
+        "startup positionbook shows it flat"
+    )
+
+
+async def _sweep_entry_hold(pending, now: datetime) -> None:
+    """One sweep pass over a held ENTRY: apply a resolution, read the book, report. Never adopts.
+
+    Releases ONLY on an operator resolution (BUG-084: no automatic release of any kind). An
+    empty book, an unreadable book, an unreadable filled quantity, dead zero-fill rows or any
+    ambiguity keep the hold; there is no deadline and no release by date.
+    """
+    if pending.row_id:
+        stored = _db.get_timeout_hold(pending.row_id)
+        resolution = (stored or {}).get("resolution")
+        if resolution:
+            _apply_hold_resolution(pending, resolution)
+            return
+    if not order_reconcile.due(pending, now, _SWEEP_INTERVAL_SECONDS):
+        return
+    book = await fetch_orderbook()
+    if order_reconcile.get_uncertain(pending.strategy, pending.symbol) is not pending:
+        return
+    evidence = "order book unreadable" if book is None else "order book empty or no matching row"
+    state = pending.state or order_reconcile.UNRESOLVED
+    if isinstance(book, list):
+        match = order_reconcile.classify_book_detail(
+            book, pending.symbol, pending.action, pending.quantity, pending.since,
+            strategy=pending.strategy, exclude=_booked_ids_today(pending.symbol),
+            identifier="",
+        )
+        evidence = _match_evidence(match)
+        if order_reconcile.release_proof(match):
+            # BUG-084: NEVER an automatic release. Dead rows with zero fill are reported as
+            # evidence; only the operator (--resolve-entry, picked up above) releases a hold.
+            evidence += _DEAD_ZERO_NOTE
+        if match.partial:
+            state = order_reconcile.PARTIAL_UNRESOLVED
+    if state == order_reconcile.WATCHED and not order_reconcile.watch_open(pending, now):
+        state = order_reconcile.UNRESOLVED
+    changed = state != pending.state or evidence != pending.evidence
+    pending.state, pending.evidence = state, evidence
+    if changed and pending.row_id:
+        _db.update_timeout_hold(pending.row_id, {"state": state, "evidence": evidence})
+    if state != order_reconcile.WATCHED and order_reconcile.alert_due(
+        pending, now, _UNRESOLVED_ALERT_SECONDS
+    ):
+        _report_entry_hold(pending, "ENTRY UNRESOLVED")
 
 
 async def _absent_exit_decision(pending, now: datetime) -> str:

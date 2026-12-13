@@ -136,8 +136,12 @@ class TestCleanAbsentReadStartsAWatch:
             got = await main._recover_ambiguous_entry_timeout(
                 _signal(), _order(), datetime.now(IST) - timedelta(seconds=5)
             )
-        assert got is not None and got.order_id == "L1"
-        assert order_reconcile.get_uncertain("BREAKOUT-PY", "NTPC") is None
+        # POLICY CHANGE (late-entry MVP): a fill found right after the timeout is reported as
+        # evidence, never adopted; the hold stays UNRESOLVED and nothing is a SUCCESS.
+        assert got is not None and got.status == OrderStatus.TIMEOUT
+        pending = order_reconcile.get_uncertain("BREAKOUT-PY", "NTPC")
+        assert pending is not None and pending.state == order_reconcile.UNRESOLVED
+        assert "L1" in pending.evidence
 
     @pytest.mark.asyncio
     async def test_an_unreadable_book_holds_without_a_release_time(self):
@@ -160,7 +164,7 @@ class TestNewEntriesWaitForTheWatch:
         assert order_reconcile.get_uncertain("BREAKOUT-PY", "NTPC") is not None
 
     @pytest.mark.asyncio
-    async def test_a_fill_that_appears_is_adopted_and_no_second_entry_goes_out(self):
+    async def test_a_fill_that_appears_is_reported_not_adopted_and_no_second_entry_goes_out(self):
         _watch()
         adopt = AsyncMock()
         with (
@@ -169,17 +173,17 @@ class TestNewEntriesWaitForTheWatch:
         ):
             held = await main._entry_held_by_unresolved_order(_signal())
         assert held is True
-        adopt.assert_awaited_once()
-        assert adopt.await_args.args[1] == "L1"
-        assert order_reconcile.get_uncertain("BREAKOUT-PY", "NTPC") is None
+        adopt.assert_not_awaited()  # POLICY CHANGE: adoption is disabled
+        assert order_reconcile.get_uncertain("BREAKOUT-PY", "NTPC") is not None
 
     @pytest.mark.asyncio
-    async def test_after_the_window_with_a_clean_book_the_hold_is_released(self):
+    async def test_after_the_window_with_a_clean_book_the_hold_is_kept(self):
         _watch(window=-1.0)
         with patch.object(main, "fetch_orderbook", AsyncMock(return_value=[])):
             held = await main._entry_held_by_unresolved_order(_signal())
-        assert held is False
-        assert order_reconcile.get_uncertain("BREAKOUT-PY", "NTPC") is None
+        # POLICY CHANGE: an empty book never releases an entry hold.
+        assert held is True
+        assert order_reconcile.get_uncertain("BREAKOUT-PY", "NTPC") is not None
 
     @pytest.mark.asyncio
     async def test_an_unreadable_book_never_releases_the_hold(self):
@@ -192,7 +196,7 @@ class TestNewEntriesWaitForTheWatch:
 
 class TestSweepAdoptsALateFill:
     @pytest.mark.asyncio
-    async def test_a_fill_that_lands_after_the_recovery_window_is_adopted_by_the_sweep(self):
+    async def test_a_fill_that_lands_after_the_recovery_window_is_reported_not_adopted(self):
         _watch()
         adopt = AsyncMock()
         send = AsyncMock(side_effect=AssertionError("the entry must never be resent"))
@@ -202,12 +206,12 @@ class TestSweepAdoptsALateFill:
             patch.object(main, "send_order", send),
         ):
             await main.sweep_unresolved_orders()
-        adopt.assert_awaited_once()
-        assert adopt.await_args.args[1] == "L1"
-        assert order_reconcile.get_uncertain("BREAKOUT-PY", "NTPC") is None
+        adopt.assert_not_awaited()  # POLICY CHANGE: adoption is disabled
+        pending = order_reconcile.get_uncertain("BREAKOUT-PY", "NTPC")
+        assert pending is not None and "L1" in pending.evidence
 
     @pytest.mark.asyncio
-    async def test_a_second_sweep_does_not_adopt_the_same_fill_again(self):
+    async def test_a_second_sweep_does_not_adopt_the_same_fill_either(self):
         _watch()
         adopt = AsyncMock()
         with (
@@ -217,7 +221,8 @@ class TestSweepAdoptsALateFill:
             await main.sweep_unresolved_orders()
             order_reconcile._last_checked.clear()
             await main.sweep_unresolved_orders()
-        adopt.assert_awaited_once()
+        adopt.assert_not_awaited()
+        assert order_reconcile.get_uncertain("BREAKOUT-PY", "NTPC") is not None
 
     @pytest.mark.asyncio
     async def test_an_empty_book_inside_the_window_keeps_the_watch(self):
@@ -232,7 +237,7 @@ class TestSweepAdoptsALateFill:
         assert order_reconcile.get_uncertain("BREAKOUT-PY", "NTPC") is not None
 
     @pytest.mark.asyncio
-    async def test_an_empty_book_after_the_window_drops_the_watch(self):
+    async def test_an_empty_book_after_the_window_keeps_the_hold_unresolved(self):
         _watch(window=-1.0)
         adopt = AsyncMock()
         with (
@@ -241,7 +246,9 @@ class TestSweepAdoptsALateFill:
         ):
             await main.sweep_unresolved_orders()
         adopt.assert_not_awaited()
-        assert order_reconcile.get_uncertain("BREAKOUT-PY", "NTPC") is None
+        # POLICY CHANGE: an empty book never releases; the watch ends in UNRESOLVED, no deadline.
+        pending = order_reconcile.get_uncertain("BREAKOUT-PY", "NTPC")
+        assert pending is not None and pending.state == order_reconcile.UNRESOLVED
 
     @pytest.mark.asyncio
     async def test_an_unreadable_book_keeps_the_watch_even_after_the_window(self):
@@ -316,14 +323,12 @@ class TestRestartRestoresAnUnconfirmedEntry:
         base.update(kw)
         return base
 
-    def test_a_broker_position_explained_only_by_a_timeout_row_is_restored_unprotected(self):
+    def test_a_broker_position_explained_only_by_a_timeout_row_is_not_adopted(self):
+        # POLICY CHANGE: ownership is never rebuilt from the broker's net quantity. The position
+        # stays untracked (unresolved at startup); the durable timeout_hold row keeps the hold.
         n, tracker = self._restore({"BREAKOUT-PY": self._row()})
-        assert n == 1
-        pos = tracker.register.call_args.args[0]
-        assert pos.symbol == "NTPC" and pos.strategy == "BREAKOUT-PY" and pos.quantity == 961
-        # No stop id is known at restore (empty sl_orders). The row is MIS, so the poll loop's
-        # missing-stop retry places one; an unknown-product leg would get none.
-        assert pos.sl_order_id == ""
+        assert n == 0
+        tracker.register.assert_not_called()
 
     def test_a_confirmed_row_is_preferred_and_the_timeout_row_is_ignored(self):
         rows = {
@@ -477,7 +482,7 @@ class TestWatchedEntryKeepsItsSlot:
         assert engine.pending_entries_for("BREAKOUT-PY") == 1  # the watch holds the slot
 
     @pytest.mark.asyncio
-    async def test_a_late_fill_adopted_after_a_competing_signal_does_not_exceed_the_cap(self):
+    async def test_a_late_fill_is_not_adopted_and_the_slot_stays_held(self):
         engine = _engine(max_open_positions=1, max_trades_per_day=10)
         books = AsyncMock(return_value=[])
         go = self._run(
@@ -491,23 +496,16 @@ class TestWatchedEntryKeepsItsSlot:
         with (
             patch.object(main, "risk_engine", engine),
             patch.object(main, "fetch_orderbook", books),
-            patch.object(
-                main,
-                "_establish_position",
-                AsyncMock(
-                    side_effect=lambda s, o, q, t: (
-                        engine.record_trade(strategy=s.strategy, symbol=s.symbol) or True
-                    )
-                ),
-            ),
             patch.object(main, "save", MagicMock()),
         ):
             await main.sweep_unresolved_orders()
-        assert engine.open_positions_for("BREAKOUT-PY") == 1  # not 2
-        assert engine.pending_entries_for("BREAKOUT-PY") == 0  # converted, not counted twice
+        # POLICY CHANGE: nothing is adopted; the hold keeps consuming the one position slot.
+        assert engine.open_positions_for("BREAKOUT-PY") == 0
+        assert engine.pending_entries_for("BREAKOUT-PY") == 1
+        assert order_reconcile.get_uncertain("BREAKOUT-PY", "NTPC") is not None
 
     @pytest.mark.asyncio
-    async def test_a_watch_that_expires_with_a_clean_book_frees_the_slot(self):
+    async def test_a_watch_that_expires_with_a_clean_book_keeps_the_slot(self):
         engine = _engine(max_open_positions=1, max_trades_per_day=10)
         books = AsyncMock(return_value=[])
         go = self._run(engine, books, [_signal("NTPC")], {"NTPC": self.TIMEOUT})
@@ -523,8 +521,9 @@ class TestWatchedEntryKeepsItsSlot:
             patch.object(main, "fetch_orderbook", books),
         ):
             await main.sweep_unresolved_orders()
-        assert engine.pending_entries_for("BREAKOUT-PY") == 0
-        assert engine.check_exposure("BREAKOUT-PY")
+        # POLICY CHANGE: an empty book after the watch does not free the slot.
+        assert engine.pending_entries_for("BREAKOUT-PY") == 1
+        assert not engine.check_exposure("BREAKOUT-PY")
 
     @pytest.mark.asyncio
     async def test_an_unreadable_book_hold_also_holds_its_slot(self):
@@ -537,7 +536,7 @@ class TestWatchedEntryKeepsItsSlot:
         assert engine.pending_entries_for("BREAKOUT-PY") == 1
 
     @pytest.mark.asyncio
-    async def test_a_stale_watch_dropped_at_day_roll_frees_its_slot(self):
+    async def test_a_stale_watch_is_not_dropped_at_day_roll_and_keeps_its_slot(self):
         engine = _engine(max_open_positions=1, max_trades_per_day=10)
         books = AsyncMock(return_value=[])
         go = self._run(engine, books, [_signal("NTPC")], {"NTPC": self.TIMEOUT})
@@ -549,5 +548,6 @@ class TestWatchedEntryKeepsItsSlot:
             patch.object(main, "fetch_orderbook", books),
         ):
             await main.sweep_unresolved_orders()
-        assert order_reconcile.get_uncertain("BREAKOUT-PY", "NTPC") is None
-        assert engine.pending_entries_for("BREAKOUT-PY") == 0
+        # POLICY CHANGE: no release by date; the hold is reported as held across the day.
+        assert order_reconcile.get_uncertain("BREAKOUT-PY", "NTPC") is pending
+        assert engine.pending_entries_for("BREAKOUT-PY") == 1

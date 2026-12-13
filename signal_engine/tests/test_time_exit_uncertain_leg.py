@@ -172,6 +172,10 @@ class TestALegLeftOpenIsNotExitedAgainOnItsOwn:
 
     async def test_the_no_progress_exit_skips_it(self):
         tracker, pos = await self._left_open()
+        # CHANGED (BUG-084): the no-progress gate skips an entry whose fill is not established;
+        # the unflagged sibling is given a confirmed fill so it is still evaluated here.
+        for other in tracker._positions.values():
+            other.fill_price = other.entry_price
         fired = []
         tracker._evaluate_no_progress = lambda *a, **k: fired.append(1) or None
         with patch("signal_engine.tracker._ladder_owns_exits", return_value=False):

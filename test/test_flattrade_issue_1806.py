@@ -873,8 +873,12 @@ def test_a_partial_fill_changes_the_polled_snapshot() -> None:
 @pytest.mark.parametrize(
     ("qty", "fillshares", "filled", "pending"),
     [
-        ("100", None, 0, 100),  # never traded — Noren omits the field
-        ("100", "", 0, 100),
+        # BUG-084: a missing / empty fillshares is UNKNOWN (None), no longer 0 (was: 0, 100).
+        # Noren omits the field on a never-traded order, but the engine must not read "cannot
+        # tell" as "nothing filled".
+        ("100", None, None, None),
+        ("100", "", None, None),
+        ("100", "garbage", None, None),
         ("100", "0", 0, 100),
         ("100", "100", 100, 0),  # fully filled
         ("100", "120", 120, 0),  # never negative

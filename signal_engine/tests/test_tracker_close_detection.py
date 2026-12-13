@@ -475,6 +475,7 @@ class TestOrphanSlCancel:
         with (
             patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
             patch("signal_engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value="rejected"),
+            patch("signal_engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[{"orderid": "ENTRY_REJ", "filled_quantity": 0}]),
             patch("signal_engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True) as mock_cancel
         ):
             await tracker.check_positions()
@@ -495,6 +496,7 @@ class TestOrphanSlCancel:
         with (
             patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
             patch("signal_engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value="rejected"),
+            patch("signal_engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[{"orderid": "ENTRY_LOG", "filled_quantity": 0}]),
             patch("signal_engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True),
             capturing() as logs,
         ):
@@ -505,9 +507,14 @@ class TestOrphanSlCancel:
         assert logs.has("entry ENTRY_LOG released, no trade recorded", "ERROR")
 
     @pytest.mark.asyncio
-    async def test_guard3_zero_pnl_cancels_sl(self):
-        """Guard 3: zero PnL with a fill nothing can confirm (no entry order id to ask about)
-        -> orphan released AND orphaned SL cancelled."""
+    async def test_guard3_zero_pnl_with_no_order_to_ask_about_is_unknown_and_kept(self):
+        """INVERTED (BUG-084): was test_guard3_zero_pnl_cancels_sl, which released the orphan and
+        cancelled its SL when the fill could not be confirmed (no entry order id). With no order
+        to read the filled quantity of, the fill is UNKNOWN, never zero: the position stays
+        tracked, its stop is NOT cancelled, CRITICAL is logged and the registry key is kept.
+        The readable-zero release is in test_bug084_corrections.py."""
+        from signal_engine import executor
+
         engine = _make_engine()
         engine._state(ORB).open_positions = 1
         tracker = PositionTracker(engine)
@@ -520,12 +527,17 @@ class TestOrphanSlCancel:
             patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
             patch("signal_engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value="complete"),
             patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
-            patch("signal_engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True) as mock_cancel
+            patch("signal_engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True) as mock_cancel,
+            capturing() as logs,
         ):
             await tracker.check_positions()
 
-        assert tracker.tracked_count == 0
-        mock_cancel.assert_awaited_once_with("SL_ORPHAN_G3", pos.strategy)
+        assert tracker.tracked_count == 1
+        mock_cancel.assert_not_awaited()
+        assert logs.has("NOT releasing as an orphan", "CRITICAL")
+        assert ("RELIANCE", "NSE") in executor.UNRESOLVED_BROKER_IDENTITIES
+        executor.UNRESOLVED_BROKER_IDENTITIES.discard(("RELIANCE", "NSE"))
+        executor.UNRESOLVED_MANUAL_KEYS.discard(("RELIANCE", "NSE"))
 
     @pytest.mark.asyncio
     async def test_a_complete_entry_closed_at_break_even_is_not_an_orphan(self):
@@ -567,6 +579,7 @@ class TestOrphanSlCancel:
         with (
             patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
             patch("signal_engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value="rejected"),
+            patch("signal_engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[{"orderid": "ENTRY_NOSL", "filled_quantity": 0}]),
             patch("signal_engine.tracker.cancel_order", new_callable=AsyncMock) as mock_cancel
         ):
             await tracker.check_positions()

@@ -135,7 +135,9 @@ class TestAdoptedEntry:
             signal=_entry_signal(), order=h.build_order.return_value, action="BUY", quantity=1,
             symbol="RELIANCE", strategy="ORB",
         )
-        with h.stack:
+        # The adoption path is disabled in production (LATE_ADOPTION_ENABLED = False); this test
+        # keeps the single-row write of the gated path correct for when it is enabled.
+        with h.stack, patch("signal_engine.order_reconcile.LATE_ADOPTION_ENABLED", True):
             await _adopt_untracked_entry(pending, "LATE-1")
         assert [(r[0], r[2]) for r in _rows()] == [("LONG", "LATE-1")]
 

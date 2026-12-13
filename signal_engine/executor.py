@@ -745,6 +745,14 @@ ALLOWED_ORDER_PRODUCTS = ("MIS", "CNC")
 # refuses to rebuild a position for any identity listed here.
 UNRESOLVED_BROKER_IDENTITIES: set = set()
 
+# The subset of the registry that the startup reconcile put there for a real broker row. A held
+# entry's release must not remove these keys (main._release_entry_hold).
+UNRESOLVED_STARTUP_KEYS: set = set()
+
+# Keys of manual exposure: an operator confirmed a fill on a held entry. No later hold release may
+# drop them; the startup positionbook rebuild decides (cleared with the registry at startup).
+UNRESOLVED_MANUAL_KEYS: set = set()
+
 # True once a startup run has read and validated a positionbook (a genuinely empty list counts)
 # and rebuilt the registry above from it. False initially, and it stays False while no run has
 # had a good book (fetch failed, malformed data, exception, early return). A LATER bad book

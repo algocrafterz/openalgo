@@ -209,6 +209,23 @@ def _int_or_zero(value) -> int:
         return 0
 
 
+def _int_or_none(value):
+    """Coerce a Noren numeric field to a non-negative int, or None when it is missing or malformed.
+
+    For the FILLED quantity only (BUG-084): a missing, empty or malformed value is UNKNOWN,
+    never 0. Only a readable value (including an explicit "0") maps to a number.
+    """
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    if number != number or number < 0 or number == float("inf") or number != int(number):
+        return None
+    return int(number)
+
+
 def _float_or_zero(value) -> float:
     """Coerce a Noren numeric field to float, defaulting to 0.0."""
     try:
@@ -264,9 +281,16 @@ def transform_order_data(orders):
             # published no event - the fill was invisible until the order
             # reached a terminal state. Emitting these three fields is what
             # makes partial fills observable on that path (issue #1806).
-            "filled_quantity": _int_or_zero(order.get("fillshares")),
-            "pending_quantity": max(
-                _int_or_zero(order.get("qty")) - _int_or_zero(order.get("fillshares")), 0
+            # BUG-084: a missing, empty or malformed "fillshares" is UNKNOWN (None), never 0: the
+            # signal engine must not read "cannot tell" as "nothing filled". An explicit "0" stays
+            # 0. pending_quantity is None as well when the fill is unknown. Every consumer found
+            # (orderbook_service, order_adapter polling, postback, strategy_book_reconciler,
+            # strategy_module order events) reads these with `or 0`, so None is safe there.
+            "filled_quantity": _int_or_none(order.get("fillshares")),
+            "pending_quantity": (
+                None
+                if _int_or_none(order.get("fillshares")) is None
+                else max(_int_or_zero(order.get("qty")) - _int_or_none(order.get("fillshares")), 0)
             ),
             "average_price": _float_or_zero(order.get("avgprc")),
         }

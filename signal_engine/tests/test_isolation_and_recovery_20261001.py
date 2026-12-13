@@ -88,15 +88,23 @@ class TestEntryTimeoutRecoveryIgnoresStaleOrders:
         assert tracker.tracked_count == 0
 
     @pytest.mark.asyncio
-    async def test_new_fill_is_adopted_even_when_a_stale_twin_is_listed_first(self):
+    async def test_new_fill_is_reported_not_adopted_even_when_a_stale_twin_is_listed_first(self):
+        from signal_engine import order_reconcile
+
         old = _entry_order("26100185347601")
         new = _entry_order("26100112637622")
         tracker, h = _timeout_harness([old, new], known_ids={"26100185347601"})
-        with h.stack, _sized(h):
-            await _handle_entry(_entry_signal(strategy="BREAKOUT-PY"))
-        pos = tracker.find_position("RELIANCE", "BREAKOUT-PY")
-        assert pos is not None
-        assert pos.entry_order_id == "26100112637622"
+        try:
+            with h.stack, _sized(h):
+                await _handle_entry(_entry_signal(strategy="BREAKOUT-PY"))
+            # POLICY CHANGE (late-entry MVP): the fresh fill is evidence only; the stale twin is
+            # still excluded from it.
+            assert tracker.find_position("RELIANCE", "BREAKOUT-PY") is None
+            pending = order_reconcile.get_uncertain("BREAKOUT-PY", "RELIANCE")
+            assert pending is not None and "26100112637622" in pending.evidence
+            assert "26100185347601" not in pending.evidence
+        finally:
+            order_reconcile.clear_uncertain("BREAKOUT-PY", "RELIANCE")
 
     @pytest.mark.asyncio
     async def test_order_tagged_for_another_strategy_is_not_adopted(self, logged):
@@ -109,13 +117,20 @@ class TestEntryTimeoutRecoveryIgnoresStaleOrders:
         assert tracker.tracked_count == 0
 
     @pytest.mark.asyncio
-    async def test_untagged_orderbook_row_is_still_matched(self):
-        """Brokers that carry no strategy field keep the previous behaviour."""
+    async def test_untagged_orderbook_row_is_still_matched_as_evidence(self):
+        """Brokers that carry no strategy field keep matching (as evidence, never adopted)."""
+        from signal_engine import order_reconcile
+
         row = _entry_order("NEW1", strategy="")
         tracker, h = _timeout_harness([row])
-        with h.stack, _sized(h):
-            await _handle_entry(_entry_signal(strategy="BREAKOUT-PY"))
-        assert tracker.find_position("RELIANCE", "BREAKOUT-PY") is not None
+        try:
+            with h.stack, _sized(h):
+                await _handle_entry(_entry_signal(strategy="BREAKOUT-PY"))
+            assert tracker.find_position("RELIANCE", "BREAKOUT-PY") is None  # POLICY CHANGE
+            pending = order_reconcile.get_uncertain("BREAKOUT-PY", "RELIANCE")
+            assert pending is not None and "NEW1" in pending.evidence
+        finally:
+            order_reconcile.clear_uncertain("BREAKOUT-PY", "RELIANCE")
 
     @pytest.mark.asyncio
     async def test_a_row_with_no_timestamp_is_held_not_adopted(self):

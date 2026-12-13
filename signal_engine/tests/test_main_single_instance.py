@@ -298,21 +298,23 @@ def test_a_net_position_shared_by_two_strategies_is_split_by_the_running_tracker
     assert seen["other_stop"] == "OTHER-STOP"
 
 
-def test_a_released_entry_watch_frees_the_slot_on_the_running_risk_engine(tmp_path):
+def test_an_empty_book_never_releases_an_entry_hold_on_the_running_risk_engine(tmp_path):
+    # POLICY CHANGE (late-entry MVP): the held reservation stays; only a dead zero-fill order or
+    # an operator resolution releases it (see test_late_entry_hold.py).
     seen = _as_main("release_slot", tmp_path)
     assert seen["before"] == 1
-    assert seen["after"] == 0
-    assert seen["hold_cleared"] is True
+    assert seen["after"] == 1
+    assert seen["hold_cleared"] is False
 
 
-def test_an_adopted_late_entry_lands_on_the_running_tracker_and_risk_engine_once(tmp_path):
+def test_a_late_entry_fill_is_never_adopted_on_the_running_engine(tmp_path):
+    # POLICY CHANGE (late-entry MVP): adoption is disabled; the fill is reported, not tracked.
     seen = _as_main("adopt", tmp_path)
-    assert seen["tracked"] is True
-    assert seen["stop_id"] == "NEW-STOP-1"
-    assert seen["tracked_count"] == 1
-    assert seen["open_positions"] == 1  # recorded once, on the engine the entry gates read
-    assert seen["reserved_after"] == 0  # the watch reservation became the recorded trade
-    assert seen["bracket_orders"] == 1  # one stop, never two
+    assert seen["tracked"] is False
+    assert seen["tracked_count"] == 0
+    assert seen["open_positions"] == 0
+    assert seen["reserved_after"] == 1  # the hold keeps its slot
+    assert seen["bracket_orders"] == 0  # no stop for an unowned fill
 
 
 # --- the sweep's stop restore against a new signal exit on the same leg ---------------------------
@@ -606,12 +608,11 @@ async def _race_entry_paths(slow):
             "sweep": lambda: main.sweep_unresolved_orders(),
             "signal": lambda: main._entry_held_by_unresolved_order(signal),
         }
-        slow_task = asyncio.create_task(jobs[slow](), name=slow)
-        await asyncio.wait_for(book.entered.wait(), 5)
-        fast = "sweep" if slow == "signal" else "signal"
-        await asyncio.wait_for(asyncio.create_task(jobs[fast](), name=fast), 5)
+        # POLICY CHANGE (late-entry MVP): adoption is disabled and the entry gate no longer reads
+        # the book for a held ENTRY, so there is no race to arbitrate: neither path adopts.
         book.release.set()
-        await asyncio.wait_for(slow_task, 5)
+        for name in (slow, "sweep" if slow == "signal" else "signal"):
+            await asyncio.wait_for(asyncio.create_task(jobs[name](), name=name), 5)
     finally:
         for p in patches:
             p.stop()
@@ -620,9 +621,9 @@ async def _race_entry_paths(slow):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("slow", ["sweep", "signal"])
-async def test_a_late_entry_is_adopted_once_whichever_path_reads_the_book_last(slow):
+async def test_a_late_entry_is_never_adopted_whichever_path_reads_the_book(slow):
     tracker, engine, bracket = await _race_entry_paths(slow)
-    assert tracker.tracked_count == 1
-    assert bracket.await_count == 1  # one stop
-    assert engine._state(_STRAT).open_positions == 1
-    assert order_reconcile.get_uncertain(_STRAT, _SYM) is None
+    assert tracker.tracked_count == 0
+    assert bracket.await_count == 0  # no stop placed for an unowned fill
+    assert engine._state(_STRAT).open_positions == 0
+    assert order_reconcile.get_uncertain(_STRAT, _SYM) is not None  # the hold stays
