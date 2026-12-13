@@ -428,6 +428,19 @@ function CapitalViewBlock({
   )
 }
 
+function calmarWithheldText(daily: {
+  calmar_sessions?: number
+  calmar_sessions_required?: number
+  calmar_unavailable_reason?: string | null
+}): string | undefined {
+  const sessions = daily.calmar_sessions
+  const required = daily.calmar_sessions_required
+  if (sessions != null && required != null && sessions < required) {
+    return `Calmar withheld: ${sessions} of ${required} sessions`
+  }
+  return daily.calmar_unavailable_reason ?? undefined
+}
+
 export default function StrategyDailyPerformance() {
   const { user } = useAuthStore()
   const formatCurrency = useMemo(() => makeFormatCurrency(user?.broker), [user?.broker])
@@ -1012,7 +1025,15 @@ export default function StrategyDailyPerformance() {
               <MetricCard label="Win Rate" value={`${(daily.win_rate ?? 0).toFixed(1)}%`} />
               <MetricCard label="Profit Factor" value={fmtRatio(daily.profit_factor)} />
               <MetricCard label="Trades" value={String(daily.trades_count ?? 0)} />
-              <MetricCard label="Expectancy" value={formatCurrency(daily.expectancy ?? 0)} />
+              <MetricCard
+                label="Expectancy (net, per trade)"
+                value={daily.expectancy == null ? '—' : formatCurrency(daily.expectancy)}
+                hint={
+                  daily.expectancy == null
+                    ? (daily.expectancy_unavailable_reason ?? undefined)
+                    : `${daily.expectancy_trades ?? 0} of ${daily.expectancy_trades_total ?? 0} trades with known charges`
+                }
+              />
               <MetricCard
                 label="Expectancy (R, after charges)"
                 value={fmtR(daily.expectancy_net_r)}
@@ -1031,9 +1052,25 @@ export default function StrategyDailyPerformance() {
                 hint={daily.sortino_ratio == null ? 'not enough sessions' : 'after charges, daily'}
               />
               <MetricCard
-                label="Max Drawdown (before charges)"
-                value={formatCurrency(Math.abs(daily.max_drawdown ?? 0))}
-                negative
+                label="Max Drawdown (after charges)"
+                value={
+                  daily.max_drawdown == null ? '—' : formatCurrency(Math.abs(daily.max_drawdown))
+                }
+                hint={
+                  daily.max_drawdown == null
+                    ? (daily.max_drawdown_unavailable_reason ?? undefined)
+                    : `${daily.max_drawdown_trades ?? 0} of ${daily.max_drawdown_trades_total ?? 0} trades with known charges`
+                }
+                negative={daily.max_drawdown != null}
+              />
+              <MetricCard
+                label="Calmar (net)"
+                value={fmtRatio(daily.calmar_ratio)}
+                hint={
+                  daily.calmar_ratio == null
+                    ? calmarWithheldText(daily)
+                    : `${daily.calmar_sessions ?? 0} sessions`
+                }
               />
             </div>
           )}
@@ -1300,7 +1337,7 @@ export default function StrategyDailyPerformance() {
                         {row.net_after_costs == null ? '—' : formatCurrency(row.net_after_costs)}
                       </TableCell>
                       <TableCell className="text-right font-mono">
-                        {formatCurrency(row.expectancy)}
+                        {row.expectancy == null ? '—' : formatCurrency(row.expectancy)}
                       </TableCell>
                       <TableCell
                         className={cn('text-right font-mono', pnlClass(row.net_expectancy ?? 0))}
@@ -1320,7 +1357,9 @@ export default function StrategyDailyPerformance() {
                       )}
                       {!isToday && (
                         <TableCell className="text-right font-mono text-red-600">
-                          {formatCurrency(Math.abs(row.max_drawdown))}
+                          {row.max_drawdown == null
+                            ? '—'
+                            : formatCurrency(Math.abs(row.max_drawdown))}
                         </TableCell>
                       )}
                       {!isToday && (

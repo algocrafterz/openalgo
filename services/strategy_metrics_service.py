@@ -24,6 +24,7 @@ from datetime import date, datetime, timedelta
 import numpy as np
 import pandas as pd
 
+from services import performance_metrics as perf
 from services import performance_stats as stats
 from services.performance_stats import (  # noqa: F401  (re-exported for existing callers)
     EDGE_MIN_DAYS,
@@ -200,8 +201,8 @@ def compute_metrics(
     """Full metrics table for one strategy/mode (or the pooled portfolio)
     over [start_date, end_date].
 
-    Rupee figures (profit, drawdown, streaks, Calmar) are GROSS realized P&L on a
-    calendar-day series, unchanged. Sharpe and Sortino come from
+    Rupee figures (profit, streaks) are GROSS realized P&L on a calendar-day series.
+    Expectancy, max drawdown and Calmar are NET (`services.performance_metrics`). Sharpe and Sortino come from
     `performance_stats`: NET of `costs` (one per trade, None counts as 0), one
     observation per trading session in `sessions` (weekdays when omitted), on
     `capital` (the assumed allocated capital; the per-strategy default when omitted).
@@ -223,10 +224,7 @@ def compute_metrics(
         if gross_loss > 0
         else (float("inf") if gross_profit > 0 else 0.0)
     )
-    expectancy = win_rate * avg_win - (1 - win_rate) * avg_loss
     payoff_ratio = (avg_win / avg_loss) if avg_loss > 0 else (float("inf") if avg_win > 0 else 0.0)
-
-    daily_mean = float(daily_pnl.mean()) if len(daily_pnl) else 0.0
 
     net_by_day: dict[str, float] = {}
     for i, trade in enumerate(closed_trades):
@@ -244,18 +242,29 @@ def compute_metrics(
         capital if capital else REFERENCE_CAPITAL_PER_STRATEGY,
     )
 
-    max_dd, ulcer = _max_drawdown_and_ulcer(equity)
+    _, ulcer = _max_drawdown_and_ulcer(equity)
     net_profit = float(equity.iloc[-1]) if len(equity) else 0.0
-    recovery_factor = (
-        (net_profit / abs(max_dd)) if max_dd < 0 else (float("inf") if net_profit > 0 else 0.0)
-    )
-
-    annualized_pnl = daily_mean * TRADING_DAYS_PER_YEAR
-    calmar = (
-        (annualized_pnl / abs(max_dd))
-        if max_dd < 0
-        else (float("inf") if annualized_pnl > 0 else 0.0)
-    )
+    # Expectancy, drawdown and Calmar come from the shared layer, on NET P&L. A trade
+    # whose cost is unknown has no net and is left out, never counted as zero cost.
+    perf_trades = []
+    for i, trade in enumerate(closed_trades):
+        cost = costs[i] if costs is not None else None
+        perf_trades.append(
+            {
+                "date": trade["trade_date"],
+                "gross": float(trade["realized_pnl"]),
+                "net": perf.net_of(trade["realized_pnl"], cost),
+            }
+        )
+    perf_fields = perf.flat_fields(perf.compute_performance_metrics(perf_trades, len(session_list)))
+    max_dd = perf_fields["max_drawdown"]
+    known_net = sum(t["net"] for t in perf_trades if t["net"] is not None)
+    if max_dd is None:
+        recovery_factor = None
+    else:
+        recovery_factor = (
+            (known_net / abs(max_dd)) if max_dd < 0 else (float("inf") if known_net > 0 else 0.0)
+        )
 
     best_win_streak, best_loss_streak = _consecutive_streaks(daily_pnl)
 
@@ -270,15 +279,15 @@ def compute_metrics(
         "gross_loss": round(gross_loss, 2),
         "net_profit": round(net_profit, 2),
         "profit_factor": _finite(profit_factor),
-        "expectancy": round(expectancy, 2),
         "avg_win": round(avg_win, 2),
         "avg_loss": round(avg_loss, 2),
         "payoff_ratio": _finite(payoff_ratio),
         **risk,
-        "calmar_ratio": _finite(calmar),
-        "max_drawdown": round(max_dd, 2),
+        **perf_fields,
         "ulcer_index": round(ulcer, 2),
-        "recovery_factor": _finite(recovery_factor),
+        "recovery_factor": None if recovery_factor is None else _finite(recovery_factor),
+        "recovery_factor_trades": perf_fields["max_drawdown_trades"],
+        "recovery_factor_trades_total": perf_fields["max_drawdown_trades_total"],
         "best_win_streak": best_win_streak,
         "best_loss_streak": best_loss_streak,
         "best_day": round(float(daily_pnl.max()), 2) if len(daily_pnl) else 0.0,

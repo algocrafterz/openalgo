@@ -385,3 +385,34 @@ def test_unresolved_block_failure_gives_null_block_and_warning(env, monkeypatch)
     assert out["unresolved_in_range"] is None
     assert any("unresolved_in_range block unavailable" in w for w in out["warnings"])
     assert out["metrics"]["trades_count"] == 1 and out["realized_gross"] == pytest.approx(40.0)
+
+
+# ---------------------------------------------------------------- shared metrics: coverage
+
+
+def test_discretionary_calmar_sessions_use_the_strategy_session_calendar():
+    from services import strategy_metrics_service as strategy_svc
+
+    rows = [win(1, day="2026-11-02"), lose(2, day="2026-11-04"), win(3, day="2026-11-06")]
+    s, e = "2026-11-02", "2026-11-13"
+    strategy = strategy_svc.compute_metrics(
+        pnl.to_metric_trades(rows), s, e, costs=[r["charges"] for r in rows]
+    )
+    discretionary = pnl.leg_and_trade_metrics(rows, rows, s, e)
+    assert discretionary["calmar_sessions"] == strategy["calmar_sessions"] == 10
+    assert "10 so far" in discretionary["calmar_unavailable_reason"]
+
+
+def test_drawdown_day_coverage_counts_days_left_out_for_unknown_charges():
+    rows = [
+        win(1, day="2026-11-02"),
+        noisy(2, day="2026-11-03", charges=None),
+        lose(3, day="2026-11-04"),
+    ]
+    daily = an.period_breakdown(rows, "daily")
+    assert an.drawdown_day_coverage(daily) == (2, 3)
+    out = an.consistency(rows, daily, an.hold_summary(rows))
+    assert (out["max_drawdown_days"], out["max_drawdown_days_total"]) == (2, 3)
+    assert (
+        "2 of 3 days included" in out["drawdown_basis"] and "unit is days" in out["drawdown_basis"]
+    )

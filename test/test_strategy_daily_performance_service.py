@@ -204,7 +204,10 @@ def test_pooled_ratios_come_from_the_filtered_trades(filter_ledger):
 
     ok, r, _ = svc.get_daily_performance(None, "all", exclude=["VWAP", "LATE"])
     kept = [t for t in _filter_trades() if t["strategy"] in ("ORB", "EMA")]
-    direct = compute_metrics(kept, r["start_date"], r["end_date"])
+    from services.strategy_trade_enrichment import enrich_trades
+
+    costs = [t["cost"] for t in enrich_trades(kept, r["start_date"], r["end_date"])]
+    direct = compute_metrics(kept, r["start_date"], r["end_date"], costs=costs)
     assert ok
     assert r["sharpe_ratio"] == direct["sharpe_ratio"]
     assert r["max_drawdown"] == direct["max_drawdown"]

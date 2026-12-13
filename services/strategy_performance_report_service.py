@@ -177,13 +177,12 @@ def _window_stats(trades: list[dict], days: list[str], signal_db: Path) -> dict:
     out["confidence"] = _confidence(len(trades))
     if not trades:
         return out
-    m = compute_metrics(trades, days[0], days[-1])
     enriched = enrich_trades(trades, days[0], days[-1], db_path=signal_db)
+    m = compute_metrics(trades, days[0], days[-1], costs=[e["cost"] for e in enriched])
     summary = summarize_enrichment(enriched)
     costs = [e["cost"] for e in enriched if e["cost"] is not None]
     gross = round(sum(float(t["realized_pnl"]) for t in trades), 2)
     charges = round(sum(costs), 2)
-    n = len(trades)
     by_day: dict[str, float] = {}
     for t in trades:
         by_day[t["trade_date"]] = by_day.get(t["trade_date"], 0.0) + float(t["realized_pnl"])
@@ -195,7 +194,7 @@ def _window_stats(trades: list[dict], days: list[str], signal_db: Path) -> dict:
         win_rate=m["win_rate"],
         profit_factor=m["profit_factor"],
         gross_loss=m["gross_loss"],
-        expectancy_net=round((gross - charges) / n, 2),
+        expectancy_net=m["expectancy"],
         avg_win=m["avg_win"],
         avg_loss=m["avg_loss"],
         max_drawdown=m["max_drawdown"],
@@ -216,6 +215,12 @@ def _trend(recent: dict, prev: dict) -> tuple[str, list[str]]:
     if nr < 10 or npv < 10:
         return (
             f"{NA}: a window has fewer than 10 trades (recent {nr}, previous {npv}); not assessed",
+            [],
+        )
+    if recent["expectancy_net"] is None or prev["expectancy_net"] is None:
+        return (
+            f"{NA}: charges are unknown for the trades in a window, so net result per trade "
+            "cannot be compared",
             [],
         )
     if nr < 20 or npv < 20:
@@ -598,6 +603,8 @@ def _observations(d: dict) -> tuple[list[str], list[str]]:
         if (
             allw["trades"]
             and recw["trades"]
+            and recw["expectancy_net"] is not None
+            and allw["expectancy_net"] is not None
             and recw["expectancy_net"] > allw["expectancy_net"]
             and allw["net"] < 0
         ):

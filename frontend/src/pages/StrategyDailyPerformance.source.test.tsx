@@ -33,6 +33,7 @@ vi.mock('@/components/discretionary-pnl/DiscretionaryPerformance', () => ({
 }))
 vi.mock('@/components/strategy-pnl/EquityDrawdownChart', () => ({
   EquityDrawdownChart: () => null,
+  NET_LINE_COLOR: '#2563eb',
 }))
 vi.mock('@/components/strategy-pnl/StrategyReports', () => ({
   StrategyReports: () => <div data-testid="strategy-reports" />,
@@ -212,5 +213,27 @@ describe('URL and refresh housekeeping', () => {
     expect(orderEventRefresh.mock.calls.at(-1)?.[1]).toEqual({
       events: ['order_event', 'analyzer_update'],
     })
+  })
+})
+
+describe('Net drawdown and Calmar cards', () => {
+  it('shows the drawdown sample and why Calmar is withheld', async () => {
+    status.mockResolvedValue(false)
+    daily.mockResolvedValue({
+      status: 'success',
+      mode: 'live',
+      period: 'all',
+      trades_count: 5,
+      max_drawdown: -110,
+      max_drawdown_trades: 4,
+      max_drawdown_trades_total: 5,
+      calmar_ratio: null,
+      calmar_sessions: 12,
+      calmar_sessions_required: 60,
+      calmar_unavailable_reason: 'needs 60 trading sessions; 12 so far',
+    })
+    renderPage('/strategy-pnl/daily')
+    expect(await screen.findByText('4 of 5 trades with known charges')).toBeInTheDocument()
+    expect(screen.getByText('Calmar withheld: 12 of 60 sessions')).toBeInTheDocument()
   })
 })

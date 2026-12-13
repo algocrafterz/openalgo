@@ -163,6 +163,8 @@ from database import discretionary_book_db as book
 from database import discretionary_ledger_db as ledger
 from services import discretionary_analytics as an
 from services import discretionary_ledger_service as ledger_svc
+from services import performance_metrics as perf
+from services import performance_stats as stats
 from services import strategy_metrics_service as metrics_svc
 from services.discretionary_charges import allocate_charges
 from services.discretionary_reconstruction import (
@@ -1168,6 +1170,33 @@ def leg_and_trade_metrics(legs: list[dict], completed: list[dict], s: str, e: st
         ):
             metrics[name] = None
         metrics["count_unavailable_reason"] = "no completed trades with a net P&L"
+    # Expectancy and Calmar come from the shared layer on the completed trades (the same
+    # arithmetic as the strategy pages); the leg-based compute_metrics values are replaced.
+    perf_trades = [
+        {
+            "date": str(t.get("trade_date") or t["closed_at"])[:10],
+            "gross": t.get("realized_pnl"),
+            "net": an.net_value(t),
+        }
+        for t in completed
+    ]
+    # Session count: the same trading-session calendar as the strategy pages
+    # (weekdays in the period plus any day a trade closed on).
+    session_list = stats.trading_sessions(s, e, traded_dates={p["date"] for p in perf_trades})
+    shared = perf.flat_fields(perf.compute_performance_metrics(perf_trades, len(session_list)))
+    for name in (
+        "expectancy",
+        "expectancy_basis",
+        "expectancy_trades",
+        "expectancy_trades_total",
+        "expectancy_unavailable_reason",
+        "calmar_ratio",
+        "calmar_basis",
+        "calmar_sessions",
+        "calmar_sessions_required",
+        "calmar_unavailable_reason",
+    ):
+        metrics[name] = shared[name]
     metrics["trades_count"] = len(completed)
     metrics["net_basis_trades"] = len(net_rows)
     metrics["net_unavailable_trades"] = len(completed) - len(net_rows)
@@ -1632,14 +1661,18 @@ def _summary_parts(
 
     metrics = withhold_capital_metrics(leg_and_trade_metrics(legs, trades, s, e))
     metrics["charges_unavailable_trades"] = unavailable
-    # Discretionary path only, after compute_metrics (shared with Live/Paper, unchanged): its
-    # drawdown seeds the equity peak from the FIRST day, so a first-day loss is invisible.
-    # Here the peak starts at 0 (see an.max_drawdown_from_zero); same gross-realized basis.
+    # Drawdown: net realized P&L by close date, peak starts at 0 (a first-day loss counts),
+    # the same arithmetic as the strategy pages (see an.max_drawdown_from_zero).
     daily_for_dd = an.period_breakdown(trades, "daily", legs)
     if len(daily_for_dd) >= an.MIN_DAYS_FOR_DAILY:
         metrics["max_drawdown"] = an.max_drawdown_from_zero(daily_for_dd)
+        dd_days, dd_days_total = an.drawdown_day_coverage(daily_for_dd)
+        metrics["max_drawdown_days"] = dd_days
+        metrics["max_drawdown_days_total"] = dd_days_total
         metrics["max_drawdown_note"] = (
-            "equity peak starts at 0 (a first-day loss counts); gross realized by close date"
+            "equity peak starts at 0 (a first-day loss counts); net realized by close date; "
+            f"days with unknown charges are left out ({dd_days} of {dd_days_total} days "
+            "included; the unit is days)"
         )
 
     warnings = []

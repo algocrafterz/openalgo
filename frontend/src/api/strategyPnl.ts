@@ -455,16 +455,28 @@ export interface StrategyDailyPerformance {
   gross_loss?: number
   net_profit?: number
   profit_factor?: number | null
-  expectancy?: number
+  expectancy?: number | null
+  expectancy_trades?: number
+  expectancy_trades_total?: number
+  expectancy_unavailable_reason?: string | null
   avg_win?: number
   avg_loss?: number
   payoff_ratio?: number | null
   sharpe_ratio?: number | null
   sortino_ratio?: number | null
   calmar_ratio?: number | null
-  max_drawdown?: number
+  max_drawdown?: number | null
+  max_drawdown_unavailable_reason?: string | null
+  max_drawdown_trades?: number
+  max_drawdown_trades_total?: number
+  calmar_sessions?: number
+  calmar_sessions_required?: number
+  calmar_unavailable_reason?: string | null
   ulcer_index?: number
   recovery_factor?: number | null
+  /** Trades with a known net P&L behind recovery_factor, and all trades. */
+  recovery_factor_trades?: number
+  recovery_factor_trades_total?: number
   best_win_streak?: number
   best_loss_streak?: number
   best_day?: number
@@ -630,11 +642,11 @@ export interface StrategyComparisonRow {
   win_rate: number
   profit_factor: number | null
   net_profit: number
-  expectancy: number
+  expectancy: number | null
   sharpe_ratio: number | null
   sortino_ratio?: number | null
   ratio_warning?: string | null
-  max_drawdown: number
+  max_drawdown: number | null
   best_win_streak: number
   best_loss_streak: number
   avg_hold_min?: number | null

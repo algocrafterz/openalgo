@@ -64,13 +64,14 @@ EXISTING_SNAPSHOT = {
         "avg_hold_minutes": 30.0,
         "basis": (
             "trade-level items (largest win / loss, streaks) are net of estimated charges; "
-            "daily figures and drawdown are gross realized P&L (before charges) unless the "
-            "name says net"
+            "daily figures are gross realized P&L (before charges) unless the name says net; "
+            "drawdown is net of charges"
         ),
         "completed_trades": 6,
         "drawdown_basis": (
-            "gross realized P&L by close date, equity peak starts at 0; "
-            "excludes charges and unrealized"
+            "net realized P&L by close date, equity peak starts at 0; "
+            "days with unknown charges are left out (3 of 3 days "
+            "included; the unit is days); excludes unrealized"
         ),
         "flat_days": 0,
         "largest_loss": {
@@ -94,7 +95,9 @@ EXISTING_SNAPSHOT = {
         "losing_days": 2,
         "max_consecutive_losses": 1,
         "max_consecutive_wins": 2,
-        "max_drawdown": -100.0,
+        "max_drawdown": -140.0,
+        "max_drawdown_days": 3,
+        "max_drawdown_days_total": 3,
         "max_drawdown_unavailable_reason": None,
         "median_hold_minutes": 30.0,
         "profitable_days": 1,

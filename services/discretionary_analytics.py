@@ -65,6 +65,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
+from services import performance_metrics as perf
 from services.discretionary_reconstruction import session_date
 
 GRANULARITIES = ("daily", "weekly", "monthly")
@@ -220,7 +221,7 @@ def _stats(trades: list[dict], legs: list[dict] | None = None) -> dict:
         "losses": len(losses),
         "win_rate": _pct(win_rate),
         "profit_factor": profit_factor,
-        "expectancy": round(win_rate * avg_win - (1 - win_rate) * avg_loss, 2),
+        "expectancy": perf.expectancy(pnls)["value"],
         "avg_win": round(avg_win, 2),
         "avg_loss": round(avg_loss, 2),
         "stats_unavailable_reason": None,
@@ -500,20 +501,22 @@ UNAVAILABLE_FEW_DAYS = f"needs at least {MIN_DAYS_FOR_DAILY} trading days"
 
 
 def max_drawdown_from_zero(daily_rows: list[dict]) -> float:
-    """Max drawdown (<= 0) of the cumulative GROSS realized daily P&L, with the equity peak
+    """Max drawdown (<= 0) of the cumulative NET realized daily P&L, with the equity peak
     starting at 0 (before the first day), so a loss on the first trading day is a drawdown
     (days -100 then +50 give -100). Daily rows come from ``period_breakdown(..., "daily")``
-    (``realized_gross`` by close date, legs). Excludes charges and unrealized. Used for the
-    discretionary headline ``metrics.max_drawdown`` and ``consistency.max_drawdown``;
-    ``compute_metrics`` (shared with Live / Paper) is not touched."""
-    equity = 0.0
-    peak = 0.0
-    worst = 0.0
-    for row in sorted(daily_rows, key=lambda r: str(r["period"])):
-        equity += float(row["realized_gross"])
-        peak = max(peak, equity)
-        worst = min(worst, equity - peak)
-    return round(worst, 2)
+    (``net_of_charges`` by close date, legs). A day whose charges are not all known has no
+    net and is left out. Excludes unrealized. The arithmetic is
+    ``performance_metrics.max_drawdown_from_zero``, shared with the strategy pages."""
+    rows = sorted(daily_rows, key=lambda r: str(r["period"]))
+    return perf.max_drawdown_from_zero(
+        [float(r["net_of_charges"]) for r in rows if r.get("net_charges_complete", True)]
+    )
+
+
+def drawdown_day_coverage(daily_rows: list[dict]) -> tuple[int, int]:
+    """(days included in the drawdown curve, days in the period). Unit: trading days."""
+    included = sum(1 for r in daily_rows if r.get("net_charges_complete", True))
+    return included, len(daily_rows)
 
 
 def consistency(
@@ -548,13 +551,14 @@ def consistency(
     streak_win, streak_loss = trade_streaks(trades)
     days = len(daily_rows)
     gross_days = [float(r["realized_gross"]) for r in daily_rows]
+    dd_days, dd_days_total = drawdown_day_coverage(daily_rows)
     enough = days >= MIN_DAYS_FOR_DAILY
     overall = (hold or {}).get("overall") or {}
     out = {
         "basis": (
             "trade-level items (largest win / loss, streaks) are net of estimated charges; "
-            "daily figures and drawdown are gross realized P&L (before charges) unless the "
-            "name says net"
+            "daily figures are gross realized P&L (before charges) unless the name says net; "
+            "drawdown is net of charges"
         ),
         "completed_trades": len(trades),
         "largest_win": _trade_ref(largest_win) if largest_win else None,
@@ -577,9 +581,12 @@ def consistency(
         "avg_daily_unavailable_reason": None if enough else UNAVAILABLE_FEW_DAYS,
         "max_drawdown": max_drawdown_from_zero(daily_rows) if enough else None,
         "max_drawdown_unavailable_reason": None if enough else UNAVAILABLE_FEW_DAYS,
+        "max_drawdown_days": dd_days,
+        "max_drawdown_days_total": dd_days_total,
         "drawdown_basis": (
-            "gross realized P&L by close date, equity peak starts at 0; "
-            "excludes charges and unrealized"
+            "net realized P&L by close date, equity peak starts at 0; "
+            f"days with unknown charges are left out ({dd_days} of {dd_days_total} days "
+            "included; the unit is days); excludes unrealized"
         ),
         "avg_hold_minutes": overall.get("mean_minutes"),
         "median_hold_minutes": overall.get("median_minutes"),

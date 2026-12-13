@@ -26,7 +26,8 @@ def test_win_rate_profit_factor_expectancy_payoff_ratio():
         _trade(-20, "2026-01-02"),
         _trade(30, "2026-01-03"),
     ]
-    m = compute_metrics(trades, "2026-01-01", "2026-01-03")
+    # Expectancy is the mean NET P&L per trade, so the costs are passed (zero here).
+    m = compute_metrics(trades, "2026-01-01", "2026-01-03", costs=[0.0] * 4)
 
     assert m["trades_count"] == 4
     assert m["winning_trades"] == 2
@@ -37,7 +38,11 @@ def test_win_rate_profit_factor_expectancy_payoff_ratio():
     assert m["avg_win"] == pytest.approx(65.0)
     assert m["avg_loss"] == pytest.approx(35.0)
     assert m["profit_factor"] == pytest.approx(130 / 70, abs=0.01)
-    assert m["expectancy"] == pytest.approx(0.5 * 65 - 0.5 * 35)
+    # Mean net per trade: (100 - 50 - 20 + 30) / 4. The old win_rate * avg_win - loss_rate *
+    # avg_loss formula gave 15.0 here only because the trades carried no charges.
+    assert m["expectancy"] == pytest.approx(15.0)
+    assert (m["expectancy_trades"], m["expectancy_trades_total"]) == (4, 4)
+    assert m["expectancy_basis"] == "net"
     assert m["payoff_ratio"] == pytest.approx(65 / 35, abs=0.01)
 
 
@@ -51,7 +56,7 @@ def test_max_drawdown_ulcer_and_net_profit():
         _trade(-20, "2026-01-02"),
         _trade(30, "2026-01-03"),
     ]
-    m = compute_metrics(trades, "2026-01-01", "2026-01-03")
+    m = compute_metrics(trades, "2026-01-01", "2026-01-03", costs=[0.0] * 4)
 
     expected_ulcer = np.sqrt((0**2 + 70**2 + 40**2) / 3)
 
@@ -442,7 +447,7 @@ def test_capital_view_works_on_a_real_compute_metrics_result():
     from services.strategy_metrics_service import compute_capital_view
 
     trades = [_trade(100, "2026-01-01"), _trade(-50, "2026-01-02"), _trade(30, "2026-01-03")]
-    m = compute_metrics(trades, "2026-01-01", "2026-01-03")
+    m = compute_metrics(trades, "2026-01-01", "2026-01-03", costs=[0.0] * 3)
     v = compute_capital_view(m, 100000.0)
     assert v["return_pct"] == 0.08
     assert v["max_drawdown_pct_of_capital"] == round(m["max_drawdown"] / 1000.0, 2)
@@ -532,3 +537,12 @@ def test_resolve_period_floor_kwarg_is_opt_in_and_default_is_unchanged():
         "2026-08-05",
         "2026-08-05",
     )
+
+
+def test_recovery_factor_reports_how_many_trades_it_covers():
+    trades = [_trade(100.0, "2026-11-02"), _trade(-60.0, "2026-11-03"), _trade(30.0, "2026-11-04")]
+    m = compute_metrics(trades, "2026-11-02", "2026-11-04", costs=[1.0, None, 1.0])
+    # the trade with unknown charges is left out of the drawdown and of the recovery factor
+    assert (m["recovery_factor_trades"], m["recovery_factor_trades_total"]) == (2, 3)
+    full = compute_metrics(trades, "2026-11-02", "2026-11-04", costs=[1.0, 1.0, 1.0])
+    assert (full["recovery_factor_trades"], full["recovery_factor_trades_total"]) == (3, 3)

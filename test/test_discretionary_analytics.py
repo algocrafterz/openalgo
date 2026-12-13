@@ -288,7 +288,10 @@ def test_group_ratios_equal_the_headline_for_one_group():
         for x in trades
         if x["charges"] is not None
     ]
-    m = compute_metrics(net_rows, "2026-09-01", "2026-12-31", capital=None)
+    # realized_pnl above is already net, so the costs passed are zero
+    m = compute_metrics(
+        net_rows, "2026-09-01", "2026-12-31", costs=[0.0] * len(net_rows), capital=None
+    )
     assert row["win_rate"] == m["win_rate"]
     assert row["profit_factor"] == m["profit_factor"]
     assert row["expectancy"] == m["expectancy"]
