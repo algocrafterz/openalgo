@@ -63,13 +63,22 @@ def _order_key(fill: dict) -> tuple:
     return (*base, "fill", fill["id"], str(fill["side"]).upper())
 
 
-def allocate_charges(result: dict, fills_by_id: dict[int, dict], expiry=None) -> None:
+def allocate_charges(
+    result: dict, fills_by_id: dict[int, dict], expiry=None, schedule_lookup=None
+) -> None:
     """Fill in charges on ``result`` (output of ``reconstruct``), in place.
 
     Sets ``charge_allocated`` and ``charge_breakdown`` on every link, ``charges``,
     ``charges_status``, ``net_pnl`` and ``charges_breakdown`` on every trade, and
     ``entry_charges_carried`` on every position (0.0 once flat, None when unavailable).
+
+    ``schedule_lookup(exchange, product, broker, when)`` replaces ``schedule_for`` when given:
+    ``when`` is the order's fill time (the trade's close time for the trade-level check), so a
+    caller can price each order with the rates in force on its own date.
     """
+    lookup = schedule_lookup or (
+        lambda exchange, product, broker, _when: schedule_for(exchange, product, broker)
+    )
     links = result["links"]
     groups: dict[tuple, list[dict]] = {}
     for link in links:
@@ -78,7 +87,7 @@ def allocate_charges(result: dict, fills_by_id: dict[int, dict], expiry=None) ->
 
     for group in groups.values():
         fill = fills_by_id[group[0]["fill_ref"]]
-        schedule = schedule_for(fill["exchange"], fill["product"], fill["broker"])
+        schedule = lookup(fill["exchange"], fill["product"], fill["broker"], fill["fill_time"])
         total_qty = sum(link["qty_used"] for link in group)
         if schedule is None or total_qty <= 0:
             for link in group:
@@ -94,7 +103,7 @@ def allocate_charges(result: dict, fills_by_id: dict[int, dict], expiry=None) ->
             link["charge_breakdown"] = {k: v * share for k, v in order.items() if k != "total"}
             link["charge_allocated"] = order["total"] * share
 
-    _trade_totals(result, fills_by_id, expiry)
+    _trade_totals(result, fills_by_id, expiry, lookup)
 
     for idx, pos in enumerate(result["positions"]):
         mine = [lk for lk in links if lk.get("pos_idx") == idx]
@@ -106,7 +115,7 @@ def allocate_charges(result: dict, fills_by_id: dict[int, dict], expiry=None) ->
             pos["entry_charges_carried"] = sum(lk["charge_allocated"] for lk in mine)
 
 
-def _trade_totals(result: dict, fills_by_id: dict[int, dict], expiry) -> None:
+def _trade_totals(result: dict, fills_by_id: dict[int, dict], expiry, lookup) -> None:
     by_trade: dict[int, list[dict]] = {}
     for link in result["links"]:
         if "trade_idx" in link:
@@ -121,7 +130,7 @@ def _trade_totals(result: dict, fills_by_id: dict[int, dict], expiry) -> None:
     for i in order:
         trade = result["trades"][i]
         legs = by_trade.get(i, [])
-        schedule = schedule_for(trade["exchange"], trade["product"], trade["broker"])
+        schedule = lookup(trade["exchange"], trade["product"], trade["broker"], trade["closed_at"])
         if schedule is None or any(lk["charge_allocated"] is None for lk in legs) or not legs:
             trade.update(
                 charges=None, charges_status=STATUS_UNAVAILABLE, net_pnl=None, charges_breakdown={}

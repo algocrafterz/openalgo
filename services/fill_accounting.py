@@ -35,7 +35,8 @@ module does not read, so those executions are unresolved ``multiplier_unverified
 Charges views: ``sandbox_recorded`` (default; charges_basis "actual" = the simulator's recorded
 debit; a fill with total_charges NULL or 0 is "unknown", because the sandbox writes 0 when
 charges are off or the debit failed) and ``flattrade_schedule`` (opt-in, basis "estimated",
-UNCONFIRMED: SEBI fee, stamp duty and the RMS square-off penalty await owner verification).
+UNCONFIRMED: SEBI fee, stamp duty and the RMS square-off penalty await owner verification; priced
+per order with the dated rates in ``CHARGE_SCHEDULES`` in force on each fill's session date).
 A leg touching an unknown-charge fill has charges=None and net=None, never 0.
 
     PYTHONPATH=. uv run python -m services.fill_accounting --mode analyze --since 2026-09-08 --check
@@ -106,6 +107,36 @@ QUARANTINED_SESSIONS = {
     "2026-09-24": "quarantined: cause of duplicate burst unknown",
 }
 SCHEDULE_NOTE = "estimated, UNCONFIRMED (SEBI fee, stamp duty, RMS penalty pending owner check)"
+# Dated charge rates for the estimated view (``flattrade_schedule``): the one place those rates
+# live. A leg is priced with the entry in force on its session date (the latest effective_from on
+# or before it), so identical executions always get identical charges, whoever is logged in.
+# Never edit a published entry's rates: add a new entry with a later effective_from, so sessions
+# priced before keep the rates they were priced with. Only intraday (MIS) NSE/BSE equity is
+# listed; anything else is not priced (charges unknown), never guessed. The rates equal
+# portfolio.costs.india_intraday(broker="flattrade") as read on 2026-10-01 (that file is pinned by
+# a frozen research protocol, so the dated copy lives here). effective_from is 2026-10-01, the
+# date these rates were read and recorded (portfolio/broker_fees.py verified_on; the NSE
+# transaction rate in portfolio/costs.py was out of date before it). No source records the rates
+# in force earlier, so legs before it are not estimated (charges unknown), never backdated.
+CHARGE_SCHEDULES = (
+    {
+        "id": "flattrade@2026-10-01",
+        "effective_from": "2026-10-01",
+        "broker": "flattrade",
+        "confirmed": False,
+        "note": SCHEDULE_NOTE,
+        "source": "https://flattrade.in/charges/ (read 2026-10-01); statutory rates as published",
+        "MIS": {
+            "brokerage_rate": 0.0,  # per order, fraction of the order value
+            "brokerage_cap": 0.0,  # rupees per order, 0 = no cap
+            "stt_sell": 0.00025,
+            "exchange_txn": {"NSE": 0.0000307, "BSE": 0.0000375},
+            "sebi": 10.0 / 1_00_00_000,
+            "stamp_buy": 0.00003,
+            "gst": 0.18,
+        },
+    },
+)
 
 
 # ---------------------------------------------------------------- read-only loaders
@@ -389,6 +420,53 @@ def _partition_key(fill: dict) -> str:
     return session_date(fill["fill_time"]).isoformat() if fill["product"] == "MIS" else "CARRY"
 
 
+def schedule_in_force(day: str, schedules=None) -> dict | None:
+    """The CHARGE_SCHEDULES entry for session ``day`` (ISO date), or None before the first one."""
+    found = None
+    for entry in sorted(schedules or CHARGE_SCHEDULES, key=lambda e: e["effective_from"]):
+        if entry["effective_from"] <= day:
+            found = entry
+    return found
+
+
+def estimate_schedule(exchange: str, product: str, _broker, when: datetime):
+    """The estimated-charge schedule for one order or leg, built from the entry in force on its
+    session date; None when that date has no entry or the instrument is not listed.
+    The arithmetic is portfolio.costs (Charge, CostSchedule); only the rates come from here."""
+    entry = schedule_in_force(session_date(when).isoformat())
+    rates = entry.get(product) if entry else None
+    if entry is None or rates is None or exchange not in rates["exchange_txn"]:
+        return None
+    from portfolio.costs import Charge, CostSchedule  # lazy: imports the logging setup
+
+    return CostSchedule(
+        name=f"{entry['id']} {product} {exchange}",
+        tax_rate=rates["gst"],
+        charges=(
+            Charge(
+                key="brokerage",
+                label="Brokerage",
+                basis="order",
+                rate=rates["brokerage_rate"],
+                cap=rates["brokerage_cap"],
+                taxed=True,
+            ),
+            Charge(key="stt", label="STT", basis="sell", rate=rates["stt_sell"]),
+            Charge(
+                key="exchange_txn",
+                label="Exchange txn charge",
+                basis="turnover",
+                rate=rates["exchange_txn"][exchange],
+                taxed=True,
+            ),
+            Charge(
+                key="sebi", label="SEBI charges", basis="turnover", rate=rates["sebi"], taxed=True
+            ),
+            Charge(key="stamp_duty", label="Stamp duty", basis="buy", rate=rates["stamp_buy"]),
+        ),
+    )
+
+
 def _partitioned(fills: list[dict], charges: str) -> dict:
     """reconstruct per MIS session (CNC/NRML: one carried partition); residuals flagged."""
     parts: dict[str, list] = defaultdict(list)
@@ -407,7 +485,7 @@ def _partitioned(fills: list[dict], charges: str) -> dict:
         if charges == "flattrade_schedule":
             from services.discretionary_charges import allocate_charges  # lazy: imports DB modules
 
-            allocate_charges(r, {f["id"]: f for f in fs})
+            allocate_charges(r, {f["id"]: f for f in fs}, schedule_lookup=estimate_schedule)
         base = len(res["trades"])
         for t in r["trades"]:
             t["partition"] = part
@@ -432,13 +510,17 @@ def _partitioned(fills: list[dict], charges: str) -> dict:
         t["exec_ids"] = sorted(refs[i])
     if charges == "flattrade_schedule":
         for t in res["trades"]:
-            known = t.get("charges") is not None
+            entry = schedule_in_force(t["trade_date"]) if t.get("charges") is not None else None
             t.update(
-                charges_basis="estimated" if known else "unknown",
-                charges_source="schedule:flattrade@2026-10-01" if known else "none",
-                net=t["net_pnl"] if known else None,
+                charges_basis="estimated" if entry else "unknown",
+                charges_source=f"schedule:{entry['id']}" if entry else "none",
+                charges_schedule=entry["id"] if entry else None,
+                charges_effective_from=entry["effective_from"] if entry else None,
+                net=t["net_pnl"] if entry else None,
                 charges_note=SCHEDULE_NOTE,
             )
+            if not entry:
+                t["charges"] = None
     else:
         legs = defaultdict(list)
         for lk in res["links"]:
@@ -1351,28 +1433,19 @@ def _page_signature(path: str) -> tuple:
         ).fetchone()
 
 
-def page_derivation(path: str | None = None) -> dict:
-    """Paper derivation for the pages, cached until the fills change (or 5 minutes). Read-only."""
+def page_derivation(path: str | None = None, charges: str = "sandbox_recorded") -> dict:
+    """Paper derivation for the pages, one per charges view, cached until the fills change (or
+    5 minutes). Read-only."""
     path = path or db_path("SANDBOX_DATABASE_URL", "sqlite:///db/sandbox.db")
     sig = (path, _page_signature(path))
     now = time.monotonic()
     with _page_lock:
-        c = _page_cache.get("v")
+        c = _page_cache.get(charges)
         if c and c["sig"] == sig and now - c["at"] < _PAGE_CACHE_TTL_S:
             return c["d"]
-        d = derive(load_paper(path))
-        _page_cache["v"] = {"sig": sig, "at": now, "d": d}
+        d = derive(load_paper(path), charges)
+        _page_cache[charges] = {"sig": sig, "at": now, "d": d}
         return d
-
-
-def _session_broker() -> str:
-    """The logged-in broker, as the old book stamps it on paper rows (cost estimates only)."""
-    try:
-        from flask import has_request_context, session
-
-        return (session.get("broker") or "unknown") if has_request_context() else "unknown"
-    except Exception:
-        return "unknown"
 
 
 def _iso(v) -> str | None:
@@ -1383,42 +1456,77 @@ def session_date_of(ts: datetime) -> str:
     return session_date(ts).isoformat()
 
 
-def page_closed_trades(path: str | None = None) -> list[dict]:
+def _leg_key(t: dict) -> tuple:
+    """One leg's identity, the same in every charges view of one set of fills."""
+    return (t["account"], t["closing_fill"], t.get("position_seq"), t["closed_quantity"])
+
+
+def page_rows(d: dict, estimated: dict | None = None) -> list[dict]:
     """Fill-derived paper legs in the shape of strategy_book_db.get_closed_trades (oldest first),
-    plus source/exit_reason/integrity keys. Test sessions are excluded as in evaluation. A read
-    failure degrades to an empty history, as get_closed_trades does; data_quality reports it."""
+    plus source/exit_reason/integrity keys. Test sessions are excluded as in evaluation.
+
+    The broker is the fills' own (``sandbox``), never the logged-in one, so the same fills give
+    the same rows in every session. ``charges`` is the recorded debit (None when unknown, D2).
+    ``estimated_charges``, ``estimated_charges_source`` and ``estimated_charges_effective_from``
+    come from ``estimated`` (the ``flattrade_schedule`` derivation of the same fills): a separate,
+    labelled scenario, never mixed into ``charges``.
+    ``session_executions_complete`` and ``session_attribution_basis`` are the strategy-session's
+    reliability labels, which the verdict reads to leave incomplete and policy-allocated sessions
+    out (money totals keep them)."""
+    rel = {(r["strategy"], r["session"]): r for r in d["reliability"]}
+    est = {_leg_key(t): t for t in (estimated or {}).get("strategy", {}).get("trades", ())}
+    rows = []
+    for t in d["strategy"]["trades"]:
+        if t["trade_date"] < EVALUATION_START or t["strategy"] in TEST_STRATEGIES:
+            continue
+        r = rel.get((t["strategy"], t["trade_date"]), {})
+        e = est.get(_leg_key(t), {})
+        rows.append(
+            {
+                "strategy": t["strategy"],
+                "symbol": t["symbol"],
+                "exchange": t["exchange"],
+                "product": t["product"],
+                "mode": "analyze",
+                "direction": t["direction"],
+                "broker": t["broker"],
+                "closed_quantity": float(t["closed_quantity"]),
+                "entry_price": float(t["entry_price"]),
+                "exit_price": float(t["exit_price"]),
+                "realized_pnl": float(t["realized_pnl"]),
+                "trade_date": t["trade_date"],
+                "closed_at": _iso(t["closed_at"]),
+                "opened_at": _iso(t["opened_at"]),
+                "source": "fill-derived",
+                "charges": t.get("charges"),
+                "charges_source": t.get("charges_source"),
+                "estimated_charges": e.get("charges"),
+                "estimated_charges_source": e.get("charges_source"),
+                "estimated_charges_effective_from": e.get("charges_effective_from"),
+                "exit_reason": t["exit_reason"],
+                "integrity": list(t.get("integrity", ())),
+                "session_executions_complete": r.get("executions_complete"),
+                "session_attribution_basis": r.get("attribution_basis"),
+            }
+        )
+    return sorted(rows, key=lambda r: (r["trade_date"], r["closed_at"] or ""))
+
+
+def page_closed_trades(path: str | None = None) -> list[dict]:
+    """The page rows (see page_rows) from the cached derivations. A read failure degrades to an
+    empty history, as get_closed_trades does; data_quality reports it. When only the estimated
+    view fails, the rows keep their recorded charges and carry no estimate."""
     try:
         d = page_derivation(path)
     except Exception:
         logger.exception("Fill-derived closed trades unavailable")
         return []
-    broker = _session_broker()
-    rows = [
-        {
-            "strategy": t["strategy"],
-            "symbol": t["symbol"],
-            "exchange": t["exchange"],
-            "product": t["product"],
-            "mode": "analyze",
-            "direction": t["direction"],
-            "broker": broker,
-            "closed_quantity": float(t["closed_quantity"]),
-            "entry_price": float(t["entry_price"]),
-            "exit_price": float(t["exit_price"]),
-            "realized_pnl": float(t["realized_pnl"]),
-            "trade_date": t["trade_date"],
-            "closed_at": _iso(t["closed_at"]),
-            "opened_at": _iso(t["opened_at"]),
-            "source": "fill-derived",
-            "charges": t.get("charges"),
-            "charges_source": t.get("charges_source"),
-            "exit_reason": t["exit_reason"],
-            "integrity": list(t.get("integrity", ())),
-        }
-        for t in d["strategy"]["trades"]
-        if t["trade_date"] >= EVALUATION_START and t["strategy"] not in TEST_STRATEGIES
-    ]
-    return sorted(rows, key=lambda r: (r["trade_date"], r["closed_at"] or ""))
+    try:
+        estimated = page_derivation(path, "flattrade_schedule")
+    except Exception:
+        logger.exception("Estimated charges for the fill-derived closed trades unavailable")
+        estimated = None
+    return page_rows(d, estimated)
 
 
 def page_legs(session: str, path: str | None = None) -> list[dict]:

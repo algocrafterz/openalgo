@@ -24,6 +24,7 @@ from sqlalchemy import text
 from database.engine_factory import create_db_engine
 from portfolio.broker_fees import attention_for, fees_for
 from portfolio.costs import india_delivery, india_intraday
+from services.fill_accounting import SCHEDULE_NOTE
 from utils.logging import get_logger
 from utils.thread_safe_cache import LockedTTLCache
 
@@ -105,6 +106,51 @@ def _recorded_cost(trade: dict) -> float | None:
     """The recorded charge of a fill-derived leg; None when a fill's charge is unknown (never 0)."""
     charges = trade.get("charges")
     return None if charges is None else float(charges)
+
+
+# The basis of one leg's charge. Every leg is exactly one of these, and bases are never mixed
+# within one leg: a leg whose recorded charge is unknown is never priced from a schedule here.
+CHARGE_RECORDED = "recorded"
+CHARGE_ESTIMATED = "estimated"
+CHARGE_UNKNOWN = "unknown"
+# The "Charges by broker" group for fill-derived Sandbox legs.
+SANDBOX_GROUP = "sandbox"
+
+
+def _fill_derived(trade: dict) -> bool:
+    return trade.get("source") == "fill-derived" or "charges_source" in trade
+
+
+def charge_kind(trade: dict) -> str:
+    """recorded: a fill-derived leg with the Sandbox's recorded debit (D3). estimated: a
+    strategy-book or live row (priced from its own broker's schedule), or a fill-derived leg of the
+    dated schedule view. unknown: a fill-derived leg with no recorded charge (D2: never 0, never
+    estimated in the default view)."""
+    if not _fill_derived(trade):
+        return CHARGE_ESTIMATED
+    if trade.get("charges") is None:
+        return CHARGE_UNKNOWN
+    source = str(trade.get("charges_source") or "")
+    if source == "sandbox_recorded":
+        return CHARGE_RECORDED
+    return CHARGE_ESTIMATED if source.startswith("schedule:") else CHARGE_UNKNOWN
+
+
+def trade_costs(trades: list[dict]) -> list[float | None]:
+    """The charge of each leg on its own basis (see charge_kind), in input order.
+
+    A fill-derived leg carries its own charge (recorded, or the dated schedule view's estimate)
+    or None when unknown. Only strategy-book and live rows go through estimate_trade_costs, which
+    prices them from the broker stamped on each row when it was written.
+    """
+    book = [i for i, t in enumerate(trades) if not _fill_derived(t)]
+    estimated = estimate_trade_costs([trades[i] for i in book])
+    costs: list[float | None] = [
+        None if charge_kind(t) == CHARGE_UNKNOWN else _recorded_cost(t) for t in trades
+    ]
+    for i, cost in zip(book, estimated, strict=True):
+        costs[i] = cost
+    return costs
 
 
 def estimate_trade_costs(trades: list[dict]) -> list[float | None]:
@@ -311,11 +357,12 @@ def enrich_trades(
     added (each None when it cannot be determined).
 
     `r_multiple` is gross (before charges); `net_r_multiple` is the same risk after the
-    estimated charges (None when either the R or the cost is unknown). A trade with no R
-    carries `r_exclusion` (why) and a trade with unreliable timestamps carries `data_flag`.
+    charges (None when either the R or the cost is unknown). A trade with no R carries
+    `r_exclusion` (why) and a trade with unreliable timestamps carries `data_flag`.
+    `cost_basis` says where `cost` came from: recorded, estimated or unknown (see charge_kind).
     """
     index = _load_signal_stops(start_date, end_date, db_path)
-    costs = estimate_trade_costs(trades)
+    costs = trade_costs(trades)
     enriched = []
     for trade, cost in zip(trades, costs, strict=True):
         stop = _match_stop(trade, index) if index else None
@@ -339,6 +386,7 @@ def enrich_trades(
             {
                 **trade,
                 "cost": cost,
+                "cost_basis": charge_kind(trade),
                 "risk_amount": risk_amount,
                 "r_multiple": r_multiple,
                 "net_r_multiple": net_r_multiple,
@@ -360,25 +408,31 @@ def _by_broker(trades: list[dict], costs: list[float | None]) -> list[dict]:
     """Charges isolated per broker, so a change of broker never blends two fee schedules.
 
     A trade with no recorded broker (or one this system has no published fees for) is priced on
-    the assumed default schedule and reported under "default" with `assumed` true.
+    the assumed default schedule and reported under "default" with `assumed` true. Fill-derived
+    Sandbox legs are not priced from any broker's fees: they form one "sandbox" group whatever
+    broker is logged in.
     """
     groups: dict[str, list[tuple[dict, float | None]]] = {}
     for trade, cost in zip(trades, costs, strict=True):
-        groups.setdefault(fees_for(trade.get("broker")).key, []).append((trade, cost))
+        key = SANDBOX_GROUP if _fill_derived(trade) else fees_for(trade.get("broker")).key
+        groups.setdefault(key, []).append((trade, cost))
     out = []
     for key, rows in sorted(groups.items()):
-        fees = fees_for(key)
+        sandbox = key == SANDBOX_GROUP
+        fees = None if sandbox else fees_for(key)
         gross = sum(float(t["realized_pnl"]) for t, _ in rows)
         all_costed = all(c is not None for _, c in rows)
         est = round(sum(c for _, c in rows), 2) if all_costed else None
         out.append(
             {
                 "broker": key,
-                "label": fees.label,
-                "assumed": fees.assumed,
-                "source": fees.source,
+                "label": "Sandbox" if fees is None else fees.label,
+                "assumed": False if fees is None else fees.assumed,
+                "source": "" if fees is None else fees.source,
                 # why these charges need a look (assumed rates, or fees read long ago), else None
-                "attention": attention_for(key if not fees.assumed else trades_broker(rows)),
+                "attention": None
+                if fees is None
+                else attention_for(key if not fees.assumed else trades_broker(rows)),
                 "trades": len(rows),
                 "gross": round(gross, 2),
                 "est_costs": est,
@@ -392,23 +446,33 @@ def _by_broker(trades: list[dict], costs: list[float | None]) -> list[dict]:
 
 
 def charges_basis(trades: list[dict]) -> dict:
-    """Where the charges of these closed-trade legs come from.
+    """Where the charges of these closed-trade legs come from, with a count per basis.
 
-    A leg whose charge was recorded by the Sandbox engine counts as recorded; any other leg is
-    priced from the fee schedule. `charges_basis` is "recorded" when every leg is recorded,
-    "estimated" when none is, "mixed" otherwise (and "estimated" for an empty list).
+    Each leg is recorded, estimated or unknown (charge_kind). `charges_basis` is "recorded" or
+    "estimated" when every leg has that basis, "unknown" when no leg has a known charge,
+    "partial" when some legs are known and some unknown (net is then withheld), "mixed" when
+    recorded and estimated legs meet with none unknown, and "estimated" for an empty list.
     """
-    total = len(trades)
-    recorded = sum(1 for t in trades if _has_recorded_charges(t))
-    if total == 0 or recorded == 0:
+    kinds = [charge_kind(t) for t in trades]
+    total = len(kinds)
+    recorded = kinds.count(CHARGE_RECORDED)
+    estimated = kinds.count(CHARGE_ESTIMATED)
+    unknown = kinds.count(CHARGE_UNKNOWN)
+    if total == 0 or estimated == total:
         basis = "estimated"
     elif recorded == total:
         basis = "recorded"
+    elif unknown == total:
+        basis = "unknown"
+    elif unknown:
+        basis = "partial"
     else:
         basis = "mixed"
     return {
         "charges_basis": basis,
         "charges_recorded_legs": recorded,
+        "charges_estimated_legs": estimated,
+        "charges_unknown_legs": unknown,
         "charges_total_legs": total,
     }
 
@@ -467,13 +531,55 @@ def _charge_metrics(trades: list[dict], costs: list[float | None]) -> dict:
         else None,
         "by_broker": _by_broker(trades, costs),
         # True when any trade was priced on a stand-in schedule rather than its broker's own
-        "fee_basis_assumed": any(fees_for(t.get("broker")).assumed for t in trades),
+        "fee_basis_assumed": any(
+            fees_for(t.get("broker")).assumed for t in trades if not _fill_derived(t)
+        ),
     }
 
 
 def summarize_costs(trades: list[dict]) -> dict:
     """Charge metrics for raw closed trades, without the signal-DB R lookup (comparison rows)."""
-    return _charge_metrics(trades, estimate_trade_costs(trades))
+    return _charge_metrics(trades, trade_costs(trades))
+
+
+ESTIMATE_LABEL = "Estimated charges (Flattrade schedule, unconfirmed)"
+
+
+def estimated_scenario(trades: list[dict]) -> dict | None:
+    """The estimated-charge scenario for fill-derived legs, kept apart from recorded charges.
+
+    Every leg is priced from the dated schedule (`estimated_charges` on each page row); recorded
+    charges are not mixed in. `charges` and `net` are None unless every leg was priced, and the
+    counts say how many were. None when no leg is fill-derived: strategy-book and live rows are
+    already on an estimated basis.
+    """
+    legs = [t for t in trades if t.get("source") == "fill-derived"]
+    if not legs:
+        return None
+    priced = [t for t in legs if t.get("estimated_charges") is not None]
+    gross = sum(float(t["realized_pnl"]) for t in legs)
+    all_priced = len(priced) == len(legs)
+    charges = round(sum(float(t["estimated_charges"]) for t in priced), 2)
+    schedules: dict[tuple, int] = {}
+    for t in priced:
+        key = (t.get("estimated_charges_source"), t.get("estimated_charges_effective_from"))
+        schedules[key] = schedules.get(key, 0) + 1
+    return {
+        "basis": "estimated",
+        "confirmed": False,
+        "label": ESTIMATE_LABEL,
+        "note": SCHEDULE_NOTE,
+        "legs": len(legs),
+        "priced_legs": len(priced),
+        "unpriced_legs": len(legs) - len(priced),
+        "gross": round(gross, 2),
+        "charges": charges if all_priced else None,
+        "net": round(gross - charges, 2) if all_priced else None,
+        "schedules": [
+            {"source": source, "effective_from": since, "legs": n}
+            for (source, since), n in sorted(schedules.items(), key=lambda kv: str(kv[0]))
+        ],
+    }
 
 
 def _slippage_metrics(enriched: list[dict]) -> dict:

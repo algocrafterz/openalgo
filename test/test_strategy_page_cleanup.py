@@ -49,6 +49,8 @@ class TestChargesBasis:
         assert charges_basis(legs) == {
             "charges_basis": "recorded",
             "charges_recorded_legs": 2,
+            "charges_estimated_legs": 0,
+            "charges_unknown_legs": 0,
             "charges_total_legs": 2,
         }
 
@@ -60,6 +62,8 @@ class TestChargesBasis:
         assert out == {
             "charges_basis": "mixed",
             "charges_recorded_legs": 1,
+            "charges_estimated_legs": 2,
+            "charges_unknown_legs": 0,
             "charges_total_legs": 3,
         }
 
@@ -75,31 +79,33 @@ class TestChargesBasis:
 
 
 class TestVerdict:
+    # Owner decision O2/O3: Positive and Negative need the matching supported edge result.
     def test_no_known_charge_is_not_assessed(self):
-        assert strategy_verdict([], 3)["state"] == "not_assessed"
+        assert strategy_verdict([], 3, None)["state"] == "not_assessed"
 
     def test_small_sample_is_preliminary_even_when_profitable(self):
-        v = strategy_verdict(_rows(MIN_TRADES - 1), MIN_TRADES - 1)
+        v = strategy_verdict(_rows(MIN_TRADES - 1), MIN_TRADES - 1, "positive_supported")
         assert v["state"] == "preliminary" and v["label"] == "Preliminary"
 
     def test_few_sessions_is_preliminary(self):
-        v = strategy_verdict(_rows(MIN_TRADES + 10, sessions=MIN_SESSIONS - 1), MIN_TRADES + 10)
+        rows = _rows(MIN_TRADES + 10, sessions=MIN_SESSIONS - 1)
+        v = strategy_verdict(rows, MIN_TRADES + 10, "positive_supported")
         assert v["state"] == "preliminary"
 
     def test_enough_sample_positive_and_negative(self):
-        pos = strategy_verdict(_rows(40, net=5.0, sessions=12), 40)
+        pos = strategy_verdict(_rows(40, net=5.0, sessions=12), 40, "positive_supported")
         assert pos["state"] == "positive" and pos["trades"] == 40 and pos["sessions"] == 12
-        neg = strategy_verdict(_rows(40, net=-5.0, sessions=12), 40)
+        neg = strategy_verdict(_rows(40, net=-5.0, sessions=12), 40, "negative")
         assert neg["state"] == "negative"
 
     def test_zero_expectancy_is_no_clear_edge(self):
         rows = _rows(40, net=5.0, sessions=12)
         for r in rows[::2]:
             r["net"] = -5.0
-        assert strategy_verdict(rows, 40)["state"] == "no_clear_edge"
+        assert strategy_verdict(rows, 40, "inconclusive")["state"] == "no_clear_edge"
 
     def test_sample_shows_how_many_trades_were_left_out(self):
-        v = strategy_verdict(_rows(5), 9)
+        v = strategy_verdict(_rows(5), 9, None)
         assert v["trades"] == 5 and v["trades_total"] == 9
 
 

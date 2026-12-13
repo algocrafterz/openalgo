@@ -8,7 +8,13 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { type ChargesBasisFields, chargesLabel, netLabel, pnlClass } from '@/lib/strategyPnlView'
+import {
+  basisFromCounts,
+  type ChargesBasisFields,
+  chargesLabel,
+  netLabel,
+  pnlClass,
+} from '@/lib/strategyPnlView'
 import { cn } from '@/lib/utils'
 
 const dash = '—'
@@ -28,11 +34,11 @@ export const COMPARISON_COLUMNS = [
 
 /** One basis for the whole table: the shared one, or a mix with the leg counts. */
 export function tableBasis(rows: StrategyComparisonRow[]): ChargesBasisFields {
-  const recorded = rows.reduce((n, r) => n + (r.charges_recorded_legs ?? 0), 0)
-  const total = rows.reduce((n, r) => n + (r.charges_total_legs ?? 0), 0)
-  const basis =
-    total === 0 || recorded === 0 ? 'estimated' : recorded === total ? 'recorded' : 'mixed'
-  return { charges_basis: basis, charges_recorded_legs: recorded, charges_total_legs: total }
+  const sum = (pick: (r: StrategyComparisonRow) => number | undefined) =>
+    rows.reduce((n, r) => n + (pick(r) ?? 0), 0)
+  const recorded = sum((r) => r.charges_recorded_legs)
+  const unknown = sum((r) => r.charges_unknown_legs)
+  return basisFromCounts(recorded, sum((r) => r.charges_total_legs) - recorded - unknown, unknown)
 }
 
 export function StrategyComparisonTable({

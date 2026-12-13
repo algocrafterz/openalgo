@@ -10,6 +10,10 @@ the fill-derived numbers of ``services.fill_accounting``. Every difference is cl
   session end, a policy-allocated close and unknown charges are named in ``notes``.
 * unexplained: any part with no named cause, or parts that do not sum to the difference.
 
+``fills`` in the report gives the fill-derived gross, charges and net for the same filter,
+computed by the same functions as the strategy pages (``fill_accounting.page_rows`` then
+``strategy_trade_enrichment.summarize_costs``), so the report and the pages agree to the paisa.
+
 Nothing is written to the accounting databases. The result file goes to
 ``reports/fill-accounting-diff/<date>-<mode>.json``.
 
@@ -113,7 +117,41 @@ def build_report(
         "old_gross": round(sum(r["old_gross"] for r in comparison), 2),
         "new_gross": round(sum(r["new_gross"] for r in comparison), 2),
     }
-    return {"summary": summary, "gate": gate(summary), "differences": entries}
+    return {
+        "summary": summary,
+        "gate": gate(summary),
+        "fills": fill_totals(d, keep),
+        "differences": entries,
+    }
+
+
+def fill_totals(d: dict, keep) -> dict:
+    """Fill-derived gross, charges and net of the strategy legs `keep` selects (by session and
+    strategy), on the same rows and functions as the strategy pages. Charges and net are None
+    unless every leg has a known charge; the basis counts say why."""
+    from services.strategy_trade_enrichment import summarize_costs  # lazy: imports DB modules
+
+    rows = [
+        r for r in fa.page_rows(d) if keep({"session": r["trade_date"], "strategy": r["strategy"]})
+    ]
+    costs = summarize_costs(rows)
+    open_positions = [
+        p
+        for p in d["strategy"]["residuals"]
+        if keep({"session": p["partition"], "strategy": p["account"].split("|", 1)[1]})
+    ]
+    return {
+        "legs": len(rows),
+        "quantity": sum(r["closed_quantity"] for r in rows),
+        "gross": round(sum(r["realized_pnl"] for r in rows), 2),
+        "charges": costs["est_costs"],
+        "net": costs["net_after_costs"],
+        "charges_basis": costs["charges_basis"],
+        "charges_recorded_legs": costs["charges_recorded_legs"],
+        "charges_estimated_legs": costs["charges_estimated_legs"],
+        "charges_unknown_legs": costs["charges_unknown_legs"],
+        "open_positions": len(open_positions),
+    }
 
 
 def gate(summary: dict) -> dict:
@@ -177,9 +215,13 @@ def main(argv=None) -> int:
         )
         return 2
     s = report["summary"]
+    f = report["fills"]
     sys.stdout.write(
         f"fill-accounting-diff {args.mode}: {s['strategy_sessions']} strategy-sessions, "
         f"{s['differing']} differ, {s['explained']} explained, {s['unexplained']} unexplained\n"
+        f"fills ({args.charges}): {f['legs']} legs, gross {f['gross']}, charges {f['charges']}, "
+        f"net {f['net']} (charges {f['charges_basis']}: {f['charges_recorded_legs']} recorded, "
+        f"{f['charges_estimated_legs']} estimated, {f['charges_unknown_legs']} unknown)\n"
         f"result file: {path}\n{report['gate']['line']}\n"
     )
     if s["unexplained"]:

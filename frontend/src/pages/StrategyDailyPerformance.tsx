@@ -76,6 +76,7 @@ import {
   type ChargesBasisFields,
   chargesLabel,
   fmtDate,
+  knownChargesWord,
   pnlClass,
   rExcludedText,
   slippageHint,
@@ -856,7 +857,7 @@ export default function StrategyDailyPerformance() {
                   hint={
                     daily.sharpe_ratio == null
                       ? 'not enough sessions'
-                      : `after charges, daily, ${daily.ratio_trades ?? 0} of ${daily.ratio_trades_total ?? 0} trades with known charges`
+                      : `after charges, daily, ${daily.ratio_trades ?? 0} of ${daily.ratio_trades_total ?? 0} trades with ${knownChargesWord(daily)} charges`
                   }
                 />
                 <MetricCard
@@ -865,7 +866,7 @@ export default function StrategyDailyPerformance() {
                   hint={
                     daily.sortino_ratio == null
                       ? 'not enough sessions'
-                      : `after charges, daily, ${daily.ratio_trades ?? 0} of ${daily.ratio_trades_total ?? 0} trades with known charges`
+                      : `after charges, daily, ${daily.ratio_trades ?? 0} of ${daily.ratio_trades_total ?? 0} trades with ${knownChargesWord(daily)} charges`
                   }
                 />
                 <MetricCard

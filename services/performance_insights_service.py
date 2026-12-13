@@ -6,8 +6,10 @@ trade dicts into the plain rows those functions take and puts the results togeth
 
 Every figure here is net of charges over the trades whose charge is known. A trade with an
 unknown charge has no net result and is left out (`cost_coverage` says how many), never
-counted as zero cost. Percent-of-capital fields remain in the response for the reports but
-the pages no longer show them: no capital allocation is stored.
+counted as zero cost. The verdict judges `performance_verdict.assessable` trades only (it also
+leaves out incomplete and policy-allocated strategy-sessions), with the edge check run by the
+caller on exactly those trades. Percent-of-capital fields remain in the response for the reports
+but the pages no longer show them: no capital allocation is stored.
 """
 
 from __future__ import annotations
@@ -15,7 +17,7 @@ from __future__ import annotations
 import numpy as np
 
 from services import performance_stats as ps
-from services.performance_verdict import strategy_verdict
+from services.performance_verdict import assessable, strategy_verdict
 from services.strategy_metrics_service import REFERENCE_CAPITAL_PER_STRATEGY
 
 
@@ -61,9 +63,12 @@ def _core(
     edge: dict | None = None,
     mode: str | None = None,
     total_trades: int | None = None,
+    assessed: tuple[list[dict], dict] | None = None,
 ) -> dict:
     """Concentration, net drawdown, streaks, the grade and the validation status for one set
-    of trades. `edge` is the edge-check result for the same trades (the caller already has it)."""
+    of trades. `assessed` is `assessable()` of the same trades: the verdict judges its rows, and
+    `edge` is the edge-check result the caller ran on exactly those rows."""
+    verdict_rows, excluded = assessed if assessed is not None else (enriched, None)
     base = float(REFERENCE_CAPITAL_PER_STRATEGY * max(1, strategies))
     values = _session_values(rows, sessions)
     ordered = [r["net"] for r in ps.ordered_trades(rows)]
@@ -106,7 +111,12 @@ def _core(
     )
     return {
         "_rolling_combined": rolling,
-        "verdict": strategy_verdict(rows, total_trades or len(rows)),
+        "verdict": strategy_verdict(
+            trade_rows(verdict_rows),
+            total_trades or len(rows),
+            edge["edge_verdict"] if edge else None,
+            excluded,
+        ),
         "validation": validation,
         "concentration": conc,
         "drawdown": drawdown,
@@ -142,7 +152,18 @@ def build_insights(
     known = costed(enriched)
     rows = trade_rows(known)
     names = sorted({r["strategy"] for r in rows})
-    out = _core(rows, known, sessions, len(names), sharpe, sortino, edge, mode, len(enriched))
+    out = _core(
+        rows,
+        known,
+        sessions,
+        len(names),
+        sharpe,
+        sortino,
+        edge,
+        mode,
+        len(enriched),
+        assessable(enriched),
+    )
     out["cost_coverage"] = {"costed": len(known), "total": len(enriched)}
     rolling_combined = out.pop("_rolling_combined")
     out.update(
@@ -184,7 +205,16 @@ def comparison_extras(
         rows = trade_rows(known_items)
         sharpe, sortino = ratios.get(name, (None, None))
         core = _core(
-            rows, known_items, sessions, 1, sharpe, sortino, edges.get(name), mode, len(items)
+            rows,
+            known_items,
+            sessions,
+            1,
+            sharpe,
+            sortino,
+            edges.get(name),
+            mode,
+            len(items),
+            assessable(items),
         )
         r_values = [r["net_r"] for r in rows if r["net_r"] is not None]
         per_strategy[name] = {
@@ -220,6 +250,7 @@ def comparison_extras(
             edges.get("__portfolio__"),
             mode,
             len(all_enriched),
+            assessable(all_enriched),
         )
         portfolio = {
             "net": core["drawdown"]["net"],

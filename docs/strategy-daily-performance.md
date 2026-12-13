@@ -401,12 +401,47 @@ comparison rows add `avg_hold_min` and `median_hold_min`. MAE/MFE use the
 trade's own `opened_at` and fall back to the signal match only when it is
 missing.
 
-**Edge check.** Per-trade net P&L (realized minus estimated charges, unknown
-charges counted as 0) gives `net_expectancy`, `expectancy_ci95`, `t_stat`.
+**Charges basis (fill-derived Sandbox pages).** Each closed leg is exactly one of
+three: **recorded** (the Sandbox's own debit, `charges_source` `sandbox_recorded`,
+shown as "Charges (recorded)"), **estimated** (strategy-book and live rows, priced
+from the broker stamped on the row when it was written) or **unknown** (a Sandbox
+fill recorded 0 or nothing: never 0, never priced from a schedule). The login never
+changes a charge: Sandbox legs carry the fills' own broker (`sandbox`).
+`charges_basis` is `recorded`, `estimated`, `unknown`, `partial` (recorded and
+unknown; net withheld) or `mixed`, with `charges_recorded_legs`,
+`charges_estimated_legs`, `charges_unknown_legs` and `charges_total_legs`.
+`charges_estimate` is a separate scenario that prices Sandbox legs per order
+from the dated rate table `fill_accounting.CHARGE_SCHEDULES` (the entry in force on
+each fill's session date). The first entry, `flattrade@2026-10-01`, applies from
+2026-10-01, the date its rates were recorded; legs before it are not estimated
+(`unpriced_legs`, and no scenario total), never backdated. It is labelled
+"Estimated charges (Flattrade schedule,
+unconfirmed)". It is never mixed into recorded charges, net or the verdict. A rate
+change is a new entry with a later `effective_from`; an existing entry is never
+edited, so earlier sessions keep their charges. Each page row carries
+`estimated_charges`, `estimated_charges_source` and
+`estimated_charges_effective_from` for checking one leg. The CLI
+`python -m services.fill_accounting_diff` reports the same `fills` totals (gross,
+charges, net, legs, quantity, open positions) from the same functions.
+
+**Verdict.** One verdict per strategy (`services/performance_verdict.py`), on the
+trades it can judge: a known charge, in a strategy-session that is neither
+incomplete (`executions_complete` false) nor policy-allocated (D8). Money totals
+keep every leg; `verdict.excluded` and `edge_excluded` give the counts left out.
+Each left-out trade is counted once, under its first reason: incomplete session,
+then policy-allocated session, then unknown charge. Under 30 assessed trades or 10
+traded sessions of those trades it is Preliminary. Otherwise it is Positive
+only when `edge_verdict` is `positive_supported`, Negative only when it is
+`negative`, and No clear edge in every other case. The edge check runs on exactly
+the verdict's trades.
+
+**Edge check.** Per-trade net P&L (realized minus charges, over the verdict's
+trades: unknown charges are left out, never counted as 0) gives
+`net_expectancy`, `expectancy_ci95`, `t_stat`.
 Because trades on one day share that day's market, the same net P&L summed
 per trading day gives `day_t_stat` over `edge_days`. `edge_verdict` follows the rules in "Statistics methodology" below, which
-replace the original t-stat-only rules. It is a screening statistic, not an
-acceptance gate.
+replace the original t-stat-only rules. It is the only input that can make the
+verdict Positive or Negative (see Verdict above).
 
 **P&L page session view.** `/strategy-pnl` always shows the current session,
 or the last traded session when nothing has traded today: the same summary

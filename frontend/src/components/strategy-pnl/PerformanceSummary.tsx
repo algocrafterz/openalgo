@@ -2,7 +2,14 @@ import type { StrategyDailyPerformance } from '@/api/strategyPnl'
 import { MetricCard } from '@/components/strategy-pnl/MetricCard'
 import { VerdictBadge, verdictRule } from '@/components/strategy-pnl/VerdictBadge'
 import { Card, CardContent } from '@/components/ui/card'
-import { chargesHint, chargesLabel, fmtR, netLabel, rCoverage } from '@/lib/strategyPnlView'
+import {
+  chargesHint,
+  chargesLabel,
+  fmtR,
+  knownChargesWord,
+  netLabel,
+  rCoverage,
+} from '@/lib/strategyPnlView'
 
 type Money = (value: number) => string
 
@@ -59,7 +66,7 @@ export function ProfitabilitySection({
           hint={
             daily.expectancy == null
               ? (daily.expectancy_unavailable_reason ?? undefined)
-              : `${daily.expectancy_trades ?? 0} of ${daily.expectancy_trades_total ?? 0} trades with known charges`
+              : `${daily.expectancy_trades ?? 0} of ${daily.expectancy_trades_total ?? 0} trades with ${knownChargesWord(daily)} charges`
           }
         />
         <MetricCard
@@ -113,7 +120,7 @@ export function RiskSection({
           hint={
             daily.max_drawdown == null
               ? (daily.max_drawdown_unavailable_reason ?? undefined)
-              : `${daily.max_drawdown_trades ?? 0} of ${daily.max_drawdown_trades_total ?? 0} trades with known charges`
+              : `${daily.max_drawdown_trades ?? 0} of ${daily.max_drawdown_trades_total ?? 0} trades with ${knownChargesWord(daily)} charges`
           }
           negative={daily.max_drawdown != null}
         />
@@ -165,7 +172,7 @@ export function QualitySection({ daily }: { daily: StrategyDailyPerformance }) {
         <MetricCard
           label="Win rate (net)"
           value={daily.net_win_rate == null ? dash : `${daily.net_win_rate.toFixed(1)}%`}
-          hint={`${daily.net_trades ?? 0} of ${daily.trades_count ?? 0} trades with known charges`}
+          hint={`${daily.net_trades ?? 0} of ${daily.trades_count ?? 0} trades with ${knownChargesWord(daily)} charges`}
         />
         <MetricCard
           label="Expectancy (R, after charges)"

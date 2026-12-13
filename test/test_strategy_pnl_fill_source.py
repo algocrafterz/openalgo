@@ -454,12 +454,20 @@ def test_flag_on_daily_charges_are_the_recorded_debit_not_the_schedule_estimate(
     assert body["est_costs"] == pytest.approx(sum(page.values()), abs=0.011)
 
 
-def test_recorded_charge_unknown_is_none_never_estimated_or_zero():
-    from services.strategy_trade_enrichment import estimate_trade_costs
+def test_recorded_charge_unknown_is_none_never_estimated_or_zero(paper_db):
+    """The real unknown shape: fill_accounting emits charges=None with charges_source "none" for a
+    leg whose fills recorded 0 (D2). It was once built here as charges_source "sandbox_recorded",
+    which production never emits, so the schedule estimate on the real shape went untested."""
+    from services.strategy_trade_enrichment import charges_basis, enrich_trades
 
-    base = dict(BOOK_ROW, charges_source="sandbox_recorded")
-    costs = estimate_trade_costs([dict(base, charges=None), dict(base, charges=12.345)])
-    assert costs == [None, 12.345]
+    rows = fa.page_closed_trades(paper_db)
+    unknown = next(r for r in rows if r["trade_date"] == "2026-10-21")
+    recorded = next(r for r in rows if r["trade_date"] == "2026-12-09")
+    assert (unknown["charges"], unknown["charges_source"]) == (None, "none")
+    out = enrich_trades([unknown, recorded], "2026-10-21", "2026-12-09")
+    assert [t["cost"] for t in out] == [None, recorded["charges"]]
+    assert [t["cost_basis"] for t in out] == ["unknown", "recorded"]
+    assert charges_basis(out)["charges_unknown_legs"] == 1
 
 
 # ------------------------------------------------ the session patch must not leak

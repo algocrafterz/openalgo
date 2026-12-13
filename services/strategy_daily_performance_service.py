@@ -24,6 +24,7 @@ from services.performance_insights_service import (
     excursion_report,
 )
 from services.performance_stats import trading_sessions
+from services.performance_verdict import assessable
 from services.strategy_metrics_service import (
     LEDGER_RELIABLE_SINCE,
     REFERENCE_CAPITAL_PER_STRATEGY,
@@ -39,6 +40,7 @@ from services.strategy_trade_enrichment import (
     enrich_trades,
     entry_hour_breakdown,
     estimate_trade_costs,
+    estimated_scenario,
     hold_bucket_breakdown,
     hold_stats,
     hour_breakdown,
@@ -136,18 +138,21 @@ def _assumed_capital(capital: float | None, strategies: int) -> float:
 
 
 def _edge_from_costs(trades: list[dict], costs: list[float | None]) -> dict:
-    """Net-of-charges edge statistics over the trades whose charge is known.
+    """Net-of-charges edge statistics over the trades the verdict judges.
 
-    A trade with an unknown charge has no net result and is left out, never counted as zero.
+    Those are `performance_verdict.assessable` trades: a trade with an unknown charge has no net
+    result and is left out, never counted as zero, and so is every trade of an incomplete or
+    policy-allocated strategy-session. `edge_excluded` gives the counts.
     """
-    known = [(t, c) for t, c in zip(trades, costs, strict=True) if c is not None]
-    net = [float(t["realized_pnl"]) - float(c) for t, c in known]
+    kept, excluded = assessable([dict(t, cost=c) for t, c in zip(trades, costs, strict=True)])
+    net = [float(t["realized_pnl"]) - float(t["cost"]) for t in kept]
     result = edge_stats(
         net,
-        costed=len(known),
-        trade_dates=[t["trade_date"] for t, _ in known],
+        costed=len(kept),
+        trade_dates=[t["trade_date"] for t in kept],
     )
     result["edge_trades_total"] = len(trades)
+    result["edge_excluded"] = excluded
     return result
 
 
@@ -240,6 +245,7 @@ def get_daily_performance(
         response["data_quality"] = fill_accounting.data_quality(
             start_date, end_date, included or None
         )
+        response["charges_estimate"] = estimated_scenario(trades_in_range)
     return True, response, 200
 
 
@@ -388,6 +394,8 @@ def get_strategy_comparison(
                 "net_trades": costs["net_trades"],
                 "charges_basis": costs["charges_basis"],
                 "charges_recorded_legs": costs["charges_recorded_legs"],
+                "charges_estimated_legs": costs["charges_estimated_legs"],
+                "charges_unknown_legs": costs["charges_unknown_legs"],
                 "charges_total_legs": costs["charges_total_legs"],
                 "trades_count": m["trades_count"],
                 "win_rate": m["win_rate"],
@@ -405,6 +413,7 @@ def get_strategy_comparison(
                 "net_expectancy": edge["net_expectancy"],
                 "t_stat": edge["t_stat"],
                 "edge_verdict": edge["edge_verdict"],
+                "charges_estimate": estimated_scenario(trades_in_range),
             }
         )
 

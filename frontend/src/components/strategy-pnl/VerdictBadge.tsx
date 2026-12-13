@@ -1,5 +1,5 @@
 import type { StrategyVerdict, VerdictState } from '@/api/strategyPnl'
-import { sampleText } from '@/lib/strategyPnlView'
+import { exclusionText, sampleText } from '@/lib/strategyPnlView'
 import { cn } from '@/lib/utils'
 
 const STATE_CLASS: Record<VerdictState, string> = {
@@ -12,7 +12,9 @@ const STATE_CLASS: Record<VerdictState, string> = {
 
 /** The strategy's single verdict. The rule is in services/performance_verdict.py. */
 export function verdictRule(v: StrategyVerdict): string {
-  return `Based on net results after charges. Needs ${v.min_trades} trades over ${v.min_sessions} sessions before it says positive or negative; below that it stays Preliminary.`
+  const rule = `Based on net results after charges. Needs ${v.min_trades} assessed trades over ${v.min_sessions} sessions (after the trades left out below) before it says positive or negative; below that it stays Preliminary. Positive or negative only when the edge check supports it; otherwise No clear edge.`
+  const left = exclusionText(v.excluded)
+  return left ? `${rule} ${left}` : rule
 }
 
 /** The verdict word with its sample (trades and sessions) beside it. */

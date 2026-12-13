@@ -9,6 +9,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import {
+  basisFromCounts,
   type ChargesBasisFields,
   chargesLabel,
   fmtDate,
@@ -43,12 +44,14 @@ export function SessionTrades({
   excursionTotal: number
   formatCurrency: (value: number) => string
 }) {
-  const recorded = trades.filter((t) => t.charges_source === 'sandbox_recorded').length
-  const basis: ChargesBasisFields = {
-    charges_basis: recorded === 0 ? 'estimated' : recorded === trades.length ? 'recorded' : 'mixed',
-    charges_recorded_legs: recorded,
-    charges_total_legs: trades.length,
-  }
+  const count = (kind: string) => trades.filter((t) => t.cost_basis === kind).length
+  const recorded = count('recorded')
+  const unknown = count('unknown')
+  const basis: ChargesBasisFields = basisFromCounts(
+    recorded,
+    trades.length - recorded - unknown,
+    unknown
+  )
   const title =
     sessionDate === todayIst() ? "Today's Closed Trades" : `Closed Trades - ${fmtDate(sessionDate)}`
   return (

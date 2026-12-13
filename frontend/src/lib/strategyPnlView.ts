@@ -1,3 +1,5 @@
+import type { VerdictExclusions } from '@/api/strategyPnl'
+
 /** Today in IST as YYYY-MM-DD - the platform trades Indian markets only. */
 export function todayIst(): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date())
@@ -131,21 +133,51 @@ export function edgeVerdictText(verdict: string | undefined): string {
   }
 }
 
-/** Where the charges behind a figure come from, with how many legs were recorded. */
+/** Where the charges behind a figure come from, with how many legs have each basis. */
 export interface ChargesBasisFields {
-  charges_basis?: 'recorded' | 'estimated' | 'mixed'
+  charges_basis?: 'recorded' | 'estimated' | 'mixed' | 'partial' | 'unknown'
   charges_recorded_legs?: number
+  charges_estimated_legs?: number
+  charges_unknown_legs?: number
   charges_total_legs?: number
+}
+
+/** The basis of a set of legs from its counts, by the backend rule (charges_basis). */
+export function basisFromCounts(
+  recorded: number,
+  estimated: number,
+  unknown: number
+): ChargesBasisFields {
+  const total = recorded + estimated + unknown
+  const basis: ChargesBasisFields['charges_basis'] =
+    total === 0 || estimated === total
+      ? 'estimated'
+      : recorded === total
+        ? 'recorded'
+        : unknown === total
+          ? 'unknown'
+          : unknown > 0
+            ? 'partial'
+            : 'mixed'
+  return {
+    charges_basis: basis,
+    charges_recorded_legs: recorded,
+    charges_estimated_legs: estimated,
+    charges_unknown_legs: unknown,
+    charges_total_legs: total,
+  }
 }
 
 function mixedCounts(d: ChargesBasisFields): string {
   return `${d.charges_recorded_legs ?? 0} of ${d.charges_total_legs ?? 0} recorded`
 }
 
-/** Label for the charges figure: recorded, estimated, or a mix with the counts. */
+/** Label for the charges figure: recorded, estimated, not recorded, or a mix with the counts. */
 export function chargesLabel(d: ChargesBasisFields): string {
   if (d.charges_basis === 'recorded') return 'Charges (recorded)'
-  if (d.charges_basis === 'mixed') return `Charges (${mixedCounts(d)})`
+  if (d.charges_basis === 'mixed' || d.charges_basis === 'partial')
+    return `Charges (${mixedCounts(d)})`
+  if (d.charges_basis === 'unknown') return 'Charges (not recorded)'
   return 'Est. charges'
 }
 
@@ -153,14 +185,38 @@ export function chargesLabel(d: ChargesBasisFields): string {
 export function netLabel(d: ChargesBasisFields): string {
   if (d.charges_basis === 'recorded') return 'Net P&L (after recorded charges)'
   if (d.charges_basis === 'mixed') return `Net P&L (after charges, ${mixedCounts(d)})`
+  if (d.charges_basis === 'partial' || d.charges_basis === 'unknown')
+    return `Net P&L (after recorded charges, ${mixedCounts(d)})`
   return 'Net P&L (after est. charges)'
 }
 
-/** One line for a verdict's sample: "42 trades, 11 sessions". */
+/** "recorded" or "estimated": the kind of charge behind a "trades with ... charges" count. */
+export function knownChargesWord(d: ChargesBasisFields): string {
+  if (d.charges_basis === 'estimated') return 'estimated'
+  if (d.charges_basis === undefined || d.charges_basis === 'mixed') return 'known'
+  return 'recorded'
+}
+
+/** One line for a verdict's sample: "42 trades, 11 sessions", or "42 of 60 trades assessed". */
 export function sampleText(v: { trades: number; trades_total: number; sessions: number }): string {
   const trades =
     v.trades === v.trades_total
       ? `${v.trades} ${v.trades === 1 ? 'trade' : 'trades'}`
-      : `${v.trades} of ${v.trades_total} trades with known charges`
+      : `${v.trades} of ${v.trades_total} trades assessed`
   return `${trades}, ${v.sessions} ${v.sessions === 1 ? 'session' : 'sessions'}`
+}
+
+/** Why trades were left out of a verdict, in words; empty when none were. */
+export function exclusionText(e: VerdictExclusions | null | undefined): string {
+  if (!e) return ''
+  const parts = [
+    e.unknown_charge_trades ? `${e.unknown_charge_trades} with charges not recorded` : '',
+    e.incomplete_session_trades
+      ? `${e.incomplete_session_trades} in ${e.incomplete_sessions} incomplete sessions`
+      : '',
+    e.policy_allocated_session_trades
+      ? `${e.policy_allocated_session_trades} in ${e.policy_allocated_sessions} policy-allocated sessions`
+      : '',
+  ].filter(Boolean)
+  return parts.length ? `Left out: ${parts.join('; ')}.` : ''
 }

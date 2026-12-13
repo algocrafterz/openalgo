@@ -409,19 +409,31 @@ export type VerdictState =
   | 'negative'
   | 'no_clear_edge'
 
+/** What the verdict left out: unknown charges, and incomplete or policy-allocated sessions. */
+export interface VerdictExclusions {
+  unknown_charge_trades: number
+  incomplete_session_trades: number
+  policy_allocated_session_trades: number
+  incomplete_sessions: number
+  policy_allocated_sessions: number
+}
+
 export interface StrategyVerdict {
   state: VerdictState
   label: string
-  /** Trades with a known charge (the only ones with a net result). */
+  /** Trades the verdict judged (known charge, complete and not policy-allocated sessions). */
   trades: number
   trades_total: number
   sessions: number
   min_trades: number
   min_sessions: number
+  /** The edge check over the same trades; Positive and Negative need its support. */
+  edge_verdict?: EdgeVerdict | null
+  excluded?: VerdictExclusions | null
 }
 
-/** Where the charges behind a figure come from. */
-export type ChargesBasis = 'recorded' | 'estimated' | 'mixed'
+/** Where the charges behind a figure come from. partial: some legs recorded, some unknown. */
+export type ChargesBasis = 'recorded' | 'estimated' | 'mixed' | 'partial' | 'unknown'
 
 export interface StrategyDailyPerformance {
   status: 'success' | 'error'
@@ -477,9 +489,11 @@ export interface StrategyDailyPerformance {
   equity_curve?: EquityPoint[]
   est_costs?: number | null
   net_after_costs?: number | null
-  /** Recorded (Sandbox ledger), estimated (fee schedule) or mixed, with leg counts. */
+  /** Recorded (Sandbox ledger), estimated (fee schedule), unknown, or a mix, with leg counts. */
   charges_basis?: ChargesBasis
   charges_recorded_legs?: number
+  charges_estimated_legs?: number
+  charges_unknown_legs?: number
   charges_total_legs?: number
   gross_per_trade?: number | null
   /** Win rate over trades with a known charge (net), and how many that is. */
@@ -635,6 +649,8 @@ export interface PerformanceTrade {
   cost: number | null
   /** 'sandbox_recorded' when the charge was recorded by the Sandbox, else priced from a schedule. */
   charges_source?: string | null
+  /** Where `cost` came from; unknown means no recorded charge (never estimated, never 0). */
+  cost_basis?: 'recorded' | 'estimated' | 'unknown'
   r_multiple: number | null
   /** Rupees, positive; upper-bound estimate from 1-minute bars (single-day views only). */
   mfe?: number | null
@@ -665,6 +681,8 @@ export interface StrategyComparisonRow {
   net_trades?: number
   charges_basis?: ChargesBasis
   charges_recorded_legs?: number
+  charges_estimated_legs?: number
+  charges_unknown_legs?: number
   charges_total_legs?: number
   verdict?: StrategyVerdict
   sessions?: number
