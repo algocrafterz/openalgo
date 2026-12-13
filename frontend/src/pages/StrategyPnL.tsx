@@ -20,6 +20,7 @@ import {
   strategyPnlApi,
 } from '@/api/strategyPnl'
 import { DataHealthBanner } from '@/components/DataHealthBanner'
+import { DataQualityBanner } from '@/components/DataQualityBanner'
 import { StrategyModeBadge } from '@/components/StrategyModeBadge'
 import { HoldStatsRow } from '@/components/strategy-pnl/HoldStats'
 import { SessionSummary } from '@/components/strategy-pnl/SessionSummary'
@@ -481,6 +482,7 @@ export default function StrategyPnL() {
       </div>
 
       <DataHealthBanner health={data?.data_health} />
+      <DataQualityBanner quality={data?.data_quality} />
 
       {strategies.length > 0 && (
         <div className="flex items-start gap-2 rounded-lg border border-muted-foreground/20 bg-muted/40 p-3 text-sm text-muted-foreground">

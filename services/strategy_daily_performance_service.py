@@ -16,7 +16,8 @@ from typing import Any
 
 from database.market_calendar_db import is_market_holiday
 from database.settings_db import get_analyze_mode
-from database.strategy_book_db import get_closed_trades
+from database.strategy_book_db import get_closed_trades as _book_closed_trades
+from services import fill_accounting
 from services.performance_insights_service import (
     build_insights,
     comparison_extras,
@@ -56,6 +57,15 @@ logger = get_logger(__name__)
 EXPORT_EXCURSION_MAX_TRADES = 2000
 
 VALID_PERIODS = {"1d", "7d", "15d", "30d", "90d", "ytd", "all", "custom"}
+
+
+def get_closed_trades(mode: str | None = None, **filters) -> list[dict]:
+    """Closed trades for the strategy pages: the fill-derived paper ledger when
+    STRATEGY_PNL_FILL_ACCOUNTING is on and mode is analyze, else the strategy book (unchanged).
+    """
+    if not filters and fill_accounting.page_source_enabled(mode):
+        return fill_accounting.page_closed_trades()
+    return _book_closed_trades(mode=mode, **filters)
 
 
 def _current_mode() -> str:
@@ -216,6 +226,10 @@ def get_daily_performance(
         )
         response["excursion_covered"] = covered
         response["excursion_total"] = total
+    if fill_accounting.page_source_enabled(mode):
+        response["data_quality"] = fill_accounting.data_quality(
+            start_date, end_date, included or None
+        )
     return True, response, 200
 
 

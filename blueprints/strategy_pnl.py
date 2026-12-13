@@ -19,6 +19,7 @@ from database.auth_db import get_api_key_for_tradingview, get_auth_token
 from database.settings_db import get_analyze_mode
 from limiter import limiter
 from services import market_state_report_service as market_state_report
+from services.fill_accounting import page_source_enabled
 from services.strategy_book_reconciler import get_data_health, schedule_reconcile
 from services.strategy_daily_performance_service import (
     get_daily_performance,
@@ -52,6 +53,9 @@ def _with_data_health(response: dict, status_code: int) -> dict:
     try:
         username = session["user"]
         mode = "analyze" if get_analyze_mode() else "live"
+        if page_source_enabled(mode):
+            # Fill-derived paper source: a pure read, so no strategy-book reconcile (it writes).
+            return response
         schedule_reconcile(
             mode,
             {

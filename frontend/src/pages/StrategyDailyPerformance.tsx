@@ -13,6 +13,7 @@ import {
   strategyPnlApi,
 } from '@/api/strategyPnl'
 import { DataHealthBanner } from '@/components/DataHealthBanner'
+import { DataQualityBanner } from '@/components/DataQualityBanner'
 import { DiscretionaryPerformance } from '@/components/discretionary-pnl/DiscretionaryPerformance'
 import { SourceSelector } from '@/components/discretionary-pnl/SourceSelector'
 import { StrategyModeBadge } from '@/components/StrategyModeBadge'
@@ -927,6 +928,7 @@ export default function StrategyDailyPerformance() {
       {isStrategies && (
         <DataHealthBanner health={daily?.data_health ?? compareQuery.data?.data_health} />
       )}
+      {isStrategies && <DataQualityBanner quality={daily?.data_quality} />}
 
       {isStrategies && (
         <div className="flex items-start gap-2 rounded-lg border border-muted-foreground/20 bg-muted/40 p-3 text-sm text-muted-foreground">

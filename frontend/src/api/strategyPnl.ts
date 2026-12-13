@@ -10,6 +10,81 @@ export interface DataHealthMismatch {
   strategies: string[]
 }
 
+/** Fill-derived paper source only (server flag STRATEGY_PNL_FILL_ACCOUNTING); absent otherwise. */
+export interface DataQualityException {
+  kind: string
+  session: string
+  symbol: string
+  detail: string
+  headline: string
+  pnl_headline?: number | null
+  pnl_alternative?: number | null
+  pnl_alternative_combined?: number | null
+  category?: string | null
+  order_ids: string[]
+  exec_ids?: string[]
+}
+
+export interface DataQualitySession {
+  session: string
+  reliability: 'tag-verified' | 'single-holder' | 'policy-allocated' | 'incomplete-or-integrity'
+  reasons: string[]
+  in_default_window: boolean
+  quarantine?: string | null
+  gross: number
+  pnl_tag_verified: number
+  pnl_single_holder: number
+  pnl_policy_allocated: number
+  legs: number
+  executions_complete: boolean
+  attribution_basis: string
+  unresolved_count: number
+  unresolved_rupees: number
+  fills: number
+  unknown_charge_fills: number
+  known_charges: number
+  net: number | null
+  charges_note: string | null
+}
+
+export interface DataQualityStrategy {
+  strategy: string
+  session_counts: Record<DataQualitySession['reliability'], number>
+  sessions_total: number
+  fully_reliable_sessions: number
+  outside_default_window_sessions: number
+  gross: number
+  pnl_tag_verified: number
+  pnl_single_holder: number
+  pnl_policy_allocated: number
+  incomplete_sessions: string[]
+  unresolved: { count: number; rupees: number }
+  policy_allocation: { rupees: number; legs: number; share_of_legs: number; label: string }
+  integrity_exceptions: DataQualityException[]
+  charges: {
+    basis: string
+    fills: number
+    unknown_fills: number
+    unknown_share: number
+    known_charges: number
+    net: number | null
+    net_note: string | null
+  }
+  sessions: DataQualitySession[]
+}
+
+export interface DataQuality {
+  source: 'fill-derived'
+  mode: 'analyze'
+  start?: string
+  end?: string
+  rule_version?: string
+  default_evaluation_start?: string
+  excluded?: string
+  error?: string
+  strategies: DataQualityStrategy[]
+}
+
 export interface DataHealth {
   status: 'ok' | 'stale' | 'unverified'
   warnings: string[]
@@ -57,6 +132,7 @@ export interface StrategyPnlResponse {
   count?: number
   message?: string
   data_health?: DataHealth
+  data_quality?: DataQuality
   last_session?: LastSession | null
 }
 
@@ -368,6 +444,7 @@ export interface StrategyDailyPerformance {
   excluded?: string[]
   message?: string
   data_health?: DataHealth
+  data_quality?: DataQuality
   start_date?: string
   end_date?: string
   trades_count?: number

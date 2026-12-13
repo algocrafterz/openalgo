@@ -164,7 +164,7 @@ const RUPEE_RANGES = new Set([
 ])
 
 /** Sub-trees that are not rupee data and are passed through untouched. */
-const SKIPPED_KEYS = new Set(['capital_view', 'data_health'])
+const SKIPPED_KEYS = new Set(['capital_view', 'data_health', 'data_quality'])
 
 function scaleNode(node: unknown, factor: number): unknown {
   if (Array.isArray(node)) return node.map((item) => scaleNode(item, factor))

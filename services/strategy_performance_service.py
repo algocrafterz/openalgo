@@ -18,6 +18,7 @@ from typing import Any
 from database.auth_db import get_api_key_for_tradingview
 from database.settings_db import get_analyze_mode
 from database.strategy_book_db import StrategyBookUnavailable, get_strategy_legs
+from services import fill_accounting
 from services.holdings_service import get_holdings
 from services.positionbook_service import get_positionbook
 from services.strategy_daily_performance_service import get_last_session
@@ -64,7 +65,10 @@ def get_strategy_performance(
         # just kept separate - they predate several known accounting bugs in
         # this data (see the sandbox P&L undercount and EOD partial-exit
         # fixes), so they are untrusted rather than merely unattributed.
-        legs = get_strategy_legs(mode=current_mode)
+        if fill_accounting.page_source_enabled(current_mode):
+            legs = fill_accounting.page_legs(get_trading_session_date())
+        else:
+            legs = get_strategy_legs(mode=current_mode)
     except StrategyBookUnavailable as exc:
         logger.error(f"Strategy P&L unavailable: {exc}")
         return False, {"status": "error", "message": f"Strategy book unavailable: {exc}"}, 503
@@ -127,14 +131,13 @@ def get_strategy_performance(
     grouped = pnl_from_book(legs, positions)
     strategies = list(grouped.values())
 
-    return (
-        True,
-        {
-            "status": "success",
-            "mode": current_mode,
-            "strategies": strategies,
-            "count": len(strategies),
-            "last_session": get_last_session(current_mode),
-        },
-        200,
-    )
+    body = {
+        "status": "success",
+        "mode": current_mode,
+        "strategies": strategies,
+        "count": len(strategies),
+        "last_session": get_last_session(current_mode),
+    }
+    if fill_accounting.page_source_enabled(current_mode):
+        body["data_quality"] = fill_accounting.data_quality(session_date, session_date)
+    return True, body, 200
