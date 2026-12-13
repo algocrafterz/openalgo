@@ -512,6 +512,28 @@ def describe_kept_stop(sl_order_id) -> str:
     )
 
 
+def _eod_verdict(day: dict, failed: bool = False) -> tuple[str, str]:
+    """(operational, exit) for the EOD day totals. Pure: no I/O.
+
+    operational is FAIL when the pass raised, else PASS. exit is UNRESOLVED when any leg is
+    partial, still open or unverifiable, when an unresolved identity is not an intentional
+    late-entry hold, or when eligible legs are not all closed. Held legs are not a failure: they
+    are counted apart (`held`). With no eligible leg and nothing unresolved the exit path was not
+    exercised (NOT_TESTED), unless the pass raised (then it is unknown, so UNRESOLVED).
+    """
+    eligible = int(day.get("eligible", 0))
+    unresolved = int(day.get("unresolved_exposure", 0))
+    held = min(int(day.get("held", 0)), unresolved)
+    bad = int(day.get("partial", 0)) + int(day.get("still_open", 0)) + int(day.get("unverifiable", 0))
+    other_unresolved = unresolved - held
+    operational = "FAIL" if failed else "PASS"
+    if bad or other_unresolved or (eligible and int(day.get("closed", 0)) < eligible):
+        return operational, "UNRESOLVED"
+    if eligible == 0:
+        return operational, "UNRESOLVED" if failed else "NOT_TESTED"
+    return operational, "PASS"
+
+
 class PositionTracker:
     """Monitors open positions by polling OpenAlgo API.
 
@@ -558,6 +580,8 @@ class PositionTracker:
         self._eod_blocked: dict = {}
         self._eod_outcomes: dict = {}
         self._eod_day: dict = {}
+        self._eod_held: int = 0  # legs the last _eod_split left alone for an intentional late-entry hold
+        self._eod_failed: str = ""  # exception class of a failed pass earlier today; kept until the final summary
         self._last_stop_audit: float | None = None  # time.monotonic() of the last twin-stop audit
         self._shared_stop_checked: dict[str, float] = {}
         # Day summary counters (reset at midnight via TimeExitScheduler)
@@ -2871,6 +2895,7 @@ class PositionTracker:
         holds = order_reconcile.entry_holds()
         eligible: dict = {}
         unresolved: dict = {}
+        held = 0
         for key, pos in mis_positions.items():
             ident = unresolved_identity_key(pos.symbol, pos.exchange)
             reason = ""
@@ -2881,6 +2906,7 @@ class PositionTracker:
                 for h in holds
             ):
                 reason = "a late entry hold is unresolved on this symbol"
+                held += 1
             if reason:
                 unresolved[key] = pos
                 logger.critical(
@@ -2890,6 +2916,7 @@ class PositionTracker:
                 )
             else:
                 eligible[key] = pos
+        self._eod_held = held
         return eligible, unresolved
 
     def _eod_block(self, key: str, pos, outcome: str, evidence: str) -> None:
@@ -3123,13 +3150,21 @@ class PositionTracker:
         day = self._eod_day
         for k in ("eligible", "exit_attempts", "closed", "partial", "still_open", "unverifiable", "unresolved_exposure"):
             day[k] = day.get(k, 0) + fields[k]
+        day["held"] = day.get("held", 0) + min(getattr(self, "_eod_held", 0), fields["unresolved_exposure"])
         day.setdefault("times", []).append(label)
         day.setdefault("strategies", set()).update(s for s in strategies)
         day["stops"] = "unavailable" if "unavailable" in (day.get("stops"), stops) else day.get("stops", 0) + stops
 
-    def _eod_day_summary(self) -> None:
-        """One day summary line after the final group; clears the EOD day totals."""
+    def _eod_day_summary(self, failure: str = "", keep_failed: bool = False) -> None:
+        """One day summary line after the final group; clears the EOD day totals.
+
+        `failure` is the exception class of a pass that raised. A failure stays on the day until
+        the final summary (`keep_failed` holds it for a non-final group), so a later group cannot
+        report a clean day.
+        """
         d = self._eod_day
+        failed = failure or getattr(self, "_eod_failed", "")
+        operational, exit_verdict = _eod_verdict(d, failed=bool(failed))
         logger.info(
             "EOD DAY SUMMARY "
             + f"eod_time={','.join(d.get('times', [])) or '-'} strategies={','.join(sorted(d.get('strategies', ()))) or '-'} "
@@ -3138,8 +3173,11 @@ class PositionTracker:
                 for k in ("eligible", "exit_attempts", "closed", "partial", "still_open", "unverifiable", "unresolved_exposure")
             )
             + f" working_stops_remaining={d.get('stops', 0)} account_wide_ops=0"
+            + f" operational={operational} exit={exit_verdict} held={d.get('held', 0)}"
+            + (f" failure={failed}" if failed else "")
         )
         self._eod_day = {}
+        self._eod_failed = failed if keep_failed else ""
 
     def _time_exit_budget_exhausted(self) -> bool:
         """True once the running time-exit pass has used its time budget."""
@@ -4361,11 +4399,22 @@ class TimeExitScheduler:
         """
         try:
             await self._tracker.time_exit_all(**scope)
-        except Exception:  # noqa: BLE001 - the scheduler must outlive one failed exit
+        except Exception as exc:  # noqa: BLE001 - the scheduler must outlive one failed exit
             logger.exception(
                 "TIME EXIT ERROR: the scheduled time exit failed. Positions and stop orders may "
                 "still be open - check the position book now."
             )
+            self._record_failed_day(type(exc).__name__, final=bool(scope.get("final", True)))
+
+    def _record_failed_day(self, failure: str, final: bool) -> None:
+        """Log the day summary with operational=FAIL from the partial totals, then clear them.
+
+        No order is sent and nothing is retried. Never raises: the scheduler must outlive it.
+        """
+        try:
+            self._tracker._eod_day_summary(failure=failure, keep_failed=not final)
+        except Exception:  # noqa: BLE001
+            logger.exception("EOD DAY SUMMARY could not be written after a failed time exit")
 
     def stop(self) -> None:
         self._running = False

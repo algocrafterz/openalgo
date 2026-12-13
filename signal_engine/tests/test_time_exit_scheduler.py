@@ -60,3 +60,62 @@ async def test_a_failing_time_exit_is_logged_and_the_loop_survives():
 
     tracker.time_exit_all.assert_awaited_once()  # fired once, not retried
     assert logs.has("TIME EXIT ERROR", "ERROR")
+
+
+# ---- a failed pass still writes the day summary (operational=FAIL), sends nothing -------------
+
+def _failing_tracker(partial: dict):
+    from signal_engine.tests.tracker_fixtures import _make_engine
+    from signal_engine.tracker import PositionTracker
+
+    tracker = PositionTracker(_make_engine())
+
+    async def boom(**_scope):
+        tracker._eod_day = dict(partial)
+        raise RuntimeError("secret detail that must not reach the summary")
+
+    tracker.time_exit_all = AsyncMock(side_effect=boom)
+    return tracker
+
+
+@pytest.mark.asyncio
+async def test_failed_pass_logs_fail_summary_clears_counters_and_sends_no_order():
+    tracker = _failing_tracker({"eligible": 2, "closed": 1, "times": ["14:45"], "strategies": {"ORB"}})
+    with patch("signal_engine.main._send_exit_with_retries", AsyncMock()) as send, \
+         patch("signal_engine.tracker.cancel_order", AsyncMock()) as cancel, _clock(14, 45), capturing() as logs:
+        scheduler = TimeExitScheduler(tracker, 14, 45)
+        await _run_one_cycle(scheduler)
+    assert logs.has("TIME EXIT ERROR", "ERROR")
+    line = next(m for _, _, m in logs if m.startswith("EOD DAY SUMMARY"))
+    assert "operational=FAIL" in line and "exit=UNRESOLVED" in line and "failure=RuntimeError" in line
+    assert "eligible=2" in line and "closed=1" in line
+    assert "secret detail" not in line and "Traceback" not in line
+    assert tracker._eod_day == {}
+    assert tracker._eod_failed == ""  # final group: the flag is spent with the summary
+    assert send.await_count == 0 and cancel.await_count == 0
+    tracker.time_exit_all.assert_awaited_once()  # no retry
+
+
+@pytest.mark.asyncio
+async def test_failed_non_final_group_keeps_fail_for_the_later_final_summary():
+    tracker = _failing_tracker({"eligible": 1, "closed": 1, "times": ["14:45"], "strategies": {"A"}})
+    scheduler = TimeExitScheduler(tracker, 14, 45)
+    with capturing() as logs:
+        await scheduler._fire(only={"A"}, final=False)
+        assert tracker._eod_failed == "RuntimeError" and tracker._eod_day == {}
+        tracker._eod_day = {"eligible": 1, "closed": 1}  # a later group finishes cleanly
+        tracker._eod_day_summary()
+    lines = [m for _, _, m in logs if m.startswith("EOD DAY SUMMARY")]
+    assert len(lines) == 2
+    assert "operational=FAIL" in lines[0] and "operational=FAIL" in lines[1]
+    assert tracker._eod_failed == ""
+
+
+@pytest.mark.asyncio
+async def test_a_summary_writer_that_fails_does_not_escape_fire():
+    tracker = MagicMock()
+    tracker.time_exit_all = AsyncMock(side_effect=RuntimeError("boom"))
+    tracker._eod_day_summary = MagicMock(side_effect=ValueError("x"))
+    with capturing() as logs:
+        await TimeExitScheduler(tracker, 14, 45)._fire()  # must not raise
+    assert logs.has("TIME EXIT ERROR", "ERROR")

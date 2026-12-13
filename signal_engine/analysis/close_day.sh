@@ -186,6 +186,7 @@ step execution_health "$UV" run python -m signal_engine.analysis.execution_healt
   > "$REPORTS/execution-health-$DAY.md" 2>> "$LOGS/execution_health_cron.log"
 
 step logs "${OPS[@]}" logs --day "$DAY" >> "$LOGS/ops_cron.log" 2>&1
+"${OPS[@]}" eod-verdict --day "$DAY" 2>> "$LOGS/ops_cron.log" || true  # one line, in the close-day output
 
 if [ "$(date -d "$DAY" +%u)" -eq 5 ]; then
   step weekly "$ANALYSIS/weekly.sh" "$(date -d "$DAY -4 days" +%F)" "$DAY" >> "$LOGS/weekly_cron.log" 2>&1

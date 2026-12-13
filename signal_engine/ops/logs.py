@@ -81,3 +81,49 @@ def app_errors(day: str) -> Iterator[tuple[str, str, str, str]]:
                 str(record.get("message", "")),
                 "",
             )
+
+
+_SUMMARY = "EOD DAY SUMMARY"
+_FIELD = re.compile(r"(\w+)=(\S+)")
+
+
+def eod_verdict(day: str, *, is_trading_day=None) -> str:
+    """One line: the EOD pass verdict for `day`, from the 14:40-15:00 engine log and the errors.
+
+    Reads only; sends and changes nothing. `is_trading_day` defaults to the calendar the
+    close-day and phase scripts use (weekday and not an NSE holiday).
+    """
+    if is_trading_day is None:
+        from signal_engine.ops import automation  # lazy: automation imports this module
+
+        is_trading_day = automation.is_trading_day
+
+    def line(operational: str, exit_: str, held: int | str, detail: str) -> str:
+        return f"EOD VERDICT {day} operational={operational} exit={exit_} held={held} detail={detail}"
+
+    try:
+        if not is_trading_day(day):
+            return line("SKIPPED", "SKIPPED", 0, "weekend or NSE holiday")
+        lines = engine_lines(day, "14:40", "15:00")
+        error_seen = any("TIME EXIT ERROR" in ln for ln in lines) or any(
+            "TIME EXIT ERROR" in message for _t, _l, message, _s in engine_errors(day)
+        )
+    except Exception as exc:  # noqa: BLE001 - a verdict line must always come out
+        return line("FAIL", "UNKNOWN", "unknown", f"verdict could not be read ({type(exc).__name__})")
+    summaries = [ln for ln in lines if _SUMMARY in ln]
+    if not summaries:
+        detail = "no EOD DAY SUMMARY (missed pass)" + ("; TIME EXIT ERROR logged" if error_seen else "")
+        return line("FAIL", "UNKNOWN", "unknown", detail)
+    fields = dict(_FIELD.findall(summaries[-1].split(_SUMMARY, 1)[1]))
+    operational = fields.get("operational", "")
+    exit_ = fields.get("exit", "")
+    held = fields.get("held", "")
+    if operational not in ("PASS", "FAIL") or exit_ not in ("PASS", "NOT_TESTED", "UNRESOLVED") or not held.isdigit():
+        return line("FAIL", "UNKNOWN", "unknown", "unreadable EOD DAY SUMMARY")
+    parts = [f"eligible={fields.get('eligible', '?')}", f"closed={fields.get('closed', '?')}"]
+    if "failure" in fields:
+        parts.append(f"failure={fields['failure']}")
+    if error_seen:
+        operational = "FAIL"
+        parts.append("TIME EXIT ERROR logged")
+    return line(operational, exit_, held, " ".join(parts))

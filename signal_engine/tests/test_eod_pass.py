@@ -313,3 +313,86 @@ async def test_second_scheduler_poll_runs_no_second_pass():
     await sch._fire()
     sch._fired_today.add((14, 45))
     assert (14, 45) in sch._fired_today and tr.time_exit_all.await_count == 1
+
+
+# ---- day verdict fields (operational / exit / held) -------------------------------------------
+
+from signal_engine.tracker import _eod_verdict  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    "day, expected",
+    [
+        ({}, ("PASS", "NOT_TESTED")),
+        ({"eligible": 2, "closed": 2}, ("PASS", "PASS")),
+        ({"eligible": 2, "closed": 1, "partial": 1}, ("PASS", "UNRESOLVED")),
+        ({"eligible": 2, "closed": 1, "still_open": 1}, ("PASS", "UNRESOLVED")),
+        ({"eligible": 2, "closed": 1, "unverifiable": 1}, ("PASS", "UNRESOLVED")),
+        ({"eligible": 1, "closed": 1, "unresolved_exposure": 1}, ("PASS", "UNRESOLVED")),  # not a hold
+        ({"unresolved_exposure": 2, "held": 1}, ("PASS", "UNRESOLVED")),  # one hold, one other
+        ({"unresolved_exposure": 2, "held": 2}, ("PASS", "NOT_TESTED")),  # held only, no eligible
+        ({"eligible": 1, "closed": 1, "unresolved_exposure": 1, "held": 1}, ("PASS", "PASS")),
+        ({"eligible": 2, "closed": 1}, ("PASS", "UNRESOLVED")),  # an eligible leg never confirmed closed
+    ],
+)
+def test_eod_verdict_mapping(day, expected):
+    assert _eod_verdict(day) == expected
+
+
+def test_eod_verdict_failed_pass_is_fail_and_never_not_tested():
+    assert _eod_verdict({}, failed=True) == ("FAIL", "UNRESOLVED")
+    assert _eod_verdict({"eligible": 1, "closed": 1}, failed=True) == ("FAIL", "PASS")
+
+
+@pytest.mark.asyncio
+async def test_day_summary_carries_verdict_fields_pass_and_not_tested():
+    r = Run([_pos()], details={"SL-A": _stop()}, book=[])
+    await r.go()
+    d = r.summary("EOD DAY SUMMARY")
+    assert (d["operational"], d["exit"], d["held"]) == ("PASS", "PASS", "0")
+    assert "failure" not in d
+    keys = list(d)
+    assert keys[-3:] == ["operational", "exit", "held"] and keys[-4] == "account_wide_ops"
+    r2 = Run([], book=[])
+    await r2.go()
+    d2 = r2.summary("EOD DAY SUMMARY")
+    assert (d2["operational"], d2["exit"], d2["held"]) == ("PASS", "NOT_TESTED", "0")
+
+
+@pytest.mark.asyncio
+async def test_late_entry_hold_is_counted_as_held_and_is_not_a_failure():
+    hold = order_reconcile.UncertainOrder(
+        strategy=S, symbol="BBB", action="BUY", quantity=5, since=__import__("datetime").datetime.now(), kind="ENTRY"
+    )
+    with patch("signal_engine.order_reconcile.entry_holds", return_value=[hold]):
+        r = Run([_pos("BBB", sl="SL-B")], book=[])
+        await r.go()
+    d = r.summary("EOD DAY SUMMARY")
+    assert (d["eligible"], d["unresolved_exposure"], d["held"]) == ("0", "1", "1")
+    assert (d["operational"], d["exit"]) == ("PASS", "NOT_TESTED")
+    assert r.send.await_count == 0
+
+
+@pytest.mark.asyncio
+async def test_registry_identity_is_unresolved_not_held():
+    executor.UNRESOLVED_BROKER_IDENTITIES.add(("AAA", "NSE"))
+    try:
+        r = Run([_pos("AAA", sl="SL-A")], book=[])
+        await r.go()
+    finally:
+        executor.UNRESOLVED_BROKER_IDENTITIES.discard(("AAA", "NSE"))
+    d = r.summary("EOD DAY SUMMARY")
+    assert (d["unresolved_exposure"], d["held"]) == ("1", "0")
+    assert (d["operational"], d["exit"]) == ("PASS", "UNRESOLVED")
+
+
+@pytest.mark.asyncio
+async def test_multi_group_day_verdict_sums_the_groups():
+    t = Run([_pos("AAA", strategy="A", sl="S1"), _pos("BBB", strategy="B", sl="S2")],
+            details={"S1": _stop(), "S2": _stop()}, book=[])
+    await t.go(only={"A"}, final=False)
+    r = Run([], details={"S2": _stop()}, book=[])
+    r.tracker = t.tracker
+    await r.go(exclude={"A"}, final=True)
+    d = r.summary("EOD DAY SUMMARY")
+    assert (d["eligible"], d["closed"], d["operational"], d["exit"]) == ("2", "2", "PASS", "PASS")

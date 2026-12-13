@@ -3,6 +3,7 @@
     uv run python -m signal_engine.ops open-day [--day D]       readiness before the open
     uv run python -m signal_engine.ops liveness [--day D]       the first minutes after the open
     uv run python -m signal_engine.ops logs [--day D]           error signatures vs the last 5 sessions
+    uv run python -m signal_engine.ops eod-verdict [--day D]    one line: did the 14:45 exit pass run and what did it find
     uv run python -m signal_engine.ops jobs [--day D]           scheduled-job audit
     uv run python -m signal_engine.ops value-areas [--day D]    store the day's VAH/POC/VAL, check coverage
     uv run python -m signal_engine.ops exits [--day D]          list unresolved unconfirmed orders, entries and exits (read-only; exit 1 when any)
@@ -29,6 +30,7 @@ from signal_engine.ops import (
     exits,
     history_gap,
     jobs,
+    logs,
     logscan,
     readiness,
     recovery,
@@ -56,6 +58,7 @@ def main(argv=None) -> int:
             "open-day",
             "liveness",
             "logs",
+            "eod-verdict",
             "jobs",
             "value-areas",
             "track",
@@ -84,6 +87,10 @@ def main(argv=None) -> int:
 
     if args.command == "recover":
         return recovery.recover_main(history_check=history_gap.check)
+
+    if args.command == "eod-verdict":
+        print(logs.eod_verdict(args.day))
+        return 0
 
     if args.command == "close-day-retry":
         return recovery.retry_main(args.day)
