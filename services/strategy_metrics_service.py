@@ -203,7 +203,7 @@ def compute_metrics(
 
     Rupee figures (profit, streaks) are GROSS realized P&L on a calendar-day series.
     Expectancy, max drawdown and Calmar are NET (`services.performance_metrics`). Sharpe and Sortino come from
-    `performance_stats`: NET of `costs` (one per trade, None counts as 0), one
+    `performance_stats`: NET of `costs` (one per trade; a trade with a None cost is left out), one
     observation per trading session in `sessions` (weekdays when omitted), on
     `capital` (the assumed allocated capital; the per-strategy default when omitted).
     """
@@ -226,9 +226,15 @@ def compute_metrics(
     )
     payoff_ratio = (avg_win / avg_loss) if avg_loss > 0 else (float("inf") if avg_win > 0 else 0.0)
 
+    # Sharpe and Sortino use net P&L. With costs given, a trade whose charge is unknown has no
+    # net result and is left out (never counted as zero cost); the coverage says how many.
     net_by_day: dict[str, float] = {}
+    ratio_trades = 0
     for i, trade in enumerate(closed_trades):
-        cost = costs[i] if costs is not None and costs[i] is not None else 0.0
+        cost = costs[i] if costs is not None else 0.0
+        if cost is None:
+            continue
+        ratio_trades += 1
         day = trade["trade_date"]
         net_by_day[day] = net_by_day.get(day, 0.0) + float(trade["realized_pnl"]) - float(cost)
     traded_days = net_by_day.keys()
@@ -283,6 +289,8 @@ def compute_metrics(
         "avg_loss": round(avg_loss, 2),
         "payoff_ratio": _finite(payoff_ratio),
         **risk,
+        "ratio_trades": ratio_trades,
+        "ratio_trades_total": trades_count,
         **perf_fields,
         "ulcer_index": round(ulcer, 2),
         "recovery_factor": None if recovery_factor is None else _finite(recovery_factor),

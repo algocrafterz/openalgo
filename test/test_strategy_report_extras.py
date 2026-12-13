@@ -77,9 +77,10 @@ def test_net_equity_curve_subtracts_costs_and_reports_coverage():
         _t(trade_date="2026-10-30", cost=None),
     ]
     curve, cov = net_equity_curve(gross, enriched)
+    # The trade with an unknown charge adds nothing to the net curve (never zero cost).
     assert curve == [
-        {"date": "2026-10-29", "value": 90.0},
-        {"date": "2026-10-30", "value": 135.0},
+        {"date": "2026-10-29", "value": 0.0},
+        {"date": "2026-10-30", "value": 5.0},
     ]
     assert cov == {"covered": 2, "total": 3}
 

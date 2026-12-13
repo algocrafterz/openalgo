@@ -35,12 +35,14 @@ from services.strategy_metrics_service import (
 )
 from services.strategy_trade_enrichment import (
     add_excursions,
+    charges_basis,
     enrich_trades,
     entry_hour_breakdown,
     estimate_trade_costs,
     hold_bucket_breakdown,
     hold_stats,
     hour_breakdown,
+    net_daily_pnl,
     net_equity_curve,
     summarize_costs,
     summarize_enrichment,
@@ -134,13 +136,19 @@ def _assumed_capital(capital: float | None, strategies: int) -> float:
 
 
 def _edge_from_costs(trades: list[dict], costs: list[float | None]) -> dict:
-    """Net-of-charges edge statistics; an unknown cost counts as 0."""
-    net = [float(t["realized_pnl"]) - (c or 0.0) for t, c in zip(trades, costs, strict=True)]
-    return edge_stats(
+    """Net-of-charges edge statistics over the trades whose charge is known.
+
+    A trade with an unknown charge has no net result and is left out, never counted as zero.
+    """
+    known = [(t, c) for t, c in zip(trades, costs, strict=True) if c is not None]
+    net = [float(t["realized_pnl"]) - float(c) for t, c in known]
+    result = edge_stats(
         net,
-        costed=sum(1 for c in costs if c is not None),
-        trade_dates=[t["trade_date"] for t in trades],
+        costed=len(known),
+        trade_dates=[t["trade_date"] for t, _ in known],
     )
+    result["edge_trades_total"] = len(trades)
+    return result
 
 
 def get_daily_performance(
@@ -211,6 +219,8 @@ def get_daily_performance(
     response["equity_curve_net"], response["equity_net_cost_coverage"] = net_equity_curve(
         metrics["equity_curve"], enriched
     )
+    response["daily_pnl_net"] = net_daily_pnl(metrics["daily_pnl"], enriched)
+    response["verdict"] = response["insights"]["verdict"]
     if capital is not None:
         response["capital_view"] = compute_capital_view(
             response, capital, max(1, len(response.get("included") or []))
@@ -231,6 +241,79 @@ def get_daily_performance(
             start_date, end_date, included or None
         )
     return True, response, 200
+
+
+def _mode_side(enriched: list[dict]) -> dict:
+    """Sample, net result, charges and entry slippage of one strategy's trades in one mode.
+
+    Net figures use only trades whose charge is known (coverage in `net_trades`). Slippage is
+    the entry fill against the signal's alert price, over trades whose signal was matched.
+    """
+    known = [t for t in enriched if t.get("cost") is not None]
+    net_total = sum(float(t["realized_pnl"]) - float(t["cost"]) for t in known)
+    charges = sum(float(t["cost"]) for t in known)
+    gross_known = sum(float(t["realized_pnl"]) for t in known)
+    slipped = [t["entry_slippage"] for t in enriched if t.get("entry_slippage") is not None]
+    basis = charges_basis(enriched)
+    return {
+        "trades": len(enriched),
+        "net_trades": len(known),
+        "net_pnl": round(net_total, 2) if known else None,
+        "net_per_trade": round(net_total / len(known), 2) if known else None,
+        "gross_per_trade": round(gross_known / len(known), 2) if known else None,
+        "charges_per_trade": round(charges / len(known), 2) if known else None,
+        "charges_basis": basis["charges_basis"],
+        "slippage_per_trade": round(sum(slipped) / len(slipped), 2) if slipped else None,
+        "slippage_covered": len(slipped),
+        "slippage_total": len(enriched),
+    }
+
+
+def _mode_comparison(
+    current_mode: str,
+    current_enriched: dict[str, list[dict]],
+    include: list[str] | None,
+    exclude: list[str] | None,
+    start_date: str,
+    end_date: str,
+) -> dict[str, Any]:
+    """Sandbox and Live side by side per strategy, for the same window and strategy filter.
+
+    Each mode is read from its own ledger and never pooled with the other. A strategy with no
+    trades in a mode has `None` for that side, so the page can say so instead of showing zero.
+    """
+    sides: dict[str, dict[str, list[dict]]] = {}
+    for label, mode_name in (("sandbox", "analyze"), ("live", "live")):
+        if mode_name == current_mode:
+            sides[label] = current_enriched
+            continue
+        try:
+            trades = _in_range(
+                _select(get_closed_trades(mode=mode_name), include, exclude), start_date, end_date
+            )
+            grouped: dict[str, list[dict]] = defaultdict(list)
+            for t in enrich_trades(trades, start_date, end_date):
+                grouped[t["strategy"]].append(t)
+            sides[label] = dict(grouped)
+        except Exception:
+            logger.exception("Could not read the %s ledger for the mode comparison", mode_name)
+            sides[label] = {}
+    names = sorted(set(sides["sandbox"]) | set(sides["live"]))
+    rows = [
+        {
+            "strategy": name,
+            **{
+                label: (_mode_side(sides[label][name]) if sides[label].get(name) else None)
+                for label in ("sandbox", "live")
+            },
+        }
+        for name in names
+    ]
+    return {
+        "rows": rows,
+        "sandbox_trades": sum(len(v) for v in sides["sandbox"].values()),
+        "live_trades": sum(len(v) for v in sides["live"].values()),
+    }
 
 
 def get_strategy_comparison(
@@ -299,6 +382,13 @@ def get_strategy_comparison(
                 "est_costs": costs["est_costs"],
                 "net_after_costs": costs["net_after_costs"],
                 "charges_pct_of_gross": costs["charges_pct_of_gross"],
+                "charges_per_trade": costs["avg_charge_per_trade"],
+                "gross_per_trade": costs["gross_per_trade"],
+                "net_win_rate": costs["net_win_rate"],
+                "net_trades": costs["net_trades"],
+                "charges_basis": costs["charges_basis"],
+                "charges_recorded_legs": costs["charges_recorded_legs"],
+                "charges_total_legs": costs["charges_total_legs"],
                 "trades_count": m["trades_count"],
                 "win_rate": m["win_rate"],
                 "profit_factor": m["profit_factor"],
@@ -338,6 +428,10 @@ def get_strategy_comparison(
         row.update(extras["per_strategy"].get(row["strategy"], {}))
     rows.sort(key=lambda r: r["net_profit"], reverse=True)
 
+    mode_comparison = _mode_comparison(
+        mode, enriched_by_strategy, include, exclude, start_date, end_date
+    )
+
     floor = LEDGER_RELIABLE_SINCE.isoformat()
     all_strategies = sorted({t["strategy"] for t in all_trades if t["trade_date"] >= floor})
     return (
@@ -350,6 +444,7 @@ def get_strategy_comparison(
             "portfolio": extras["portfolio"],
             "correlation": extras["correlation"],
             "contribution": extras["contribution"],
+            "mode_comparison": mode_comparison,
             "all_strategies": all_strategies,
         },
         200,

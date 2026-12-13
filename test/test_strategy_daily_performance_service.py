@@ -121,7 +121,9 @@ def test_comparison_groups_one_query_by_strategy(monkeypatch):
     monkeypatch.setattr(svc, "get_closed_trades", fake)
     monkeypatch.setattr(svc, "_today", lambda: date(2026, 11, 1))
     ok, r, _ = svc.get_strategy_comparison("1d")
-    assert ok and len(calls) == 1
+    # One ledger read per mode (the mode in use, then the other for the Sandbox versus Live
+    # block), never one per strategy.
+    assert ok and len(calls) == 2 and {c["mode"] for c in calls} == {"analyze", "live"}
     assert {row["strategy"]: row["net_profit"] for row in r["strategies"]} == {
         "ORB": 100.0,
         "VWAP": -40.0,

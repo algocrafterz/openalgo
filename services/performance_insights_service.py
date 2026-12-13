@@ -4,9 +4,10 @@ Assembles the P1 insights for the Strategy Performance page from enriched closed
 Every formula lives in `services/performance_stats.py`; this module only turns enriched
 trade dicts into the plain rows those functions take and puts the results together. No I/O.
 
-Percent-of-capital figures use the reference capital per strategy times the strategies
-selected (the same basis as `compute_capital_view`), so they do not change with the
-capital control, exactly like the recorded P&L they are computed from.
+Every figure here is net of charges over the trades whose charge is known. A trade with an
+unknown charge has no net result and is left out (`cost_coverage` says how many), never
+counted as zero cost. Percent-of-capital fields remain in the response for the reports but
+the pages no longer show them: no capital allocation is stored.
 """
 
 from __future__ import annotations
@@ -14,12 +15,18 @@ from __future__ import annotations
 import numpy as np
 
 from services import performance_stats as ps
+from services.performance_verdict import strategy_verdict
 from services.strategy_metrics_service import REFERENCE_CAPITAL_PER_STRATEGY
 
 
+def costed(enriched: list[dict]) -> list[dict]:
+    """The trades whose charge is known: only those have a net result."""
+    return [t for t in enriched if t.get("cost") is not None]
+
+
 def trade_rows(enriched: list[dict]) -> list[dict]:
-    """Trade rows for `performance_stats`: net = realized minus estimated charges
-    (an unknown charge counts as 0, as everywhere else on the page)."""
+    """Trade rows for `performance_stats`: net = realized minus charges. Call with costed
+    trades only; an unknown charge is never counted as 0."""
     return [
         {
             "strategy": t["strategy"],
@@ -53,6 +60,7 @@ def _core(
     sortino: float | None,
     edge: dict | None = None,
     mode: str | None = None,
+    total_trades: int | None = None,
 ) -> dict:
     """Concentration, net drawdown, streaks, the grade and the validation status for one set
     of trades. `edge` is the edge-check result for the same trades (the caller already has it)."""
@@ -98,6 +106,7 @@ def _core(
     )
     return {
         "_rolling_combined": rolling,
+        "verdict": strategy_verdict(rows, total_trades or len(rows)),
         "validation": validation,
         "concentration": conc,
         "drawdown": drawdown,
@@ -130,9 +139,11 @@ def build_insights(
     mode: str | None = None,
 ) -> dict:
     """Everything the Insights panel shows for the selected trades."""
-    rows = trade_rows(enriched)
+    known = costed(enriched)
+    rows = trade_rows(known)
     names = sorted({r["strategy"] for r in rows})
-    out = _core(rows, enriched, sessions, len(names), sharpe, sortino, edge, mode)
+    out = _core(rows, known, sessions, len(names), sharpe, sortino, edge, mode, len(enriched))
+    out["cost_coverage"] = {"costed": len(known), "total": len(enriched)}
     rolling_combined = out.pop("_rolling_combined")
     out.update(
         {
@@ -147,7 +158,7 @@ def build_insights(
             },
             "monthly": ps.monthly_table(rows),
             "entry_quality": ps.entry_quality(rows),
-            "slippage": ps.slippage_summary(enriched),
+            "slippage": ps.slippage_summary(known),
         }
     )
     return out
@@ -169,9 +180,12 @@ def comparison_extras(
     per_strategy = {}
     all_enriched = [t for items in enriched_by_strategy.values() for t in items]
     for name, items in enriched_by_strategy.items():
-        rows = trade_rows(items)
+        known_items = costed(items)
+        rows = trade_rows(known_items)
         sharpe, sortino = ratios.get(name, (None, None))
-        core = _core(rows, items, sessions, 1, sharpe, sortino, edges.get(name), mode)
+        core = _core(
+            rows, known_items, sessions, 1, sharpe, sortino, edges.get(name), mode, len(items)
+        )
         r_values = [r["net_r"] for r in rows if r["net_r"] is not None]
         per_strategy[name] = {
             "gross_profit_factor": core["gross_profit_factor"],
@@ -186,22 +200,26 @@ def comparison_extras(
             "overall_grade": core["grading"]["overall"],
             "preliminary_grade": core["grading"]["preliminary"],
             "overall_note": core["grading"]["overall_note"],
+            "verdict": core["verdict"],
+            "sessions": core["verdict"]["sessions"],
             **_validation_brief(core["validation"]),
         }
     portfolio = None
     series = {}
     if all_enriched:
         sharpe, sortino = ratios.get("__portfolio__", (None, None))
-        rows = trade_rows(all_enriched)
+        known_all = costed(all_enriched)
+        rows = trade_rows(known_all)
         core = _core(
             rows,
-            all_enriched,
+            known_all,
             sessions,
             len(enriched_by_strategy),
             sharpe,
             sortino,
             edges.get("__portfolio__"),
             mode,
+            len(all_enriched),
         )
         portfolio = {
             "net": core["drawdown"]["net"],
@@ -213,10 +231,11 @@ def comparison_extras(
             "overall_grade": core["grading"]["overall"],
             "preliminary_grade": core["grading"]["preliminary"],
             "overall_note": core["grading"]["overall_note"],
+            "verdict": core["verdict"],
             **_validation_brief(core["validation"]),
         }
         series = {
-            name: _session_values(trade_rows(items), sessions)
+            name: _session_values(trade_rows(costed(items)), sessions)
             for name, items in enriched_by_strategy.items()
         }
     return {

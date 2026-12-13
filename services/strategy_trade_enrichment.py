@@ -391,6 +391,48 @@ def _by_broker(trades: list[dict], costs: list[float | None]) -> list[dict]:
     return out
 
 
+def charges_basis(trades: list[dict]) -> dict:
+    """Where the charges of these closed-trade legs come from.
+
+    A leg whose charge was recorded by the Sandbox engine counts as recorded; any other leg is
+    priced from the fee schedule. `charges_basis` is "recorded" when every leg is recorded,
+    "estimated" when none is, "mixed" otherwise (and "estimated" for an empty list).
+    """
+    total = len(trades)
+    recorded = sum(1 for t in trades if _has_recorded_charges(t))
+    if total == 0 or recorded == 0:
+        basis = "estimated"
+    elif recorded == total:
+        basis = "recorded"
+    else:
+        basis = "mixed"
+    return {
+        "charges_basis": basis,
+        "charges_recorded_legs": recorded,
+        "charges_total_legs": total,
+    }
+
+
+def _net_trade_stats(trades: list[dict], costs: list[float | None]) -> dict:
+    """Gross per trade and the net win rate over trades whose charge is known.
+
+    A trade with an unknown charge has no net result: it is left out and the coverage says so.
+    """
+    known = [
+        float(t["realized_pnl"]) - float(c)
+        for t, c in zip(trades, costs, strict=True)
+        if c is not None
+    ]
+    gross = sum(float(t["realized_pnl"]) for t in trades)
+    return {
+        "gross_per_trade": round(gross / len(trades), 2) if trades else None,
+        "net_win_rate": round(100.0 * sum(1 for v in known if v > 0) / len(known), 2)
+        if known
+        else None,
+        "net_trades": len(known),
+    }
+
+
 def _charge_metrics(trades: list[dict], costs: list[float | None]) -> dict:
     """Estimated charges and how much of the profit and turnover they take.
 
@@ -405,6 +447,8 @@ def _charge_metrics(trades: list[dict], costs: list[float | None]) -> dict:
     )
     est_costs = round(sum(costs), 2) if all_costed else None
     return {
+        **charges_basis(trades),
+        **_net_trade_stats(trades, costs),
         "est_costs": est_costs,
         "net_after_costs": round(gross - est_costs, 2) if est_costs is not None else None,
         # Share of the gross profit the charges take. Undefined without a gross profit (a
@@ -664,28 +708,37 @@ def hold_bucket_breakdown(trades: list[dict]) -> list[dict]:
 def net_equity_curve(
     equity_curve: list[dict], enriched: list[dict]
 ) -> tuple[list[dict], dict[str, int]]:
-    """Cumulative gross P&L minus estimated charges, on the same dates as `equity_curve`.
+    """Cumulative P&L after charges, on the same dates as `equity_curve`.
 
-    A trade whose cost is None counts as zero cost; coverage reports how many
-    trades had a cost estimate.
+    Only trades whose charge is known add to the curve: a trade with an unknown charge has no
+    net result and is left out, never counted as zero cost. Coverage reports how many trades
+    were included.
     """
-    cost_by_day: dict[str, float] = {}
+    net_by_day: dict[str, float] = {}
     covered = 0
     for t in enriched:
         if t.get("cost") is not None:
             covered += 1
-            cost_by_day[t["trade_date"]] = cost_by_day.get(t["trade_date"], 0.0) + float(t["cost"])
+            net_by_day[t["trade_date"]] = (
+                net_by_day.get(t["trade_date"], 0.0) + float(t["realized_pnl"]) - float(t["cost"])
+            )
     curve = []
-    cum_cost = 0.0
-    prev_gross = 0.0
     net = 0.0
     for point in equity_curve:
-        cum_cost += cost_by_day.get(point["date"], 0.0)
-        gross_day = point["value"] - prev_gross
-        prev_gross = point["value"]
-        net += gross_day - cost_by_day.get(point["date"], 0.0)
+        net += net_by_day.get(point["date"], 0.0)
         curve.append({"date": point["date"], "value": round(net, 2)})
     return curve, {"covered": covered, "total": len(enriched)}
+
+
+def net_daily_pnl(daily_pnl: list[dict], enriched: list[dict]) -> list[dict]:
+    """Net P&L per calendar day on the dates of `daily_pnl`, from trades with a known charge."""
+    net_by_day: dict[str, float] = {}
+    for t in enriched:
+        if t.get("cost") is not None:
+            net_by_day[t["trade_date"]] = (
+                net_by_day.get(t["trade_date"], 0.0) + float(t["realized_pnl"]) - float(t["cost"])
+            )
+    return [{"date": p["date"], "pnl": round(net_by_day.get(p["date"], 0.0), 2)} for p in daily_pnl]
 
 
 def _load_signal_entries(
