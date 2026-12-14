@@ -114,7 +114,7 @@ describe('unsupported items are not rendered', () => {
         formatCurrency={money}
       />
     )
-    expect(screen.getByTestId('summary-drawdown')).toHaveTextContent('Max drawdown (net)')
+    expect(screen.getByTestId('summary-drawdown')).toHaveTextContent('Max drawdown (net, Rs)')
     expect(screen.getByTestId('summary-drawdown')).toHaveTextContent('over 7 trades')
   })
 

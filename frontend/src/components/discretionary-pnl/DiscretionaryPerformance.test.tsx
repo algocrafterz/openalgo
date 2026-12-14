@@ -1654,7 +1654,8 @@ describe('new analysis blocks', () => {
     // one net drawdown pair, in the summary's Max drawdown tile; the strip carries none
     expect(within(strip).queryByTestId('risk-drawdown')).not.toBeInTheDocument()
     expect(within(strip).queryByTestId('risk-current-drawdown')).not.toBeInTheDocument()
-    expect(screen.getByTestId('summary-drawdown')).toHaveTextContent('-Rs 320.50')
+    expect(screen.getByTestId('summary-drawdown')).toHaveTextContent('Rs 320.50')
+    expect(screen.getByTestId('summary-drawdown')).not.toHaveTextContent('-Rs')
     expect(screen.getByTestId('summary-current-drawdown')).toHaveTextContent(
       'now Rs 120.00 below the highest point (net, by close time)'
     )

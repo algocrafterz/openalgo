@@ -675,24 +675,8 @@ def api_my_pnl_data():
             .all()
         )
 
-        daily_pnl_list = []
-        for record in daily_pnl_records:
-            daily_pnl_list.append(
-                {
-                    "date": record.date.strftime("%Y-%m-%d"),
-                    "realized_pnl": float(record.realized_pnl or 0),
-                    "positions_unrealized": float(record.positions_unrealized_pnl or 0),
-                    "holdings_unrealized": float(record.holdings_unrealized_pnl or 0),
-                    "total_unrealized": float(
-                        (record.positions_unrealized_pnl or 0)
-                        + (record.holdings_unrealized_pnl or 0)
-                    ),
-                    "total_mtm": float(record.total_mtm or 0),
-                    "charges": float(record.charges or 0),
-                    "net_mtm": float((record.total_mtm or 0) - (record.charges or 0)),
-                    "portfolio_value": float(record.portfolio_value or 0),
-                }
-            )
+        trade_stats = daily_trade_stats(user_id)
+        daily_pnl_list = [daily_pnl_row(record, trade_stats) for record in daily_pnl_records]
 
         # Calculate today's live P&L (not yet snapshotted)
         today_realized = Decimal(str(funds.today_realized_pnl or 0)) if funds else Decimal("0.00")
@@ -859,24 +843,8 @@ def my_pnl():
             .all()
         )
 
-        daily_pnl_list = []
-        for record in daily_pnl_records:
-            daily_pnl_list.append(
-                {
-                    "date": record.date.strftime("%Y-%m-%d"),
-                    "realized_pnl": float(record.realized_pnl or 0),
-                    "positions_unrealized": float(record.positions_unrealized_pnl or 0),
-                    "holdings_unrealized": float(record.holdings_unrealized_pnl or 0),
-                    "total_unrealized": float(
-                        (record.positions_unrealized_pnl or 0)
-                        + (record.holdings_unrealized_pnl or 0)
-                    ),
-                    "total_mtm": float(record.total_mtm or 0),
-                    "charges": float(record.charges or 0),
-                    "net_mtm": float((record.total_mtm or 0) - (record.charges or 0)),
-                    "portfolio_value": float(record.portfolio_value or 0),
-                }
-            )
+        trade_stats = daily_trade_stats(user_id)
+        daily_pnl_list = [daily_pnl_row(record, trade_stats) for record in daily_pnl_records]
 
         # Calculate today's live P&L (not yet snapshotted)
         today_realized = Decimal(str(funds.today_realized_pnl or 0)) if funds else Decimal("0.00")
@@ -1039,8 +1007,126 @@ def sanitize_csv_value(value):
     return str_value
 
 
-def generate_daily_pnl_csv(daily_pnl_records):
-    """Generate CSV from daily P&L records"""
+NOT_RECORDED = "Not recorded"
+
+
+def _recorded(value):
+    """A stored daily figure as a float, or None when it was not recorded.
+
+    A catch-up snapshot cannot know the day's P&L and stores NULL; the
+    upgrade/migrate_sandbox_daily_pnl_not_recorded.py migration does the same
+    for old catch-up rows. NULL is "not recorded", never zero.
+    """
+    return None if value is None else float(value)
+
+
+def daily_trade_stats(user_id):
+    """Per IST day, how many sandbox trades the user has and how many carry a charge.
+
+    sandbox_trades is the record of every fill, and its trade_timestamp is
+    the IST time of the fill. It is the only evidence of whether a day traded
+    and whether that day's charges were recorded. A reset deletes the trades
+    and the daily rows together, so a day row is never left without its trades.
+
+    Args:
+        user_id: The sandbox user.
+
+    Returns:
+        dict | None: ``{"YYYY-MM-DD": (trades, trades_with_a_charge)}``, or
+        None when the trades could not be read. None makes every stored zero
+        charge read as not recorded.
+    """
+    from sqlalchemy import case, func
+
+    try:
+        day = func.date(SandboxTrades.trade_timestamp)
+        rows = (
+            SandboxTrades.query.with_entities(
+                day,
+                func.count(SandboxTrades.id),
+                func.sum(case((SandboxTrades.total_charges > 0, 1), else_=0)),
+            )
+            .filter(SandboxTrades.user_id == user_id)
+            .group_by(day)
+            .all()
+        )
+    except Exception:
+        logger.exception("Could not read the sandbox trades for the date-wise P&L charges")
+        return None
+    return {str(d): (int(n or 0), int(charged or 0)) for d, n, charged in rows}
+
+
+def _recorded_charges(value, day_trades):
+    """A day's stored charges, or None when they are not recorded.
+
+    - A day with no trades paid nothing: its zero is a real Rs 0.
+    - A day with trades and a stored zero is unknown, not free. Rows written
+      while sandbox charges were off hold 0 for days that traded, and a stored
+      0 on a trade is unknown (D2), so nothing in the data confirms a zero.
+    - A day with trades where any trade carries no charge is incomplete, so
+      the day's charges are unknown too.
+    - Without the trade counts (``day_trades`` None) no zero is trusted.
+
+    Args:
+        value: The stored charges of the row (Decimal or None).
+        day_trades: ``(trades, trades_with_a_charge)`` for that day,
+            ``(0, 0)`` for a day with no trades, or None when unknown.
+    """
+    if value is None or day_trades is None:
+        return None if value is None or value == 0 else float(value)
+    trades, charged = day_trades
+    if trades == 0:
+        return float(value)
+    if value == 0 or charged < trades:
+        return None
+    return float(value)
+
+
+def daily_pnl_row(record, trade_stats=None):
+    """One sandbox_daily_pnl row for the date-wise P&L history.
+
+    Not-recorded figures are None, and every total built on one is None too.
+
+    Args:
+        record: A SandboxDailyPnL row.
+        trade_stats: The result of ``daily_trade_stats`` for the row's user,
+            or None when it is not available.
+
+    Returns:
+        dict: The row as the history API returns it.
+    """
+    day = record.date.strftime("%Y-%m-%d")
+    day_trades = None if trade_stats is None else trade_stats.get(day, (0, 0))
+    realized = _recorded(record.realized_pnl)
+    positions = _recorded(record.positions_unrealized_pnl)
+    holdings = _recorded(record.holdings_unrealized_pnl)
+    total_mtm = _recorded(record.total_mtm)
+    charges = _recorded_charges(record.charges, day_trades)
+    total_unrealized = None
+    if positions is not None and holdings is not None:
+        total_unrealized = float(record.positions_unrealized_pnl + record.holdings_unrealized_pnl)
+    net_mtm = None
+    if total_mtm is not None and charges is not None:
+        net_mtm = float(record.total_mtm - record.charges)
+    return {
+        "date": day,
+        "realized_pnl": realized,
+        "positions_unrealized": positions,
+        "holdings_unrealized": holdings,
+        "total_unrealized": total_unrealized,
+        "total_mtm": total_mtm,
+        "charges": charges,
+        "net_mtm": net_mtm,
+        "portfolio_value": float(record.portfolio_value or 0),
+    }
+
+
+def generate_daily_pnl_csv(daily_pnl_records, trade_stats=None):
+    """Generate CSV from daily P&L records.
+
+    ``trade_stats`` is ``daily_trade_stats`` for the records' user; without
+    it every stored zero charge is written as not recorded.
+    """
     output = io.StringIO()
     writer = csv.writer(output)
 
@@ -1060,16 +1146,21 @@ def generate_daily_pnl_csv(daily_pnl_records):
 
     # Write data rows
     for record in daily_pnl_records:
+        day = daily_pnl_row(record, trade_stats)
+
+        def cell(value):
+            return NOT_RECORDED if value is None else value
+
         row = [
-            sanitize_csv_value(record.date.strftime("%Y-%m-%d") if record.date else ""),
-            float(record.realized_pnl or 0),
-            float(record.positions_unrealized_pnl or 0),
-            float(record.holdings_unrealized_pnl or 0),
-            float((record.positions_unrealized_pnl or 0) + (record.holdings_unrealized_pnl or 0)),
-            float(record.total_mtm or 0),
-            float(record.portfolio_value or 0),
-            float(record.charges or 0),
-            float((record.total_mtm or 0) - (record.charges or 0)),
+            sanitize_csv_value(day["date"]),
+            cell(day["realized_pnl"]),
+            cell(day["positions_unrealized"]),
+            cell(day["holdings_unrealized"]),
+            cell(day["total_unrealized"]),
+            cell(day["total_mtm"]),
+            day["portfolio_value"],
+            cell(day["charges"]),
+            cell(day["net_mtm"]),
         ]
         writer.writerow(row)
 
@@ -1216,7 +1307,7 @@ def export_daily_pnl():
         if not daily_pnl_records:
             return jsonify({"status": "error", "message": "No daily P&L data to export"}), 404
 
-        csv_data = generate_daily_pnl_csv(daily_pnl_records)
+        csv_data = generate_daily_pnl_csv(daily_pnl_records, daily_trade_stats(user_id))
 
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         response = Response(csv_data, mimetype="text/csv")

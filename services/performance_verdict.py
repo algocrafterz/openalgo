@@ -25,6 +25,10 @@ from services import performance_stats as ps
 MIN_TRADES = ps.EDGE_MIN_TRADES
 MIN_SESSIONS = ps.EDGE_MIN_DAYS
 
+#: What `sessions` counts. The data-quality banner counts every strategy session with a fill,
+#: and validation and grading count the market sessions in the window: three counts, each named.
+SESSIONS_DEFINITION = "traded sessions: distinct trade dates of the assessed trades"
+
 NOT_ASSESSED = "not_assessed"
 PRELIMINARY = "preliminary"
 POSITIVE = "positive"
@@ -117,6 +121,7 @@ def strategy_verdict(
         "trades": trades,
         "trades_total": int(total_trades),
         "sessions": sessions,
+        "sessions_definition": SESSIONS_DEFINITION,
         "min_trades": MIN_TRADES,
         "min_sessions": MIN_SESSIONS,
         "edge_verdict": edge_verdict,

@@ -234,7 +234,7 @@ describe('strategy comparison table', () => {
       'Net per trade',
       'Win rate (net)',
       'Profit factor (net)',
-      'Max drawdown (net)',
+      'Max drawdown (net, Rs, by day)',
       'Gross vs charges per trade',
       'Trades',
     ])

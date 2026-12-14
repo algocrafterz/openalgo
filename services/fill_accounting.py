@@ -78,6 +78,10 @@ CHARGE_VIEWS = ("sandbox_recorded", "flattrade_schedule")
 # Identical filled orders this close are duplicate suspects. Same window and chaining as
 # signal_engine/analysis/pages_vs_fills.DUPLICATE_WINDOW_SECONDS; untagged fills are included here.
 DUP_WINDOW_S = 120.0
+# The products this module knows how to account: MIS is partitioned per session, CNC carried.
+# Any other product (NRML, a blank, a new code) is never guessed to behave like either: its
+# executions are unresolved ``product_unverified`` and flagged, and no P&L is derived from them.
+KNOWN_PRODUCTS = ("MIS", "CNC")
 INTEGRITY_KINDS = (
     "duplicate_suspect",
     "overfill",
@@ -86,6 +90,7 @@ INTEGRITY_KINDS = (
     "policy_allocation",
     "unknown_charges",
     "no_price_or_qty",
+    "product_unverified",
     "late_or_unintended_execution",
     "quarantined",
 )
@@ -137,6 +142,28 @@ CHARGE_SCHEDULES = (
         },
     },
 )
+
+
+def rupees(value: float) -> float:
+    """One money figure rounded to the paisa, the single rounding rule of the P&L pages.
+
+    Pro-rated recorded charges carry sub-paisa parts (31.114), so a sum can end on an exact
+    half paisa (3,238.555). Rounding it in different places gave tables that disagreed by a
+    paisa. The rule: drop binary float noise at 6 decimals, then round half to even
+    (Python's own round() rule) with Decimal, once, on the unrounded sum.
+    """
+    from decimal import ROUND_HALF_EVEN, Decimal
+
+    return float(Decimal(repr(round(float(value), 6))).quantize(Decimal("0.01"), ROUND_HALF_EVEN))
+
+
+def net_rupees(gross_sum: float, charge_sum: float) -> float:
+    """Net to the paisa: the rounded gross less the rounded charges, each sum unrounded.
+
+    Netting the two shown figures keeps gross - charges = net true on every row that shows
+    all three.
+    """
+    return round(rupees(gross_sum) - rupees(charge_sum), 2)
 
 
 # ---------------------------------------------------------------- read-only loaders
@@ -321,6 +348,10 @@ def resolve_ownership(
         key, sign = _key(e), (1.0 if e["side"] == "BUY" else -1.0)
         if str(e["exchange"]).upper() not in MULTIPLIER_ONE_EXCHANGES:
             out[e["exec_id"]] = _attr(e, "unresolved", "unresolved:multiplier_unverified")
+            continue
+        if e["product"] not in KNOWN_PRODUCTS:
+            out[e["exec_id"]] = _attr(e, "unresolved", "unresolved:product_unverified")
+            dirty.add(key)
             continue
         if not (e["qty"] > EPS and e["price"] > EPS):
             out[e["exec_id"]] = _attr(e, "unresolved", "unresolved:no_price_or_qty")
@@ -548,6 +579,7 @@ EXCLUDED_REASONS = (
     "unresolved:overfill",
     "unresolved:multiplier_unverified",
     "unresolved:no_price_or_qty",
+    "unresolved:product_unverified",
 )
 
 
@@ -819,6 +851,16 @@ def integrity_exceptions(
                 detail=f"qty {e['qty']} price {e['price']}",
                 headline="excluded",
             )
+        elif a["reason"] == "unresolved:product_unverified":
+            add(
+                "product_unverified",
+                _sess(e),
+                e["raw_strategy"] or "(unattributed)",
+                e["symbol"],
+                [e],
+                detail=f"product {e['product']!r} is not MIS or CNC; not accounted",
+                headline="excluded",
+            )
         elif a["ownership"] == "unresolved" and a["reason"] not in EXCLUDED_REASONS:
             for s in owners(e):
                 add(
@@ -992,6 +1034,10 @@ def reliability(execs: list[dict], d: dict) -> list[dict]:
                 row(n, day)["rule_policy"] += 1
         elif a["reason"] == "unresolved:overfill" and e["raw_strategy"] not in UNTAGGED:
             row(e["raw_strategy"], day)["overfill"] += 1
+        elif a["reason"] == "unresolved:product_unverified":
+            # flagged on the strategy's session, never carried like CNC
+            if e["raw_strategy"] not in UNTAGGED:
+                row(e["raw_strategy"], day)
         elif a["ownership"] == "unresolved":
             unres_signed[(day, k)] += sign * e["qty"]
             for c in a["candidates"]:
@@ -1143,17 +1189,21 @@ def compare_discretionary_mis(execs: list[dict]) -> dict:
         tr = [t for r in results for t in r["trades"]]
         pos = [p for r in results for p in r["positions"]]
         g = sum(t["realized_pnl"] for t in tr)
-        ch = sum(t["charges"] or 0.0 for t in tr)
+        known = sum(t["charges"] for t in tr if t["charges"] is not None)
+        unknown = sum(t["charges"] is None for t in tr)
         return {
             "legs": len(tr),
             "positions": len(pos),
             "flat": sum(p["status"] == "FLAT" for p in pos),
             "open": sum(p["status"] == "OPEN" for p in pos),
             "orphans": sum(len(r["orphans"]) for r in results),
-            "charges_unknown_legs": sum(t["charges"] is None for t in tr),
+            "charges_unknown_legs": unknown,
             "gross": round(g, 2),
-            "charges": round(ch, 2),
-            "net": round(g - ch, 2),
+            # A leg with an unknown charge is never counted as 0: the sum over the known legs
+            # is a labelled subtotal, and the total charges and the net are withheld.
+            "charges_known_subtotal": round(known, 2),
+            "charges": None if unknown else round(known, 2),
+            "net": None if unknown else round(g - known, 2),
         }, {
             (
                 t["symbol"],
@@ -1614,6 +1664,7 @@ def _session_reliability(r: dict, ex: list[dict]) -> tuple[str, list[str]]:
             ("late-or-unintended", "late_or_unintended_execution"),
             ("missing-execution", "missing_execution"),
             ("no-price", "no_price_or_qty"),
+            ("product-unverified", "product_unverified"),
         )
         if kind in kinds
     ]
@@ -1623,6 +1674,11 @@ def _session_reliability(r: dict, ex: list[dict]) -> tuple[str, list[str]]:
         "rule-attributed-policy": "policy-allocated",
         "rule-attributed-single": "single-holder",
     }.get(r["attribution_basis"], "tag-verified"), []
+
+
+NET_NOTE_CHARGES_UNKNOWN = "net n/a (charges unknown)"
+NET_NOTE_NO_CLOSED_TRADES = "net n/a (no closed trades: open or incomplete positions)"
+SESSIONS_WITH_FILLS = "strategy sessions with fills in the window, assessed or not"
 
 
 def data_quality(
@@ -1681,6 +1737,8 @@ def data_quality(
             for t in lg:
                 split[t["exit_reason"]] += t["realized_pnl"]
             unknown_f = sum(not v for v in fk.values())
+            known_sum = sum(t["charges"] for t in known)
+            charges_unknown = bool(unknown_f) or len(known) != len(lg)
             row = {
                 "session": r["session"],
                 "reliability": cat,
@@ -1699,11 +1757,15 @@ def data_quality(
                 "unresolved_rupees": round(sum(x.get("account_pnl", 0.0) for x in unres), 2),
                 "fills": len(fk),
                 "unknown_charge_fills": unknown_f,
-                "known_charges": round(sum(t["charges"] for t in known), 2),
-                "net": round(r["fills_pnl"] - sum(t["charges"] for t in known), 2)
-                if lg and len(known) == len(lg) and not unknown_f
+                "known_charges": rupees(known_sum),
+                "net": net_rupees(r["fills_pnl"], known_sum)
+                if lg and not charges_unknown
                 else None,
-                "charges_note": "net n/a (charges unknown)" if unknown_f else None,
+                # Why net is withheld: an unknown charge, or fills with no closed trade (the
+                # session's positions are open or its executions incomplete).
+                "charges_note": NET_NOTE_CHARGES_UNKNOWN
+                if charges_unknown
+                else (NET_NOTE_NO_CLOSED_TRADES if not lg else None),
             }
             sess.append(row)
             for key in (
@@ -1719,6 +1781,7 @@ def data_quality(
                 "known_charges",
             ):
                 tot[key] += row[key]
+            tot["known_charges_exact"] += known_sum
             tot["policy_legs"] += sum(t["exit_reason"] == "policy_allocation" for t in lg)
             for x in ex:
                 if x["kind"] in (
@@ -1726,6 +1789,7 @@ def data_quality(
                     "overfill",
                     "late_or_unintended_execution",
                     "no_price_or_qty",
+                    "product_unverified",
                 ):
                     examples.append(
                         {
@@ -1735,14 +1799,26 @@ def data_quality(
                         }
                     )
         all_known = not tot["unknown_charge_fills"] and all(r_["net"] is not None for r_ in sess)
+        unknown_sessions = sum(r_["charges_note"] == NET_NOTE_CHARGES_UNKNOWN for r_ in sess)
+        open_sessions = sum(r_["charges_note"] == NET_NOTE_NO_CLOSED_TRADES for r_ in sess)
+        if all_known:
+            net_note = None
+        elif unknown_sessions or tot["unknown_charge_fills"]:
+            net_note = NET_NOTE_CHARGES_UNKNOWN
+        else:
+            net_note = (
+                f"net n/a (open or incomplete positions on {open_sessions} "
+                f"session{'' if open_sessions == 1 else 's'})"
+            )
         out.append(
             {
                 "strategy": name,
                 "session_counts": counts,
                 "sessions_total": len(sess),
+                "sessions_definition": SESSIONS_WITH_FILLS,
                 "fully_reliable_sessions": counts["tag-verified"],
                 "outside_default_window_sessions": sum(not r_["in_default_window"] for r_ in sess),
-                "gross": round(tot["gross"], 2),
+                "gross": rupees(tot["gross"]),
                 "pnl_tag_verified": round(tot["pnl_tag_verified"], 2),
                 "pnl_single_holder": round(tot["pnl_single_holder"], 2),
                 "pnl_policy_allocated": round(tot["pnl_policy_allocated"], 2),
@@ -1769,9 +1845,11 @@ def data_quality(
                     "unknown_share": round(tot["unknown_charge_fills"] / tot["fills"], 4)
                     if tot["fills"]
                     else 0.0,
-                    "known_charges": round(tot["known_charges"], 2),
-                    "net": round(tot["gross"] - tot["known_charges"], 2) if all_known else None,
-                    "net_note": None if all_known else "net n/a (charges unknown)",
+                    "known_charges": rupees(tot["known_charges_exact"]),
+                    "net": net_rupees(tot["gross"], tot["known_charges_exact"])
+                    if all_known
+                    else None,
+                    "net_note": net_note,
                 },
                 "sessions": sess,
             }

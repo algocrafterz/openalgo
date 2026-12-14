@@ -51,6 +51,8 @@ export interface DataQualityStrategy {
   strategy: string
   session_counts: Record<DataQualitySession['reliability'], number>
   sessions_total: number
+  /** What sessions_total counts: strategy sessions with fills, assessed or not. */
+  sessions_definition?: string
   fully_reliable_sessions: number
   outside_default_window_sessions: number
   gross: number
@@ -314,7 +316,7 @@ export interface GradingReport {
   preliminary: Grade | null
   assessment: 'validated' | 'preliminary' | 'none'
   overall_note: string | null
-  sample: { trades: number; sessions: number }
+  sample: { trades: number; sessions: number; sessions_definition?: string }
 }
 
 export interface PerformanceInsights {
@@ -424,7 +426,9 @@ export interface StrategyVerdict {
   /** Trades the verdict judged (known charge, complete and not policy-allocated sessions). */
   trades: number
   trades_total: number
+  /** Distinct trade dates of the assessed trades (sessions_definition). */
   sessions: number
+  sessions_definition?: string
   min_trades: number
   min_sessions: number
   /** The edge check over the same trades; Positive and Negative need its support. */
@@ -481,8 +485,10 @@ export interface StrategyDailyPerformance {
   recovery_factor_trades_total?: number
   best_win_streak?: number
   best_loss_streak?: number
-  best_day?: number
-  worst_day?: number
+  /** Gross (before charges) best and worst calendar day; null without a trade. */
+  best_day?: number | null
+  worst_day?: number | null
+  best_worst_day_basis?: string
   trading_days?: number
   calendar_days?: number
   daily_pnl?: DailyPnlPoint[]
@@ -506,7 +512,7 @@ export interface StrategyDailyPerformance {
   daily_pnl_net?: DailyPnlPoint[]
   verdict?: StrategyVerdict
   edge_trades_total?: number
-  /** Estimated charges as a percent of gross profit; null when there is no gross profit. */
+  /** Charges as a percent of gross P&L (winners less losers); null unless gross P&L > 0. */
   charges_pct_of_gross?: number | null
   /** Gross traded value (entry plus exit) the charges were estimated on. */
   turnover?: number

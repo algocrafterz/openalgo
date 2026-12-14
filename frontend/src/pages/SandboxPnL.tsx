@@ -26,15 +26,16 @@ import { useAuthStore } from '@/stores/authStore'
 
 interface DailyPnL {
   date: string
-  realized_pnl: number
-  positions_unrealized: number
-  holdings_unrealized: number
-  total_unrealized: number
-  total_mtm: number
-  /** Brokerage and statutory charges paid that day. */
-  charges: number
-  /** total_mtm less the day's charges. */
-  net_mtm: number
+  /** null: not recorded for that day (a missed snapshot); never zero. */
+  realized_pnl: number | null
+  positions_unrealized: number | null
+  holdings_unrealized: number | null
+  total_unrealized: number | null
+  total_mtm: number | null
+  /** Brokerage and statutory charges paid that day; null when not recorded. */
+  charges: number | null
+  /** total_mtm less the day's charges; null when either is not recorded. */
+  net_mtm: number | null
   portfolio_value: number
 }
 
@@ -85,7 +86,6 @@ interface Summary {
   today_charges: number
   total_charges: number
   today_net_mtm: number
-  all_time_net_realized_pnl: number
 }
 
 interface SandboxData {
@@ -96,15 +96,38 @@ interface SandboxData {
   trades: Trade[]
 }
 
-function getPnLColor(value: number): string {
+/** Shown for a day's figure the snapshot did not record; never a zero. */
+const NOT_RECORDED = 'Not recorded'
+
+function getPnLColor(value: number | null): string {
+  if (value == null) return 'text-muted-foreground'
   if (value > 0) return 'text-green-500'
   if (value < 0) return 'text-red-500'
   return ''
 }
 
+/**
+ * What the charges total covers, read from the history rows the page has.
+ * Charges were not always recorded, so the total can cover fewer days than
+ * the all-time realized P&L. The first day is known only when an older row
+ * shows the history before it, and the coverage is whole only when no later
+ * day is Not recorded.
+ */
+function chargesCoverage(days: DailyPnL[]): string {
+  const ordered = [...days].sort((a, b) => a.date.localeCompare(b.date))
+  const first = ordered.findIndex((day) => day.charges != null && day.charges > 0)
+  if (first === -1) return 'Partial coverage'
+  const since = ordered[first].date
+  const gap = ordered.slice(first).some((day) => day.charges == null)
+  if (first === 0 || gap) return `Partial coverage, first recorded ${since}`
+  return `Charges recorded since ${since}`
+}
+
 export default function SandboxPnL() {
   const { user } = useAuthStore()
   const formatCurrency = useMemo(() => makeFormatCurrency(user?.broker), [user?.broker])
+  const recordedValue = (value: number | null) =>
+    value == null ? NOT_RECORDED : formatCurrency(value)
   const [data, setData] = useState<SandboxData | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [activeTab, setActiveTab] = useState('daily')
@@ -153,8 +176,8 @@ export default function SandboxPnL() {
     today_charges: 0,
     total_charges: 0,
     today_net_mtm: 0,
-    all_time_net_realized_pnl: 0,
   }
+  const coverage = chargesCoverage(data?.daily_pnl ?? [])
 
   return (
     <div className="container mx-auto py-6 px-4">
@@ -242,7 +265,7 @@ export default function SandboxPnL() {
         {/* All-Time Realized P&L */}
         <Card>
           <CardContent className="p-4">
-            <div className="text-sm text-muted-foreground">All-Time P&L</div>
+            <div className="text-sm text-muted-foreground">All-Time Gross Realized P&L</div>
             <div className={cn('text-2xl font-bold', getPnLColor(summary.all_time_realized_pnl))}>
               {formatCurrency(summary.all_time_realized_pnl)}
             </div>
@@ -256,8 +279,9 @@ export default function SandboxPnL() {
         </Card>
       </div>
 
-      {/* Charges. The cards above are before charges, as a position book is. */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+      {/* Charges. The cards above are before charges, as a position book is.
+          No lifetime net figure: charges were not recorded for the whole history. */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
         <Card>
           <CardContent className="p-4">
             <div className="text-sm text-muted-foreground">Charges</div>
@@ -280,21 +304,8 @@ export default function SandboxPnL() {
           <CardContent className="p-4">
             <div className="text-sm text-muted-foreground">Charges</div>
             <div className="text-2xl font-bold">{formatCurrency(summary.total_charges)}</div>
-            <Badge variant="outline" className="mt-1">
-              Lifetime
-            </Badge>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4">
-            <div className="text-sm text-muted-foreground">Realized Net of Charges</div>
-            <div
-              className={cn('text-2xl font-bold', getPnLColor(summary.all_time_net_realized_pnl))}
-            >
-              {formatCurrency(summary.all_time_net_realized_pnl)}
-            </div>
-            <Badge variant="outline" className="mt-1">
-              Lifetime
+            <Badge variant="outline" className="mt-1" data-testid="charges-coverage">
+              {coverage}
             </Badge>
           </CardContent>
         </Card>
@@ -356,38 +367,40 @@ export default function SandboxPnL() {
                         <TableRow key={day.date}>
                           <TableCell className="font-semibold">{day.date}</TableCell>
                           <TableCell className={cn('text-right', getPnLColor(day.realized_pnl))}>
-                            {formatCurrency(day.realized_pnl)}
+                            {recordedValue(day.realized_pnl)}
                           </TableCell>
                           <TableCell
                             className={cn('text-right', getPnLColor(day.positions_unrealized))}
                           >
-                            {formatCurrency(day.positions_unrealized)}
+                            {recordedValue(day.positions_unrealized)}
                           </TableCell>
                           <TableCell
                             className={cn('text-right', getPnLColor(day.holdings_unrealized))}
                           >
-                            {formatCurrency(day.holdings_unrealized)}
+                            {recordedValue(day.holdings_unrealized)}
                           </TableCell>
                           <TableCell
                             className={cn('text-right', getPnLColor(day.total_unrealized))}
                           >
-                            {formatCurrency(day.total_unrealized)}
+                            {recordedValue(day.total_unrealized)}
                           </TableCell>
                           <TableCell
                             className={cn('text-right font-bold', getPnLColor(day.total_mtm))}
                           >
-                            {formatCurrency(day.total_mtm)}
-                          </TableCell>
-                          <TableCell className="text-right">
-                            {formatCurrency(day.charges ?? 0)}
+                            {recordedValue(day.total_mtm)}
                           </TableCell>
                           <TableCell
                             className={cn(
-                              'text-right font-bold',
-                              getPnLColor(day.net_mtm ?? day.total_mtm)
+                              'text-right',
+                              day.charges == null && 'text-muted-foreground'
                             )}
                           >
-                            {formatCurrency(day.net_mtm ?? day.total_mtm)}
+                            {recordedValue(day.charges)}
+                          </TableCell>
+                          <TableCell
+                            className={cn('text-right font-bold', getPnLColor(day.net_mtm))}
+                          >
+                            {recordedValue(day.net_mtm)}
                           </TableCell>
                           <TableCell className="text-right text-primary">
                             {formatCurrency(day.portfolio_value)}
@@ -433,7 +446,7 @@ export default function SandboxPnL() {
                         <TableHead className="text-right">Avg Price</TableHead>
                         <TableHead className="text-right">LTP</TableHead>
                         <TableHead className="text-right">Today's P&L</TableHead>
-                        <TableHead className="text-right">All-Time P&L</TableHead>
+                        <TableHead className="text-right">All-Time Gross Realized P&L</TableHead>
                         <TableHead>Status</TableHead>
                         <TableHead>Last Updated</TableHead>
                       </TableRow>

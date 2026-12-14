@@ -264,7 +264,8 @@ def _mode_side(enriched: list[dict]) -> dict:
     return {
         "trades": len(enriched),
         "net_trades": len(known),
-        "net_pnl": round(net_total, 2) if known else None,
+        # One rounding rule with the cards and the banner (fill_accounting.net_rupees).
+        "net_pnl": fill_accounting.net_rupees(gross_known, charges) if known else None,
         "net_per_trade": round(net_total / len(known), 2) if known else None,
         "gross_per_trade": round(gross_known / len(known), 2) if known else None,
         "charges_per_trade": round(charges / len(known), 2) if known else None,

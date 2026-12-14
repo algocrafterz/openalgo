@@ -22,12 +22,16 @@ export const CATEGORY: Record<
   'incomplete-or-integrity': { label: 'incomplete / integrity', variant: 'destructive' },
 }
 
-/** "12 sessions: 8 tag-verified, 4 policy-allocated (not proven)" - zero categories omitted. */
+/**
+ * "12 sessions with fills: 8 tag-verified, 4 policy-allocated (not proven)" - zero categories
+ * omitted. Every strategy session with a fill counts, assessed or not, so this can be larger than
+ * the verdict's traded sessions, which count only the dates of assessed trades.
+ */
 export function sessionSummary(s: DataQualityStrategy): string {
   const parts = (Object.keys(CATEGORY) as DataQualitySession['reliability'][])
     .filter((c) => s.session_counts[c] > 0)
     .map((c) => `${s.session_counts[c]} ${CATEGORY[c].label}`)
-  return `${s.sessions_total} session${s.sessions_total === 1 ? '' : 's'}: ${parts.join(', ')}`
+  return `${s.sessions_total} session${s.sessions_total === 1 ? '' : 's'} with fills: ${parts.join(', ')}`
 }
 
 const EXCEPTION_LABEL: Record<string, string> = {
@@ -35,6 +39,7 @@ const EXCEPTION_LABEL: Record<string, string> = {
   overfill: 'overfill',
   late_or_unintended_execution: 'late-or-unintended',
   no_price_or_qty: 'no-price',
+  product_unverified: 'product-unverified',
 }
 
 /** One line per execution exception: headline (as executed) and the alternative side by side. */

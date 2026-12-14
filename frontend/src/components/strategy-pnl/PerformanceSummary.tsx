@@ -79,7 +79,7 @@ export function ProfitabilitySection({
           value={String(daily.trades_count ?? 0)}
           hint={
             daily.insights?.verdict
-              ? `${daily.insights.verdict.sessions} traded sessions`
+              ? `${daily.insights.verdict.sessions} traded sessions of assessed trades`
               : undefined
           }
         />
@@ -120,9 +120,9 @@ export function RiskSection({
           hint={
             daily.max_drawdown == null
               ? (daily.max_drawdown_unavailable_reason ?? undefined)
-              : `${daily.max_drawdown_trades ?? 0} of ${daily.max_drawdown_trades_total ?? 0} trades with ${knownChargesWord(daily)} charges`
+              : `by day, ${daily.max_drawdown_trades ?? 0} of ${daily.max_drawdown_trades_total ?? 0} trades with ${knownChargesWord(daily)} charges`
           }
-          negative={daily.max_drawdown != null}
+          negative={daily.max_drawdown != null && daily.max_drawdown < 0}
         />
         <MetricCard
           label="Calmar (net)"

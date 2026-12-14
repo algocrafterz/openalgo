@@ -950,8 +950,357 @@ def test_a_missed_snapshot_gets_that_days_charges_from_that_days_trades(monkeypa
         release_sessions()
 
     snapshot = SandboxDailyPnL.query.filter_by(user_id=USER, date=yesterday).first()
-    # No P&L was realized, so only the charges make this a day worth a row.
+    # The day traded, so it gets a row with that day's charges.
     assert snapshot is not None
     assert snapshot.charges == D("20.00")
-    assert snapshot.realized_pnl == 0
+    # The catch-up cannot know the day's P&L, so it is stored as not recorded
+    # (NULL). This assertion read `== 0` before Stage 2: that 0 was the
+    # all-time cumulative realized P&L of an account that had realized nothing.
+    assert snapshot.realized_pnl is None
+    assert snapshot.total_mtm is None
     db_session.remove()
+
+
+def _set_all_time_realized(amount):
+    """Give the funds row the shape the catch-up meets after the daily reset."""
+    from sqlalchemy import text
+
+    from database.sandbox_db import db_session
+
+    db_session.execute(
+        text(
+            "UPDATE sandbox_funds SET realized_pnl = :amount, today_realized_pnl = 0.00 "
+            "WHERE user_id = :user"
+        ),
+        {"amount": str(amount), "user": USER},
+    )
+    db_session.commit()
+    db_session.remove()
+
+
+def test_a_missed_snapshot_never_stores_the_all_time_realized_as_the_days(monkeypatch):
+    """The real 2026-12-11 catch-up row stored -48,884.44, the account's
+    all-time realized P&L, for a day whose fills realized +16,431.28."""
+    from database.sandbox_db import SandboxDailyPnL, SandboxTrades, db_session
+    from sandbox import catch_up_processor
+
+    monkeypatch.setattr(catch_up_processor, "is_pnl_snapshot_day", lambda day: True)
+    yesterday = date.today() - timedelta(days=1)
+    _set_all_time_realized(D("-48884.44"))
+    db_session.add(
+        SandboxTrades(
+            tradeid="TRADE-SNAPSHOT-CUM",
+            orderid="SNAPSHOT-CUM",
+            user_id=USER,
+            symbol="RELIANCE",
+            exchange="NSE",
+            action="SELL",
+            quantity=1,
+            price=D("2500.00"),
+            product="MIS",
+            trade_timestamp=datetime.combine(yesterday, time(10, 0)),
+            total_charges=D("6.50"),
+        )
+    )
+    db_session.commit()
+    db_session.remove()
+
+    with only_funds_of(USER):
+        catch_up_processor.catch_up_daily_pnl_snapshot()
+        release_sessions()
+
+    snapshot = SandboxDailyPnL.query.filter_by(user_id=USER, date=yesterday).first()
+    assert snapshot is not None
+    assert snapshot.realized_pnl is None
+    assert snapshot.positions_unrealized_pnl is None
+    assert snapshot.holdings_unrealized_pnl is None
+    assert snapshot.total_mtm is None
+    assert snapshot.charges == D("6.50")
+    db_session.remove()
+
+
+def test_a_missed_day_without_trades_gets_no_row(monkeypatch):
+    """The old guard wrote a row whenever the all-time figure was not zero,
+    cloning it onto days nobody traded."""
+    from database.sandbox_db import SandboxDailyPnL, db_session
+    from sandbox import catch_up_processor
+
+    monkeypatch.setattr(catch_up_processor, "is_pnl_snapshot_day", lambda day: True)
+    yesterday = date.today() - timedelta(days=1)
+    _set_all_time_realized(D("-59077.05"))
+
+    with only_funds_of(USER):
+        catch_up_processor.catch_up_daily_pnl_snapshot()
+        release_sessions()
+
+    assert SandboxDailyPnL.query.filter_by(user_id=USER, date=yesterday).first() is None
+    db_session.remove()
+
+
+def test_the_history_shows_not_recorded_figures_as_none_never_zero():
+    """Three real shapes from sandbox_daily_pnl: a 23:59 row with recorded
+    charges (2026-12-09), a 23:59 row from before charges were recorded
+    (2026-11-25, charges stored 0), and a catch-up row after the migration
+    (2026-12-11, P&L NULL, charges summed from that day's trades)."""
+    from sqlalchemy import null
+
+    from database.sandbox_db import SandboxDailyPnL, db_session
+
+    def row(day, realized, positions, holdings, total, charges, value):
+        def stored(value):
+            # null(), not None: None would take the column default, 0.
+            return null() if value is None else value
+
+        realized, positions, holdings, total = map(stored, (realized, positions, holdings, total))
+        return SandboxDailyPnL(
+            user_id=USER,
+            date=day,
+            realized_pnl=realized,
+            positions_unrealized_pnl=positions,
+            holdings_unrealized_pnl=holdings,
+            total_mtm=total,
+            charges=charges,
+            available_balance=value,
+            used_margin=D("0"),
+            portfolio_value=value,
+        )
+
+    db_session.add_all(
+        [
+            row(
+                date(2026, 12, 9),
+                D("8705.64"),
+                D("0"),
+                D("-40.42"),
+                D("8665.22"),
+                D("7117.68"),
+                D("9943436.13"),
+            ),
+            row(
+                date(2026, 11, 25),
+                D("19407.72"),
+                D("0"),
+                D("-1472.98"),
+                D("17934.74"),
+                D("0"),
+                D("9955692.97"),
+            ),
+            row(date(2026, 12, 11), None, None, None, None, D("6585.11"), D("9933692.99")),
+        ]
+    )
+    # 2026-11-25 traded (110 fills, every one stored with 0 charges), so its
+    # stored 0 is unknown rather than free; 2026-12-09 and 2026-12-11 traded
+    # with every fill charged.
+    db_session.add_all(
+        [
+            _trade_on(date(2026, 11, 25), D("0.00"), "HIST-1125"),
+            _trade_on(date(2026, 12, 9), D("7117.68"), "HIST-1209"),
+            _trade_on(date(2026, 12, 11), D("6585.11"), "HIST-1211"),
+        ]
+    )
+    db_session.commit()
+    db_session.remove()
+
+    payload, status, _ = _request("api_my_pnl_data")
+
+    assert status == 200, payload
+    days = {day["date"]: day for day in payload["data"]["daily_pnl"]}
+    recorded = days["2026-12-09"]
+    assert recorded["realized_pnl"] == 8705.64
+    assert recorded["total_unrealized"] == -40.42
+    assert recorded["charges"] == 7117.68
+    assert recorded["net_mtm"] == float(D("8665.22") - D("7117.68"))
+    before_charges = days["2026-11-25"]
+    assert before_charges["realized_pnl"] == 19407.72
+    assert before_charges["charges"] is None
+    assert before_charges["net_mtm"] is None
+    catch_up = days["2026-12-11"]
+    for key in (
+        "realized_pnl",
+        "positions_unrealized",
+        "holdings_unrealized",
+        "total_unrealized",
+        "total_mtm",
+        "net_mtm",
+    ):
+        assert catch_up[key] is None, key
+    assert catch_up["charges"] == 6585.11
+
+    from blueprints.sandbox import daily_trade_stats, generate_daily_pnl_csv
+
+    records = SandboxDailyPnL.query.filter_by(user_id=USER).order_by(SandboxDailyPnL.date).all()
+    lines = list(csv.reader(io.StringIO(generate_daily_pnl_csv(records, daily_trade_stats(USER)))))
+    db_session.remove()
+    by_date = {line[0]: line for line in lines[1:]}
+    assert by_date["2026-12-11"][1] == "Not recorded"
+    assert by_date["2026-12-11"][7] == "6585.11"
+    assert by_date["2026-11-25"][7] == "Not recorded"
+    assert by_date["2026-12-09"][1] == "8705.64"
+
+
+def _trade_on(day, charges, tradeid, *, omit_charges=False):
+    """A sandbox_trades row on an IST day, shaped as the execution engine writes it.
+
+    ``omit_charges`` leaves total_charges out, so the column default (0.00)
+    fills it, as on every trade written before sandbox charges existed.
+    """
+    from database.sandbox_db import SandboxTrades
+
+    fields = {
+        "tradeid": tradeid,
+        "orderid": f"ORD-{tradeid}",
+        "user_id": USER,
+        "symbol": "RELIANCE",
+        "exchange": "NSE",
+        "action": "BUY",
+        "quantity": 1,
+        "price": D("2500.00"),
+        "product": "MIS",
+        "trade_timestamp": datetime.combine(day, time(10, 15)),
+    }
+    if not omit_charges:
+        fields["total_charges"] = charges
+    return SandboxTrades(**fields)
+
+
+def _history_row(day, *, charges=None, realized=D("0"), total=D("0"), holdings=D("0")):
+    """A 23:59 sandbox_daily_pnl row. ``charges`` None leaves the column to its default."""
+    from database.sandbox_db import SandboxDailyPnL
+
+    fields = {
+        "user_id": USER,
+        "date": day,
+        "realized_pnl": realized,
+        "positions_unrealized_pnl": D("0"),
+        "holdings_unrealized_pnl": holdings,
+        "total_mtm": total,
+        "available_balance": D("10000000"),
+        "used_margin": D("0"),
+        "portfolio_value": D("10000000"),
+    }
+    if charges is not None:
+        fields["charges"] = charges
+    return SandboxDailyPnL(**fields)
+
+
+def _history_by_date():
+    payload, status, _ = _request("api_my_pnl_data")
+    assert status == 200, payload
+    return {day["date"]: day for day in payload["data"]["daily_pnl"]}
+
+
+def _csv_by_date():
+    from blueprints.sandbox import daily_trade_stats, generate_daily_pnl_csv
+    from database.sandbox_db import SandboxDailyPnL, db_session
+
+    records = SandboxDailyPnL.query.filter_by(user_id=USER).order_by(SandboxDailyPnL.date).all()
+    text = generate_daily_pnl_csv(records, daily_trade_stats(USER))
+    db_session.remove()
+    return {line[0]: line for line in list(csv.reader(io.StringIO(text)))[1:]}
+
+
+def test_zero_charge_case_a_a_day_without_trades_shows_a_real_zero():
+    """Real shape: the 2026-09-07 23:59 row (every figure 0, charges 0) on a
+    day with no fills. Nothing was traded, so nothing was paid: Rs 0."""
+    from database.sandbox_db import db_session
+
+    db_session.add(_history_row(date(2026, 9, 7), charges=D("0.00")))
+    db_session.commit()
+    db_session.remove()
+
+    day = _history_by_date()["2026-09-07"]
+    assert day["charges"] == 0.0
+    assert day["net_mtm"] == 0.0
+    line = _csv_by_date()["2026-09-07"]
+    assert line[7] == "0.0"
+    assert line[8] == "0.0"
+
+
+def test_zero_charge_case_b_a_traded_day_with_missing_charges_is_not_recorded():
+    """Real shapes: 2026-11-25 (23:59 row, charges 0, fills all stored with 0
+    charges) and a day where one fill carries a charge and another does not."""
+    from database.sandbox_db import db_session
+
+    db_session.add_all(
+        [
+            _history_row(
+                date(2026, 11, 25),
+                charges=D("0.00"),
+                realized=D("19407.72"),
+                total=D("17934.74"),
+                holdings=D("-1472.98"),
+            ),
+            _trade_on(date(2026, 11, 25), D("0.00"), "ZC-B-1"),
+            _trade_on(date(2026, 11, 25), D("0.00"), "ZC-B-2"),
+            _history_row(date(2026, 11, 26), charges=D("12.40")),
+            _trade_on(date(2026, 11, 26), D("12.40"), "ZC-B-3"),
+            _trade_on(date(2026, 11, 26), D("0.00"), "ZC-B-4"),
+        ]
+    )
+    db_session.commit()
+    db_session.remove()
+
+    days = _history_by_date()
+    for key in ("2026-11-25", "2026-11-26"):
+        assert days[key]["charges"] is None, key
+        assert days[key]["net_mtm"] is None, key
+    # The gross figure of the 23:59 row is still shown.
+    assert days["2026-11-25"]["total_mtm"] == 17934.74
+    lines = _csv_by_date()
+    assert lines["2026-11-25"][7] == "Not recorded"
+    assert lines["2026-11-26"][7] == "Not recorded"
+
+
+def test_zero_charge_case_c_a_zero_cannot_be_confirmed_so_it_stays_not_recorded():
+    """With charges switched off a fill is stored with 0 charges, and the
+    23:59 snapshot stores 0 for the day. No trade or row records that the
+    switch was off at the time of the fill, so the zero cannot be confirmed
+    and the day reads Not recorded, not Rs 0."""
+    from database.sandbox_db import SandboxTrades, db_session
+
+    payload, status, _ = _request(
+        "api_save_charge_settings", method="POST", body={"enabled": False}
+    )
+    assert status == 200, payload
+    _fill("BUY", 50, D("2500"))
+    assert _trades()[0]["total"] == 0
+    traded_on = SandboxTrades.query.filter_by(user_id=USER).first().trade_timestamp.date()
+    db_session.remove()
+    db_session.add(_history_row(traded_on, charges=D("0.00")))
+    db_session.commit()
+    db_session.remove()
+
+    day = _history_by_date()[traded_on.isoformat()]
+    assert day["charges"] is None
+    assert day["net_mtm"] is None
+
+
+def test_zero_charge_case_d_a_default_or_missing_record_is_never_a_confirmed_zero(
+    monkeypatch,
+):
+    """A row whose charges column took its default (0.00) on a traded day, and
+    a trade whose total_charges took its default, are not a confirmed zero.
+    When the trades cannot be read at all, no stored zero is trusted."""
+    import blueprints.sandbox as sandbox_views
+    from database.sandbox_db import db_session
+
+    db_session.add_all(
+        [
+            _history_row(date(2026, 12, 2)),
+            _trade_on(date(2026, 12, 2), None, "ZC-D-1", omit_charges=True),
+            _history_row(date(2026, 12, 3), charges=D("0.00")),
+        ]
+    )
+    db_session.commit()
+    db_session.remove()
+
+    days = _history_by_date()
+    assert days["2026-12-02"]["charges"] is None
+    # 2026-12-03 has no trades: a real zero while the trades can be read.
+    assert days["2026-12-03"]["charges"] == 0.0
+
+    monkeypatch.setattr(sandbox_views, "daily_trade_stats", lambda user_id: None)
+    days = _history_by_date()
+    assert days["2026-12-02"]["charges"] is None
+    assert days["2026-12-03"]["charges"] is None
+    assert days["2026-12-03"]["net_mtm"] is None

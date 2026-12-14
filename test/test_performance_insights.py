@@ -709,7 +709,7 @@ def test_return_metrics_need_ten_sessions_as_well_as_thirty_trades():
 def test_overall_note_uses_plain_metric_names_and_ends_with_a_full_stop():
     r = ps.grade_report(_good_values(cost_pct_of_gross=None), trades=100, sessions=80)
     assert r["overall"] is None
-    assert r["overall_note"].startswith("Not graded: charges as a share of gross profit")
+    assert r["overall_note"].startswith("Not graded: charges as a share of gross P&L")
     assert r["overall_note"].endswith(".") and "_" not in r["overall_note"]
 
 

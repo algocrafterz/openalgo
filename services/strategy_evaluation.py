@@ -154,7 +154,7 @@ def _profitability(m: dict) -> list[dict]:
         ),
         _sub(
             "charges_share",
-            "Charges as a share of gross profit",
+            "Charges as a share of gross P&L",
             5,
             share_points,
             share,

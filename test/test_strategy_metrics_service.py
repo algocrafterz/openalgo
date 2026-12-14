@@ -146,6 +146,9 @@ def test_empty_trade_list_returns_zeroed_metrics_not_an_error():
     assert m["net_profit"] == 0.0
     assert m["profit_factor"] == 0.0
     assert len(m["daily_pnl"]) == 3
+    # no trade, no best or worst day: null, never a 0.0 that reads as a flat day
+    assert m["best_day"] is None and m["worst_day"] is None
+    assert m["best_worst_day_basis"].startswith("gross")
 
 
 @pytest.mark.parametrize(

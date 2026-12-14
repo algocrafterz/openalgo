@@ -52,8 +52,8 @@ def test_hour_breakdown_by_exit_hour():
         ]
     )
     assert rows == [
-        {"hour": 9, "trades": 1, "net_pnl": 7.0, "win_rate": 100.0},
-        {"hour": 10, "trades": 2, "net_pnl": 6.0, "win_rate": 50.0},
+        {"hour": 9, "trades": 1, "net_pnl": 7.0, "basis": "gross", "win_rate": 100.0},
+        {"hour": 10, "trades": 2, "net_pnl": 6.0, "basis": "gross", "win_rate": 50.0},
     ]
 
 
@@ -66,7 +66,13 @@ def test_weekday_breakdown_mon_first_present_only():
         ]
     )
     assert [r["weekday"] for r in rows] == ["Mon", "Fri"]
-    assert rows[1] == {"weekday": "Fri", "trades": 2, "net_pnl": 8.0, "win_rate": 100.0}
+    assert rows[1] == {
+        "weekday": "Fri",
+        "trades": 2,
+        "net_pnl": 8.0,
+        "basis": "gross",
+        "win_rate": 100.0,
+    }
 
 
 def test_net_equity_curve_subtracts_costs_and_reports_coverage():

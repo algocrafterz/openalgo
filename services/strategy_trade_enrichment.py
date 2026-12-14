@@ -24,7 +24,7 @@ from sqlalchemy import text
 from database.engine_factory import create_db_engine
 from portfolio.broker_fees import attention_for, fees_for
 from portfolio.costs import india_delivery, india_intraday
-from services.fill_accounting import SCHEDULE_NOTE
+from services.fill_accounting import SCHEDULE_NOTE, net_rupees, rupees
 from utils.logging import get_logger
 from utils.thread_safe_cache import LockedTTLCache
 
@@ -509,14 +509,16 @@ def _charge_metrics(trades: list[dict], costs: list[float | None]) -> dict:
         (float(t["entry_price"]) + float(t["exit_price"])) * float(t["closed_quantity"])
         for t in trades
     )
-    est_costs = round(sum(costs), 2) if all_costed else None
+    # One rounding rule with the banner and the Sandbox vs Live table (fill_accounting.rupees).
+    est_costs = rupees(sum(costs)) if all_costed else None
     return {
         **charges_basis(trades),
         **_net_trade_stats(trades, costs),
         "est_costs": est_costs,
-        "net_after_costs": round(gross - est_costs, 2) if est_costs is not None else None,
-        # Share of the gross profit the charges take. Undefined without a gross profit (a
-        # losing day has nothing for charges to "eat"); above 100 means charges exceed profit.
+        "net_after_costs": net_rupees(gross, sum(costs)) if est_costs is not None else None,
+        # Share of the gross P&L (winners less losers, before charges) the charges take, not of
+        # the gross profit (winners only). Undefined without a positive gross P&L (a losing day
+        # has nothing for charges to "eat"); above 100 means charges exceed the gross P&L.
         "charges_pct_of_gross": (
             round(100.0 * est_costs / gross, 2) if est_costs is not None and gross > 0 else None
         ),
@@ -654,16 +656,20 @@ _WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
 
 def _bucket_row(key: str, label, pnls: list[float]) -> dict:
+    """One breakdown row. Every caller passes gross realized P&L (before charges), so `net_pnl`
+    is gross despite its name; the key stays for compatibility and `basis` says so."""
     return {
         key: label,
         "trades": len(pnls),
         "net_pnl": round(sum(pnls), 2),
+        "basis": "gross",
         "win_rate": round(100.0 * sum(1 for p in pnls if p > 0) / len(pnls), 2),
     }
 
 
 def hour_breakdown(trades: list[dict]) -> list[dict]:
-    """Trades, net P&L and win rate by EXIT hour (IST, from closed_at), hour ascending.
+    """Trades, gross P&L (before charges, key `net_pnl`) and win rate by EXIT hour (IST, from
+    closed_at), hour ascending.
 
     Trades with no parseable closed_at are left out. See entry_hour_breakdown for entry hour.
     """
@@ -681,7 +687,8 @@ def hour_breakdown(trades: list[dict]) -> list[dict]:
 
 
 def weekday_breakdown(trades: list[dict]) -> list[dict]:
-    """Trades, net P&L and win rate by weekday of trade_date, Mon first, present days only."""
+    """Trades, gross P&L (key `net_pnl`) and win rate by weekday of trade_date, Mon first,
+    present days only."""
     buckets: dict[int, list[float]] = {}
     for t in trades:
         try:
@@ -754,7 +761,8 @@ def hold_stats(trades: list[dict]) -> dict:
 
 
 def entry_hour_breakdown(trades: list[dict]) -> list[dict]:
-    """Trades, net P&L, win rate and average hold by ENTRY hour (from opened_at), ascending.
+    """Trades, gross P&L (key `net_pnl`), win rate and average hold by ENTRY hour (from
+    opened_at), ascending.
     Trades without an entry time are left out."""
     buckets: dict[int, list[dict]] = {}
     for t in trades:
@@ -795,7 +803,7 @@ def _hold_bucket(trade: dict) -> str | None:
 
 
 def hold_bucket_breakdown(trades: list[dict]) -> list[dict]:
-    """Trades, net P&L, win rate and average P&L by holding-time bucket, in fixed order,
+    """Trades, gross P&L (key `net_pnl`), win rate and average P&L by holding-time bucket, in fixed order,
     only buckets with trades. Overnight means the entry and exit dates differ."""
     buckets: dict[str, list[float]] = {}
     for t in trades:

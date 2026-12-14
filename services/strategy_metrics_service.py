@@ -298,9 +298,13 @@ def compute_metrics(
         "recovery_factor_trades_total": perf_fields["max_drawdown_trades_total"],
         "best_win_streak": best_win_streak,
         "best_loss_streak": best_loss_streak,
-        "best_day": round(float(daily_pnl.max()), 2) if len(daily_pnl) else 0.0,
-        "worst_day": round(float(daily_pnl.min()), 2) if len(daily_pnl) else 0.0,
+        # Gross (before charges) calendar-day P&L; None, not 0, without a trade. The net best
+        # and worst days are in insights.concentration.
+        "best_day": round(float(daily_pnl.max()), 2) if trades_count and len(daily_pnl) else None,
+        "worst_day": round(float(daily_pnl.min()), 2) if trades_count and len(daily_pnl) else None,
+        "best_worst_day_basis": "gross P&L per calendar day, before charges",
         "trading_days": int((daily_pnl != 0).sum()),
+        "trading_days_definition": "calendar days with a non-zero gross P&L",
         "calendar_days": len(daily_pnl),
         "daily_pnl": [
             {"date": d.strftime("%Y-%m-%d"), "pnl": round(float(v), 2)}

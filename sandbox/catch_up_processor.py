@@ -342,7 +342,7 @@ def catch_up_daily_pnl_snapshot():
     try:
         from datetime import date, timedelta
 
-        from sqlalchemy import func
+        from sqlalchemy import func, null
 
         from database.sandbox_db import (
             SandboxDailyPnL,
@@ -381,47 +381,37 @@ def catch_up_daily_pnl_snapshot():
                 logger.debug(f"Catch-up: Yesterday's snapshot already exists for user {user_id}")
                 continue
 
-            # Calculate yesterday's P&L from available data
-            # Since we don't have exact yesterday's values, use what we can reconstruct:
-            # - All-time realized - today's realized = yesterday's (approximate)
-            all_time_realized = Decimal(str(funds.realized_pnl or 0))
-            today_realized = Decimal(str(funds.today_realized_pnl or 0))
-
-            # Yesterday's realized = All-time - Today's
-            # This is approximate but better than nothing
-            yesterday_realized = all_time_realized - today_realized
-
-            # For unrealized, we can't know yesterday's values accurately
-            # So we'll set them to 0 (positions may have changed)
-            positions_unrealized = Decimal("0.00")
-            holdings_unrealized = Decimal("0.00")
-
+            # Yesterday's realized and unrealized P&L cannot be reconstructed
+            # here. The daily reset runs before this task, so the funds row no
+            # longer holds yesterday's figure, and "all-time minus today" is the
+            # all-time cumulative figure, not a day's. They are stored as NULL,
+            # which the history page shows as "Not recorded".
+            #
             # Charges need no reconstruction: every trade carries what it
             # paid, so yesterday's are the sum over yesterday's trades.
             day_start = datetime.combine(yesterday, datetime.min.time())
-            yesterday_charges = Decimal(
-                str(
-                    db_session.query(func.coalesce(func.sum(SandboxTrades.total_charges), 0))
-                    .filter(
-                        SandboxTrades.user_id == user_id,
-                        SandboxTrades.trade_timestamp >= day_start,
-                        SandboxTrades.trade_timestamp < day_start + timedelta(days=1),
-                    )
-                    .scalar()
-                    or 0
-                )
+            day_trades = db_session.query(
+                func.count(SandboxTrades.id),
+                func.coalesce(func.sum(SandboxTrades.total_charges), 0),
+            ).filter(
+                SandboxTrades.user_id == user_id,
+                SandboxTrades.trade_timestamp >= day_start,
+                SandboxTrades.trade_timestamp < day_start + timedelta(days=1),
             )
+            trade_count, charge_sum = day_trades.one()
+            yesterday_charges = Decimal(str(charge_sum or 0))
 
-            # Only create snapshot if there was some activity. A day of buying
-            # only realizes nothing and still paid charges.
-            if yesterday_realized != 0 or all_time_realized != 0 or yesterday_charges != 0:
+            # Only create a row for a day that had trades. Without trades
+            # there is nothing this task can record for the day.
+            if trade_count:
                 snapshot = SandboxDailyPnL(
                     user_id=user_id,
                     date=yesterday,
-                    realized_pnl=yesterday_realized,
-                    positions_unrealized_pnl=positions_unrealized,
-                    holdings_unrealized_pnl=holdings_unrealized,
-                    total_mtm=yesterday_realized,  # Only realized since we don't know unrealized
+                    # null(), not None: None would take the column default, 0.
+                    realized_pnl=null(),
+                    positions_unrealized_pnl=null(),
+                    holdings_unrealized_pnl=null(),
+                    total_mtm=null(),
                     charges=yesterday_charges,
                     available_balance=funds.available_balance,
                     used_margin=funds.used_margin,
@@ -429,7 +419,8 @@ def catch_up_daily_pnl_snapshot():
                 )
                 db_session.add(snapshot)
                 logger.info(
-                    f"Catch-up: Created yesterday's P&L snapshot for user {user_id}, realized={yesterday_realized}"
+                    f"Catch-up: Created yesterday's P&L snapshot for user {user_id} "
+                    f"({trade_count} trades, P&L not recorded, charges={yesterday_charges})"
                 )
 
         db_session.commit()

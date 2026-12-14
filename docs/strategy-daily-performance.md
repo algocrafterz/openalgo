@@ -465,9 +465,12 @@ committed).
 
 ### Gross and net
 
-- **Gross** is `realized_pnl`. **Net** is gross minus estimated charges
-  (`net = realized_pnl - est_cost`, charges deducted once; an unknown charge
-  counts as 0). Charges are estimates from the fee schedule, never broker-reported.
+- **Gross** is `realized_pnl`. **Net** is gross minus charges
+  (`net = realized_pnl - est_cost`, charges deducted once). A trade with an
+  unknown charge has no net: it is left out of every net figure, never counted
+  as 0, and the number left out is shown beside the figure. Charges are the
+  ones Sandbox recorded on each fill; an estimate from the dated fee schedule
+  appears only in its own labelled view. They are never broker-reported.
 - Net: Sharpe, Sortino, edge check, net R, net profit factor, net drawdown,
   concentration, rolling and monthly figures, entry-quality tables, grading.
 - Gross: the Net P&L (gross) card, the Max Drawdown card, Calmar, the comparison

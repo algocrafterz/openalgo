@@ -344,7 +344,7 @@ describe('Trading statistics hierarchy', () => {
     const headline = within(header).getByTestId('summary-net').parentElement as HTMLElement
     const support = within(stats).getByTestId('stats-supporting')
     expect(within(stats).queryByTestId('stats-primary')).not.toBeInTheDocument()
-    for (const label of ['Expectancy (net)', 'Profit factor (net)', 'Max drawdown (net)']) {
+    for (const label of ['Expectancy (net)', 'Profit factor (net)', 'Max drawdown (net, Rs)']) {
       expect(within(keyRow).getByText(label)).toBeInTheDocument()
       expect(within(stats).queryByText(label)).not.toBeInTheDocument()
     }
@@ -372,7 +372,7 @@ describe('Trading statistics hierarchy', () => {
       expect(within(stats).queryByText(new RegExp(`^${label}`))).not.toBeInTheDocument()
       expect(within(keyRow).queryByText(new RegExp(`^${label}`))).not.toBeInTheDocument()
     }
-    for (const label of ['Expectancy (net)', 'Profit factor (net)', 'Max drawdown (net)']) {
+    for (const label of ['Expectancy (net)', 'Profit factor (net)', 'Max drawdown (net, Rs)']) {
       expect(screen.getAllByText(label)).toHaveLength(1)
     }
   })

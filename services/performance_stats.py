@@ -1009,7 +1009,7 @@ METRIC_LABELS = {
     "sharpe": "Sharpe",
     "sortino": "Sortino",
     "recovery_factor": "recovery factor",
-    "cost_pct_of_gross": "charges as a share of gross profit",
+    "cost_pct_of_gross": "charges as a share of gross P&L",
 }
 # Metrics that may set the overall grade. Win rate never does: a high win rate alone
 # says nothing about whether the average trade makes money.
@@ -1039,6 +1039,12 @@ def grade_value(metric: str, value: float | None) -> str | None:
     return GRADES[idx]
 
 
+#: Validation and grading count every market session in the window, traded or not; the
+#: verdict counts only the dates of its assessed trades (performance_verdict.SESSIONS_DEFINITION).
+WINDOW_SESSIONS = "market sessions in the window"
+WINDOW_SESSIONS_DEFINITION = "market sessions in the window, traded or not"
+
+
 def grade_report(values: dict[str, float | None], trades: int, sessions: int) -> dict:
     """Grades each metric when its sample allows, and an overall grade only when the
     profitability and the risk metrics are all gradable.
@@ -1058,11 +1064,14 @@ def grade_report(values: dict[str, float | None], trades: int, sessions: int) ->
         if value is None:
             reason = "not available"
         elif name in RISK_METRICS and sessions < MIN_SESSIONS:
-            reason = f"needs {MIN_SESSIONS} trading sessions, has {sessions}"
+            reason = f"needs {MIN_SESSIONS} trading sessions, has {sessions} {WINDOW_SESSIONS}"
         elif name not in RISK_METRICS and trades < MIN_TRADES_FOR_GRADE:
             reason = f"needs {MIN_TRADES_FOR_GRADE} trades, has {trades}"
         elif name not in RISK_METRICS and sessions < MIN_SESSIONS_FOR_RETURN_GRADE:
-            reason = f"needs {MIN_SESSIONS_FOR_RETURN_GRADE} trading sessions, has {sessions}"
+            reason = (
+                f"needs {MIN_SESSIONS_FOR_RETURN_GRADE} trading sessions, "
+                f"has {sessions} {WINDOW_SESSIONS}"
+            )
         metrics[name] = {
             "metric_value": value,
             "grade": None if reason else grade_value(name, value),
@@ -1090,7 +1099,11 @@ def grade_report(values: dict[str, float | None], trades: int, sessions: int) ->
             + ", ".join(f"{METRIC_LABELS[n]} ({metrics[n]['reason']})" for n in missing)
             + "."
         ),
-        "sample": {"trades": trades, "sessions": sessions},
+        "sample": {
+            "trades": trades,
+            "sessions": sessions,
+            "sessions_definition": WINDOW_SESSIONS_DEFINITION,
+        },
     }
 
 
@@ -1204,7 +1217,7 @@ def validation_status(
             "Enough trades and sessions",
             "pass" if enough else "pending",
             f"Needs {MIN_TRADES_FOR_GRADE} trades over {MIN_SESSIONS_FOR_RETURN_GRADE} trading "
-            f"sessions; this selection has {trades} trades over {sessions} sessions.",
+            f"sessions; this selection has {trades} trades over {sessions} {WINDOW_SESSIONS}.",
             "preliminary",
         ),
         settled(
@@ -1300,7 +1313,7 @@ def validation_status(
             "robustness",
             f"{MIN_SESSIONS} trading sessions of history",
             "pass" if sessions >= MIN_SESSIONS else "pending",
-            f"{sessions} of {MIN_SESSIONS} trading sessions.",
+            f"{sessions} of {MIN_SESSIONS} trading sessions ({WINDOW_SESSIONS}).",
             "under_validation",
         )
     )
@@ -1485,7 +1498,7 @@ def validation_status(
         "not_enough_data": (
             f"Too early to judge. At least {MIN_TRADES_FOR_GRADE} trades over "
             f"{MIN_SESSIONS_FOR_RETURN_GRADE} trading sessions are needed; there are {trades} "
-            f"trades over {sessions} sessions."
+            f"trades over {sessions} {WINDOW_SESSIONS}."
             if not sample_ok
             else "The profit figures for this selection are not available, so it cannot be "
             "assessed yet."
@@ -1523,4 +1536,6 @@ def validation_status(
         "passed_count": sum(1 for c in checks if c["status"] == "pass"),
         "total_count": len(checks),
         "mode": mode,
+        "sessions": sessions,
+        "sessions_definition": WINDOW_SESSIONS_DEFINITION,
     }

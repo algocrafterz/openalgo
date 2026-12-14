@@ -111,7 +111,7 @@ describe('DataQualityBanner', () => {
   it('labels the source and shows a clean strategy as tag-verified sessions, no warning', () => {
     render(<DataQualityBanner quality={quality([clean])} />)
     expect(screen.getByText(/Source: fill-derived paper accounting/)).toBeInTheDocument()
-    expect(screen.getByText(/1 session: 1 tag-verified/)).toBeInTheDocument()
+    expect(screen.getByText(/1 session with fills: 1 tag-verified/)).toBeInTheDocument()
     expect(screen.queryByText(/not fully reliable/)).not.toBeInTheDocument()
   })
 
@@ -133,7 +133,7 @@ describe('DataQualityBanner', () => {
 
   it('summarises session counts per category instead of a blanket badge', () => {
     expect(sessionSummary(mixed)).toBe(
-      '3 sessions: 1 tag-verified, 1 policy-allocated (not proven), 1 incomplete / integrity'
+      '3 sessions with fills: 1 tag-verified, 1 policy-allocated (not proven), 1 incomplete / integrity'
     )
   })
 })

@@ -85,7 +85,14 @@ def test_entry_hour_breakdown():
     rows = enr.entry_hour_breakdown(TRADES)
     assert [r["hour"] for r in rows] == [9, 10, 14]
     nine = rows[0]
-    assert nine == {"hour": 9, "trades": 2, "net_pnl": 60.0, "win_rate": 50.0, "avg_hold_min": 35.0}
+    assert nine == {
+        "hour": 9,
+        "trades": 2,
+        "net_pnl": 60.0,
+        "basis": "gross",
+        "win_rate": 50.0,
+        "avg_hold_min": 35.0,
+    }
     ten = rows[1]
     assert ten["trades"] == 2 and ten["net_pnl"] == 40.0 and ten["win_rate"] == 50.0
     assert ten["avg_hold_min"] == 180.0
@@ -105,6 +112,7 @@ def test_hold_bucket_breakdown_order_and_content():
         "bucket": "<15 min",
         "trades": 1,
         "net_pnl": 100.0,
+        "basis": "gross",
         "win_rate": 100.0,
         "avg_pnl": 100.0,
     }

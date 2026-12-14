@@ -145,7 +145,7 @@ describe('summary header', () => {
     expect(screen.queryByTestId('summary-support')).not.toBeInTheDocument()
     const stats = screen.getByTestId('discretionary-statistics')
     // the second row under the headline carries these three, once, and not the statistics card
-    for (const label of ['Profit factor (net)', 'Expectancy (net)', 'Max drawdown (net)']) {
+    for (const label of ['Profit factor (net)', 'Expectancy (net)', 'Max drawdown (net, Rs)']) {
       expect(within(header).getAllByText(label)).toHaveLength(1)
       expect(within(stats).queryByText(label)).not.toBeInTheDocument()
     }
@@ -161,7 +161,8 @@ describe('summary header', () => {
       expect(within(stats).getAllByText(label)).toHaveLength(1)
     }
     // the drawdown figure is in the second row under the headline
-    expect(within(header).getByTestId('summary-drawdown')).toHaveTextContent('-Rs 320.50')
+    expect(within(header).getByTestId('summary-drawdown')).toHaveTextContent('Rs 320.50')
+    expect(within(header).getByTestId('summary-drawdown')).not.toHaveTextContent('-Rs')
     expect(within(header).getByRole('link', { name: 'Jump to closed trades' })).toHaveAttribute(
       'href',
       '#discretionary-ledger'
@@ -293,7 +294,7 @@ describe('metric inventory after removing duplicates', () => {
       'Max consecutive losing trades',
       'Current streak',
       'Avg holding time',
-      'Max drawdown (net)',
+      'Max drawdown (net, Rs)',
       'Winners: average hold',
       'Losers: average hold',
       'Median net P&L',
@@ -645,8 +646,9 @@ describe('second metric row, compact open positions and kept coverage notes', ()
     expect(row).toHaveTextContent(
       `won ${money(m.gross_profit)} / lost ${money(m.gross_loss)} (net, completed trades)`
     )
-    expect(row).toHaveTextContent('Max drawdown (net)')
-    expect(row).toHaveTextContent('-Rs 320.50')
+    expect(row).toHaveTextContent('Max drawdown (net, Rs)')
+    expect(row).toHaveTextContent('Rs 320.50')
+    expect(row).not.toHaveTextContent('-Rs 320.50')
     expect(row).toHaveTextContent(`over ${s.risk?.positions} trade`)
     // the current drawdown is folded into the Max drawdown hint, with its basis
     expect(row).toHaveTextContent(

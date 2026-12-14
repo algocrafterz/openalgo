@@ -27,7 +27,7 @@ export const COMPARISON_COLUMNS = [
   'Net per trade',
   'Win rate (net)',
   'Profit factor (net)',
-  'Max drawdown (net)',
+  'Max drawdown (net, Rs, by day)',
   'Gross vs charges per trade',
   'Trades',
 ] as const
@@ -70,8 +70,11 @@ export function StrategyComparisonTable({
           </TableHead>
           <TableHead className="text-right">Win rate (net)</TableHead>
           <TableHead className="text-right">Profit factor (net)</TableHead>
-          <TableHead className="text-right" title="Largest fall in daily net P&L, in rupees">
-            Max drawdown (net)
+          <TableHead
+            className="text-right"
+            title="Largest fall of the cumulative daily net P&L from its peak, in rupees, as a positive figure"
+          >
+            Max drawdown (net, Rs, by day)
           </TableHead>
           <TableHead className="text-right" title={chargesLabel(basis)}>
             Gross vs charges per trade
@@ -102,7 +105,13 @@ export function StrategyComparisonTable({
             <TableCell className="text-right font-mono">
               {row.net_profit_factor == null ? dash : row.net_profit_factor.toFixed(2)}
             </TableCell>
-            <TableCell className="text-right font-mono text-red-600">
+            {/* A positive magnitude in Rs; red only for a real fall, never for 0.00. */}
+            <TableCell
+              className={cn(
+                'text-right font-mono',
+                row.max_drawdown != null && row.max_drawdown < 0 && 'text-red-600'
+              )}
+            >
               {row.max_drawdown == null ? dash : money(Math.abs(row.max_drawdown))}
             </TableCell>
             <TableCell className="text-right font-mono text-xs">

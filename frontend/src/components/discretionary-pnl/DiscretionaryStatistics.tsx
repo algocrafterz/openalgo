@@ -187,13 +187,13 @@ export function KeyFigures({
       {risk && !noMoney && (
         <Stat
           size="support"
-          label="Max drawdown (net)"
-          tooltip="The largest fall of your cumulative net realised P&L (after estimated charges, in close order) from its highest point so far, in rupees."
+          label="Max drawdown (net, Rs)"
+          tooltip="The largest fall of your cumulative net realised P&L (after estimated charges, in position close order) from its highest point so far, in rupees, shown as a positive figure."
           testId="summary-drawdown"
           tone={drawdownTone}
           hint={
             <>
-              {`over ${risk.positions} trade${risk.positions === 1 ? '' : 's'}${risk.max_drawdown_at ? `, at ${fmtStamp(risk.max_drawdown_at)}` : ''}`}
+              {`by position close, over ${risk.positions} trade${risk.positions === 1 ? '' : 's'}${risk.max_drawdown_at ? `, at ${fmtStamp(risk.max_drawdown_at)}` : ''}`}
               <span className="block" data-testid="summary-current-drawdown">
                 {risk.current_drawdown > 0
                   ? `now ${formatCurrency(risk.current_drawdown)} below the highest point (net, by close time)`
@@ -202,8 +202,8 @@ export function KeyFigures({
             </>
           }
         >
+          {/* A positive magnitude in Rs, as on the strategy pages; red only for a real fall. */}
           <span className={risk.max_drawdown > 0 ? 'text-red-600 dark:text-red-400' : undefined}>
-            {risk.max_drawdown > 0 ? '-' : ''}
             {formatCurrency(Math.abs(risk.max_drawdown))}
           </span>
         </Stat>

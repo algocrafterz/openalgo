@@ -212,6 +212,18 @@ def test_service_metrics_are_none_when_no_completed_trade_has_a_net():
     assert ok["win_rate"] == 50.0 and ok["count_unavailable_reason"] is None
 
 
+def test_every_count_names_its_unit_positions_or_legs():
+    # three closing legs make one completed trade: the counts differ and each says why
+    legs = [win(1), lose(2), win(3)]
+    m = pnl.leg_and_trade_metrics(legs, [win(1)], "2026-11-01", "2026-11-30")
+    units = m["count_units"]
+    assert m["trades_count"] == 1 and m["max_drawdown_trades_total"] == 3
+    assert units["trades_count"] == "completed trades (positions)"
+    assert units["max_drawdown_trades_total"] == "closing legs"
+    for name in units:
+        assert name in m, name
+
+
 # ---------------------------------------------------------------- 1 + 5: Historify reads
 
 

@@ -1205,6 +1205,31 @@ def leg_and_trade_metrics(legs: list[dict], completed: list[dict], s: str, e: st
         "factor, expectancy and average win / loss use NET P&L after estimated charges "
         "(gross_profit / gross_loss here are sums of net wins / losses)"
     )
+    # Two units live in this block: completed trades (positions, flat to flat) and the
+    # closing legs the money figures are computed on. Name the unit of every count.
+    metrics["count_units"] = {
+        **dict.fromkeys(
+            (
+                "trades_count",
+                "net_basis_trades",
+                "net_unavailable_trades",
+                "expectancy_trades",
+                "expectancy_trades_total",
+            ),
+            "completed trades (positions)",
+        ),
+        **dict.fromkeys(
+            (
+                "max_drawdown_trades",
+                "max_drawdown_trades_total",
+                "ratio_trades",
+                "ratio_trades_total",
+                "recovery_factor_trades",
+                "recovery_factor_trades_total",
+            ),
+            "closing legs",
+        ),
+    }
     return metrics
 
 

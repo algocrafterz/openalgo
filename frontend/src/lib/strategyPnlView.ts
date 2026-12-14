@@ -60,7 +60,10 @@ export function rCoverage(d: { r_covered?: number; r_total?: number }): string |
   return d.r_covered === d.r_total ? `${d.r_total} trades` : `${d.r_covered} of ${d.r_total} trades`
 }
 
-/** "charges Rs X (Y% of gross profit)" - how much of the profit the charges take. */
+/**
+ * "charges Rs X = Y% of gross P&L" - how much of the gross P&L (winners less losers, before
+ * charges) the charges take. Not gross profit: losers are netted in the denominator.
+ */
 export function chargesHint(
   d: {
     est_costs?: number | null
@@ -72,8 +75,8 @@ export function chargesHint(
   if (d.est_costs == null) return undefined
   const amount = format(d.est_costs)
   const note = d.fee_basis_assumed ? ' [assumed broker rates]' : ''
-  if (d.charges_pct_of_gross == null) return `charges ${amount} (no gross profit)${note}`
-  return `charges ${amount} = ${d.charges_pct_of_gross.toFixed(1)}% of gross profit${note}`
+  if (d.charges_pct_of_gross == null) return `charges ${amount} (no positive gross P&L)${note}`
+  return `charges ${amount} = ${d.charges_pct_of_gross.toFixed(1)}% of gross P&L${note}`
 }
 
 /** "measured from N of M trades" - slippage is already in the P&L, so it is information only. */
