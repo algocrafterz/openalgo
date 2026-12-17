@@ -110,7 +110,8 @@ describe('DataQualityBanner', () => {
 
   it('labels the source and shows a clean strategy as tag-verified sessions, no warning', () => {
     render(<DataQualityBanner quality={quality([clean])} />)
-    expect(screen.getByText(/Source: fill-derived paper accounting/)).toBeInTheDocument()
+    expect(screen.getByText(/Source: Sandbox fills/)).toBeInTheDocument()
+    expect(screen.queryByText(/paper/i)).not.toBeInTheDocument()
     expect(screen.getByText(/1 session with fills: 1 tag-verified/)).toBeInTheDocument()
     expect(screen.queryByText(/not fully reliable/)).not.toBeInTheDocument()
   })

@@ -42,7 +42,10 @@ function SideCells({
       <TableCell className="text-right font-mono">
         {side.trades}
         {side.net_trades < side.trades && (
-          <span className="text-xs text-muted-foreground"> ({side.net_trades} costed)</span>
+          <span className="text-xs text-muted-foreground">
+            {' '}
+            (charges known for {side.net_trades})
+          </span>
         )}
       </TableCell>
     </>
@@ -118,7 +121,8 @@ export function ModeComparisonCard({
           </p>
         )}
         <p className="text-xs text-muted-foreground">
-          Net figures count trades with a known charge. Sandbox and Live are never combined.
+          Net and charge figures are shown only when every trade's charge is known; a dash means a
+          charge is unknown for some trades, never a zero. Sandbox and Live are never combined.
         </p>
       </CardContent>
     </Card>

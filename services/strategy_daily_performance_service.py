@@ -252,23 +252,28 @@ def get_daily_performance(
 def _mode_side(enriched: list[dict]) -> dict:
     """Sample, net result, charges and entry slippage of one strategy's trades in one mode.
 
-    Net figures use only trades whose charge is known (coverage in `net_trades`). Slippage is
-    the entry fill against the signal's alert price, over trades whose signal was matched.
+    Net figures follow the page-wide rule: they are given only when every trade's charge is
+    known (`charges_known`), and are None otherwise, never a figure over the known subset or
+    with an unknown charge counted as 0. `net_trades` is the count with a known charge. Gross
+    per trade covers every trade. Slippage is the entry fill against the signal's alert price,
+    over trades whose signal was matched.
     """
     known = [t for t in enriched if t.get("cost") is not None]
+    complete = bool(enriched) and len(known) == len(enriched)
     net_total = sum(float(t["realized_pnl"]) - float(t["cost"]) for t in known)
     charges = sum(float(t["cost"]) for t in known)
-    gross_known = sum(float(t["realized_pnl"]) for t in known)
+    gross = sum(float(t["realized_pnl"]) for t in enriched)
     slipped = [t["entry_slippage"] for t in enriched if t.get("entry_slippage") is not None]
     basis = charges_basis(enriched)
     return {
         "trades": len(enriched),
         "net_trades": len(known),
+        "charges_known": complete,
         # One rounding rule with the cards and the banner (fill_accounting.net_rupees).
-        "net_pnl": fill_accounting.net_rupees(gross_known, charges) if known else None,
-        "net_per_trade": round(net_total / len(known), 2) if known else None,
-        "gross_per_trade": round(gross_known / len(known), 2) if known else None,
-        "charges_per_trade": round(charges / len(known), 2) if known else None,
+        "net_pnl": fill_accounting.net_rupees(gross, charges) if complete else None,
+        "net_per_trade": round(net_total / len(known), 2) if complete else None,
+        "gross_per_trade": round(gross / len(enriched), 2) if enriched else None,
+        "charges_per_trade": round(charges / len(known), 2) if complete else None,
         "charges_basis": basis["charges_basis"],
         "slippage_per_trade": round(sum(slipped) / len(slipped), 2) if slipped else None,
         "slippage_covered": len(slipped),
@@ -391,7 +396,10 @@ def get_strategy_comparison(
                 "charges_pct_of_gross": costs["charges_pct_of_gross"],
                 "charges_per_trade": costs["avg_charge_per_trade"],
                 "gross_per_trade": costs["gross_per_trade"],
-                "net_win_rate": costs["net_win_rate"],
+                # The table shows no coverage count, so a rate over a subset is withheld.
+                "net_win_rate": costs["net_win_rate"]
+                if costs["net_after_costs"] is not None
+                else None,
                 "net_trades": costs["net_trades"],
                 "charges_basis": costs["charges_basis"],
                 "charges_recorded_legs": costs["charges_recorded_legs"],
@@ -411,7 +419,18 @@ def get_strategy_comparison(
                 "best_loss_streak": m["best_loss_streak"],
                 "avg_hold_min": holds["avg_min"],
                 "median_hold_min": holds["median_min"],
+                # Net P&L divided by every trade in the row, so it reconciles with the Net P&L
+                # and Trades columns; None whenever the net is withheld (an unknown charge).
+                "net_per_trade": (
+                    round(costs["net_after_costs"] / m["trades_count"], 2)
+                    if costs["net_after_costs"] is not None and m["trades_count"]
+                    else None
+                ),
+                "charges_known": costs["net_after_costs"] is not None,
+                # The edge check's mean over the assessed trades only (see edge_trades).
                 "net_expectancy": edge["net_expectancy"],
+                "edge_trades": edge["edge_trades"],
+                "edge_trades_total": edge["edge_trades_total"],
                 "t_stat": edge["t_stat"],
                 "edge_verdict": edge["edge_verdict"],
                 "charges_estimate": estimated_scenario(trades_in_range),

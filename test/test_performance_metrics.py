@@ -34,10 +34,14 @@ def test_expectancy_counts_break_evens_in_the_mean_unlike_the_old_formula():
     assert old == -2.5
 
 
-def test_expectancy_excludes_unknown_net_and_shows_the_counts():
+def test_expectancy_is_withheld_when_a_net_is_unknown_and_shows_the_counts():
+    # A mean over the known subset (30.0 before) is not the period's net per
+    # trade, and counting the unknown as 0 ((100 - 40 + 0 + 0) / 4) is wrong too: withheld.
     e = pm.expectancy([100.0, None, -40.0, None])
-    assert e["value"] == 30.0  # (100 - 40) / 2, not (100 - 40 + 0 + 0) / 4
+    assert e["value"] is None
     assert (e["sample_included"], e["sample_total"]) == (2, 4)
+    assert e["unavailable_reason"] == "charges are unknown for 2 of 4 trades"
+    assert pm.expectancy([100.0, -40.0])["value"] == 30.0
 
 
 def test_expectancy_has_no_value_when_no_trade_has_a_net():
@@ -53,7 +57,7 @@ def test_a_bool_is_not_a_known_value():
     assert pm.net_of(True, 1.0) is None
     assert pm.net_of(100.0, False) is None
     e = pm.expectancy([True, 10.0])
-    assert (e["value"], e["sample_included"], e["sample_total"]) == (10.0, 1, 2)
+    assert (e["value"], e["sample_included"], e["sample_total"]) == (None, 1, 2)
 
 
 def test_net_of_treats_unknown_charges_as_unknown_not_zero():
@@ -87,14 +91,16 @@ def test_drawdown_peak_to_trough_after_a_gain():
     assert pm.max_drawdown_from_zero([]) == 0.0
 
 
-def test_drawdown_leaves_out_unknown_net_trades_and_says_so():
+def test_drawdown_is_withheld_when_a_net_is_unknown_and_says_so():
     trades = [
         {"date": "2026-12-01", "gross": 5.0, "net": None},
         {"date": "2026-12-02", "gross": -60.0, "net": -60.0},
     ]
     dd = pm.drawdown(trades)
-    assert dd["value"] == -60.0
+    assert dd["value"] is None
     assert (dd["sample_included"], dd["sample_total"]) == (1, 2)
+    assert dd["unavailable_reason"] == "charges are unknown for 1 of 2 trades"
+    assert pm.drawdown(trades[1:])["value"] == -60.0
     none = pm.drawdown([{"date": "2026-12-01", "gross": 5.0, "net": None}])
     assert none["value"] is None and none["unavailable_reason"]
 
@@ -167,4 +173,4 @@ def test_strategy_and_discretionary_pages_use_this_layer():
 @pytest.mark.parametrize("bad", [float("nan"), float("inf")])
 def test_non_finite_values_are_unknown(bad):
     assert pm.net_of(bad, 1.0) is None
-    assert pm.expectancy([bad, 10.0])["value"] == 10.0
+    assert pm.expectancy([bad, 10.0])["value"] is None

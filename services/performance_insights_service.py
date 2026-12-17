@@ -177,7 +177,7 @@ def build_insights(
                 "expectancy_window": ps.ROLLING_EXPECTANCY_WINDOW,
                 "pf_window": ps.ROLLING_PF_WINDOW,
             },
-            "monthly": ps.monthly_table(rows),
+            "monthly": _monthly_with_coverage(ps.monthly_table(rows), enriched),
             "entry_quality": ps.entry_quality(rows),
             "slippage": ps.slippage_summary(known),
         }
@@ -217,9 +217,10 @@ def comparison_extras(
             assessable(items),
         )
         r_values = [r["net_r"] for r in rows if r["net_r"] is not None]
+        complete = charges_complete(items)
         per_strategy[name] = {
             "gross_profit_factor": core["gross_profit_factor"],
-            "net_profit_factor": core["net_profit_factor"],
+            "net_profit_factor": core["net_profit_factor"] if complete else None,
             "expectancy_net_r": round(sum(r_values) / len(r_values), 3) if r_values else None,
             "net_r_covered": len(r_values),
             "return_on_capital_pct": core["drawdown"]["return_on_capital_pct"],
@@ -252,11 +253,18 @@ def comparison_extras(
             len(all_enriched),
             assessable(all_enriched),
         )
+        complete = charges_complete(all_enriched)
         portfolio = {
-            "net": core["drawdown"]["net"],
-            "net_profit_factor": core["net_profit_factor"],
+            # Net figures are withheld (None) when any trade's charge is unknown: a figure over
+            # the known subset is not the portfolio's net. `gross` covers every trade.
+            "net": core["drawdown"]["net"] if complete else None,
+            "gross": round(sum(float(t["realized_pnl"]) for t in all_enriched), 2),
+            "charges_known": complete,
+            "net_trades": len(known_all),
+            "trades": len(all_enriched),
+            "net_profit_factor": core["net_profit_factor"] if complete else None,
             "return_on_capital_pct": core["drawdown"]["return_on_capital_pct"],
-            "max_drawdown": core["drawdown"]["max_drawdown"],
+            "max_drawdown": core["drawdown"]["max_drawdown"] if complete else None,
             "max_drawdown_pct": core["drawdown"]["max_drawdown_pct"],
             "recovery_factor": core["drawdown"]["recovery_factor"],
             "overall_grade": core["grading"]["overall"],
@@ -272,9 +280,62 @@ def comparison_extras(
     return {
         "per_strategy": per_strategy,
         "portfolio": portfolio,
-        "correlation": ps.daily_correlation(series) if len(series) > 1 else None,
-        "contribution": ps.portfolio_contribution(series) if len(series) > 1 else [],
+        # A day whose charges are unknown would enter the series as 0: withheld instead.
+        "correlation": (
+            ps.daily_correlation(series)
+            if len(series) > 1
+            and all(charges_complete(items) for items in enriched_by_strategy.values())
+            else None
+        ),
+        "contribution": _contribution(series, enriched_by_strategy),
     }
+
+
+def _monthly_with_coverage(monthly: list[dict], enriched: list[dict]) -> list[dict]:
+    """The monthly table (over trades with a known charge) with `trades_total` per month, and
+    the month's net withheld (None) when any of its trades has an unknown charge."""
+    totals: dict[str, int] = {}
+    for t in enriched:
+        month = str(t["trade_date"])[:7]
+        totals[month] = totals.get(month, 0) + 1
+    out = []
+    for row in monthly:
+        total = totals.get(row["month"], row["trades"])
+        out.append(
+            {**row, "trades_total": total, "net": row["net"] if row["trades"] >= total else None}
+        )
+    return out
+
+
+def charges_complete(enriched: list[dict]) -> bool:
+    """True when every trade's charge is known, so a net figure over them is the real net.
+    An empty list is complete: no trades means a genuine zero."""
+    return all(t.get("cost") is not None for t in enriched)
+
+
+def _contribution(series: dict, enriched_by_strategy: dict[str, list[dict]]) -> list[dict]:
+    """Each strategy's contribution, with every net-derived figure withheld (None) where a
+    charge is unknown: a strategy's own net when its own charges are incomplete, and the share
+    and drawdown comparisons when any strategy's are (they depend on every series)."""
+    if len(series) <= 1:
+        return []
+    rows = ps.portfolio_contribution(series)
+    all_known = all(charges_complete(items) for items in enriched_by_strategy.values())
+    for row in rows:
+        items = enriched_by_strategy.get(row["strategy"], [])
+        row["charges_known"] = charges_complete(items)
+        row["gross"] = round(sum(float(t["realized_pnl"]) for t in items), 2)
+        if not row["charges_known"]:
+            row["net"] = None
+        if not all_known:
+            for key in (
+                "share_of_net_pct",
+                "portfolio_dd_with",
+                "portfolio_dd_without",
+                "drawdown_change",
+            ):
+                row[key] = None
+    return rows
 
 
 def excursion_report(enriched_with_excursions: list[dict]) -> dict:

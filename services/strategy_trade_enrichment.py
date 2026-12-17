@@ -845,14 +845,27 @@ def net_equity_curve(
 
 
 def net_daily_pnl(daily_pnl: list[dict], enriched: list[dict]) -> list[dict]:
-    """Net P&L per calendar day on the dates of `daily_pnl`, from trades with a known charge."""
+    """Net P&L per calendar day on the dates of `daily_pnl`.
+
+    A day with no trade is a genuine 0. A day on which any trade's charge is unknown has no net
+    result: its `pnl` is None, never the known subset and never 0.
+    """
     net_by_day: dict[str, float] = {}
+    unknown_days: set[str] = set()
     for t in enriched:
-        if t.get("cost") is not None:
-            net_by_day[t["trade_date"]] = (
-                net_by_day.get(t["trade_date"], 0.0) + float(t["realized_pnl"]) - float(t["cost"])
-            )
-    return [{"date": p["date"], "pnl": round(net_by_day.get(p["date"], 0.0), 2)} for p in daily_pnl]
+        if t.get("cost") is None:
+            unknown_days.add(t["trade_date"])
+            continue
+        net_by_day[t["trade_date"]] = (
+            net_by_day.get(t["trade_date"], 0.0) + float(t["realized_pnl"]) - float(t["cost"])
+        )
+    return [
+        {
+            "date": p["date"],
+            "pnl": None if p["date"] in unknown_days else round(net_by_day.get(p["date"], 0.0), 2),
+        }
+        for p in daily_pnl
+    ]
 
 
 def _load_signal_entries(
@@ -994,7 +1007,7 @@ def add_excursions(
 
 def with_export_fields(trades: list[dict]) -> list[dict]:
     """Copies of enriched `trades` with the derived CSV columns added: `net_pnl`
-    (realized - cost, None when cost unknown), `return_pct` (realized over entry
+    (realized - cost, None when cost unknown, never 0), `charges_basis`, `return_pct` (realized over entry
     notional, 4 dp), `sl_price`, `entry_hour` (IST) and `weekday`. The timestamps
     become ISO 8601 with an explicit +05:30 offset."""
     out = []
@@ -1010,6 +1023,8 @@ def with_export_fields(trades: list[dict]) -> list[dict]:
                 "opened_at": opened.isoformat() + "+05:30" if opened else None,
                 "closed_at": closed.isoformat() + "+05:30" if closed else None,
                 "net_pnl": round(pnl - float(cost), 2) if cost is not None else None,
+                # recorded | estimated | unknown: the basis of this leg's charge (charge_kind).
+                "charges_basis": charge_kind(t),
                 "return_pct": round(pnl / notional * 100.0, 4) if notional > 0 else None,
                 "sl_price": round(float(t["signal_sl"]), 4)
                 if t.get("signal_sl") is not None

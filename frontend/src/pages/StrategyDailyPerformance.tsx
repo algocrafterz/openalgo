@@ -5,8 +5,8 @@ import { useSearchParams } from 'react-router'
 import { discretionaryPnlApi } from '@/api/discretionaryPnl'
 import {
   type BrokerCharges,
-  type DailyPnlPoint,
   type DateRange,
+  type NetDailyPnlPoint,
   type PerformancePeriod,
   type SymbolPnl,
   strategyPnlApi,
@@ -249,20 +249,20 @@ function CalendarHeatmap({
   formatCurrency,
   onSelectDay,
 }: {
-  dailyPnl: DailyPnlPoint[]
+  dailyPnl: NetDailyPnlPoint[]
   formatCurrency: (v: number) => string
   onSelectDay: (day: string) => void
 }) {
   const { grid, maxAbs } = useMemo(() => {
-    if (dailyPnl.length === 0) return { grid: [] as (DailyPnlPoint | null)[][], maxAbs: 1 }
-    const maxAbsPnl = Math.max(1, ...dailyPnl.map((d) => Math.abs(d.pnl)))
+    if (dailyPnl.length === 0) return { grid: [] as (NetDailyPnlPoint | null)[][], maxAbs: 1 }
+    const maxAbsPnl = Math.max(1, ...dailyPnl.map((d) => Math.abs(d.pnl ?? 0)))
     const firstDate = new Date(`${dailyPnl[0].date}T00:00:00`)
     // Monday-first week, so the grid reads left-to-right by calendar week.
     const startOffset = (firstDate.getDay() + 6) % 7
-    const cells: (DailyPnlPoint | null)[] = Array(startOffset).fill(null)
+    const cells: (NetDailyPnlPoint | null)[] = Array(startOffset).fill(null)
     cells.push(...dailyPnl)
     while (cells.length % 7 !== 0) cells.push(null)
-    const weeks: (DailyPnlPoint | null)[][] = []
+    const weeks: (NetDailyPnlPoint | null)[][] = []
     for (let w = 0; w < cells.length / 7; w++) {
       weeks.push(cells.slice(w * 7, w * 7 + 7))
     }
@@ -281,19 +281,34 @@ function CalendarHeatmap({
             if (!day) {
               return <div key={`empty-${wi}-${di}`} className="h-3.5 w-3.5" />
             }
-            const intensity = Math.min(1, Math.abs(day.pnl) / maxAbs)
+            if (day.pnl == null) {
+              // A charge on this day is unknown: no net result, shown hatched, never as 0.
+              const text = `${day.date}: net not available, a charge is unknown`
+              return (
+                <button
+                  type="button"
+                  key={day.date}
+                  title={text}
+                  aria-label={`Open ${day.date}, net not available`}
+                  className="h-3.5 w-3.5 rounded-sm p-0 border border-dashed border-muted-foreground/50 cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                  onClick={() => onSelectDay(day.date)}
+                />
+              )
+            }
+            const pnl = day.pnl
+            const intensity = Math.min(1, Math.abs(pnl) / maxAbs)
             const bg =
-              day.pnl > 0
+              pnl > 0
                 ? `rgba(34, 197, 94, ${0.15 + intensity * 0.65})`
-                : day.pnl < 0
+                : pnl < 0
                   ? `rgba(239, 68, 68, ${0.15 + intensity * 0.65})`
                   : 'rgba(148, 163, 184, 0.2)'
             return (
               <button
                 type="button"
                 key={day.date}
-                title={`${day.date}: ${formatCurrency(day.pnl)}`}
-                aria-label={`Open ${day.date}, P&L ${formatCurrency(day.pnl)}`}
+                title={`${day.date}: ${formatCurrency(pnl)}`}
+                aria-label={`Open ${day.date}, P&L ${formatCurrency(pnl)}`}
                 className="h-3.5 w-3.5 rounded-sm p-0 border-0 cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
                 style={{ backgroundColor: bg }}
                 onClick={() => onSelectDay(day.date)}
@@ -692,13 +707,14 @@ export default function StrategyDailyPerformance() {
           <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
           <span>
             History starts from the day this page was deployed - trades closed before that are not
-            reconstructed. Every headline figure is after charges and counts only trades whose
-            charge is known; the sample is shown beside it. Sandbox charges are the ones the Sandbox
-            recorded; other charges use the India intraday schedule (the placing broker's own
-            brokerage, plus STT, exchange fees, stamp duty, GST), count each entry order once
-            however many exit legs follow, and exclude slippage. Drawdown is in rupees: no capital
-            allocation is stored, so no percentage of capital is shown. R is shown only for trades
-            whose signal stop could be identified.
+            reconstructed. A net total or net per trade is shown only when every charge in the range
+            is known; otherwise it shows a dash, never a zero, with the gross labelled beside it.
+            Figures that state their sample use the trades whose charge is known. Sandbox charges
+            are the ones the Sandbox recorded; other charges use the India intraday schedule (the
+            placing broker's own brokerage, plus STT, exchange fees, stamp duty, GST), count each
+            entry order once however many exit legs follow, and exclude slippage. Drawdown is in
+            rupees: no capital allocation is stored, so no percentage of capital is shown. R is
+            shown only for trades whose signal stop could be identified.
           </span>
         </div>
       )}
@@ -763,6 +779,7 @@ export default function StrategyDailyPerformance() {
                   insights={daily.insights}
                   formatCurrency={formatCurrency}
                   part="consistency"
+                  basis={daily}
                 />
               )}
               <Card>
@@ -895,6 +912,7 @@ export default function StrategyDailyPerformance() {
                 insights={daily.insights}
                 formatCurrency={formatCurrency}
                 part="detail"
+                basis={daily}
               />
             )}
             {!isToday && (

@@ -110,7 +110,11 @@ you have, then the verdict block, then the tracker block.
 Just before that last block, write the day's verdict as a fenced code block with the info string
 close-day-verdict holding one JSON object: {"verdict": "GREEN" | "AMBER" | "RED", "line": "<one
 sentence a trader reads on the /logs/workflow page: net P&L after charges and the one thing that
-needs attention, or 'nothing needs attention'>"}. Nothing is sent to Telegram.
+needs attention, or 'nothing needs attention'>"}. Take the gross, charges and net in that line and
+in the report from the "Performance page figure" section of eod-$DAY.md, so they match the
+Strategy Performance page; never from the "Strategy book with estimated charges" section, and
+never scaled to an assumed account size. If that section says the net is withheld, say so.
+Nothing is sent to Telegram.
 
 The very last thing in your response is the bug-tracker block described in
 .claude/skills/smi-bug-tracker/SKILL.md ("Unattended runs"): a fenced code block with the info

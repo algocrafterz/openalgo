@@ -20,7 +20,13 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { fmtR, pnlClass } from '@/lib/strategyPnlView'
+import {
+  type ChargesBasisFields,
+  chargesSourceSentence,
+  fmtR,
+  netCoverageText,
+  pnlClass,
+} from '@/lib/strategyPnlView'
 import { cn } from '@/lib/utils'
 
 type Money = (value: number) => string
@@ -141,10 +147,13 @@ export function InsightsPanel({
   insights,
   formatCurrency: money,
   part,
+  basis = {},
 }: {
   insights: PerformanceInsights
   formatCurrency: Money
   part: 'consistency' | 'detail'
+  /** Charge basis of the same trades, so the wording names recorded or estimated charges. */
+  basis?: ChargesBasisFields
 }) {
   const c = insights.concentration
   const names = Object.keys(insights.rolling.by_strategy)
@@ -157,6 +166,9 @@ export function InsightsPanel({
           <Card>
             <CardHeader>
               <CardTitle>Consistency</CardTitle>
+              <p className="text-xs text-muted-foreground">
+                {netCoverageText(basis, insights.cost_coverage)}
+              </p>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="grid grid-cols-1 min-[480px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
@@ -246,10 +258,17 @@ export function InsightsPanel({
                     {insights.monthly.map((m) => (
                       <TableRow key={m.month}>
                         <TableCell>{m.month}</TableCell>
-                        <TableCell className="text-right font-mono">{m.trades}</TableCell>
+                        <TableCell className="text-right font-mono">
+                          {m.trades_total != null && m.trades_total > m.trades
+                            ? `${m.trades} of ${m.trades_total}`
+                            : m.trades}
+                        </TableCell>
                         <TableCell className="text-right font-mono">{m.traded_days}</TableCell>
-                        <TableCell className={cn('text-right font-mono', pnlClass(m.net))}>
-                          {money(m.net)}
+                        <TableCell
+                          className={cn('text-right font-mono', m.net != null && pnlClass(m.net))}
+                          title={m.net == null ? 'A charge is unknown for some trades' : undefined}
+                        >
+                          {m.net == null ? dash : money(m.net)}
                         </TableCell>
                         <TableCell className="text-right font-mono">{pct(m.win_rate)}</TableCell>
                         <TableCell className="text-right font-mono">
@@ -392,9 +411,9 @@ export function InsightsPanel({
               <BucketTable title="By weekday" rows={eq.by_weekday} money={money} />
               <BucketTable title="Long or short" rows={eq.by_direction} money={money} />
               <p className="text-xs text-muted-foreground">
-                All figures are after estimated charges. The first hour ends at {eq.first_hour_ends}
-                . Small groups prove little: read a row with only a handful of trades as a hint, not
-                a finding.
+                {netCoverageText(basis, insights.cost_coverage)} The first hour ends at{' '}
+                {eq.first_hour_ends}. Small groups prove little: read a row with only a handful of
+                trades as a hint, not a finding.
                 {eq.entry_excluded > 0
                   ? ` ${eq.entry_excluded} trades with no reliable entry time are left out of the hour and first-hour tables.`
                   : ''}
@@ -491,8 +510,8 @@ export function InsightsPanel({
               <p className="text-xs text-muted-foreground">
                 Slippage here is the entry fill against the price in the alert, already inside the
                 profit and loss shown. It does not include exit slippage, and fills in Sandbox mode
-                are simulated, so it is not a measure of live execution. Charges throughout are
-                estimates, not amounts your broker reported.
+                are simulated, so it is not a measure of live execution.{' '}
+                {chargesSourceSentence(basis)}
               </p>
             </CardContent>
           </Card>

@@ -5,12 +5,15 @@ argument.
 
 Definitions (one place, so both pages agree):
 
-* Expectancy is the mean NET P&L per completed trade. A trade whose net is unknown
-  (charges unknown) is left out of the mean and counted in ``total`` but not in
-  ``included``. Unknown is never treated as zero. With no known net there is no value.
+* Expectancy is the mean NET P&L per completed trade. When any trade's net is unknown
+  (charges unknown) the value is withheld with a reason: a mean over the known subset is not
+  the net per trade of the period. ``included`` counts the trades with a known net and
+  ``total`` all trades. Unknown is never treated as zero.
 * Maximum drawdown is the largest peak-to-trough fall, in currency, of the cumulative NET
   P&L curve. The curve starts at zero and the starting peak is zero, so a loss on the first
-  day is a drawdown. There is no percent drawdown: OpenAlgo stores no equity baseline.
+  day is a drawdown. There is no percent drawdown: OpenAlgo stores no equity baseline. It is
+  withheld, like expectancy, when any trade's net is unknown: a curve with trades missing is
+  not the period's curve.
 * Calmar is withheld until ``MIN_CALMAR_SESSIONS`` trading sessions of data exist.
 
 Each metric carries its sample size and its basis (``net``), so a page can show them next
@@ -40,8 +43,15 @@ def net_of(gross, charges) -> float | None:
     return float(gross) - float(charges)
 
 
+def unknown_charges_reason(known: int, total: int) -> str:
+    """The reason a net figure is withheld: how many trades have an unknown charge."""
+    missing = int(total) - int(known)
+    noun = "trade" if int(total) == 1 else "trades"
+    return f"charges are unknown for {missing} of {int(total)} {noun}"
+
+
 def expectancy(net_values: list) -> dict:
-    """Mean NET P&L per trade over the trades whose net is known.
+    """Mean NET P&L per trade, withheld when any trade's net is unknown.
 
     ``net_values`` has one entry per completed trade; None marks an unknown net."""
     known = [float(v) for v in net_values if _known(v)]
@@ -54,6 +64,12 @@ def expectancy(net_values: list) -> dict:
     if not known:
         reason = "no completed trades" if total == 0 else "no completed trade has a known net P&L"
         return {**base, "value": None, "unavailable_reason": reason}
+    if len(known) < total:
+        return {
+            **base,
+            "value": None,
+            "unavailable_reason": unknown_charges_reason(len(known), total),
+        }
     return {**base, "value": round(sum(known) / len(known), 2), "unavailable_reason": None}
 
 
@@ -83,11 +99,17 @@ def _daily_net(trades: list[dict]) -> tuple[list[float], int]:
 
 
 def drawdown(trades: list[dict]) -> dict:
-    """Net drawdown from zero over trades ``{"date", "net"}`` (net None = unknown, left out)."""
+    """Net drawdown from zero over trades ``{"date", "net"}``; withheld when a net is unknown."""
     series, known = _daily_net(trades)
     base = {"basis": BASIS_NET, "sample_included": known, "sample_total": len(trades)}
     if not known:
         return {**base, "value": None, "unavailable_reason": "no trade has a known net P&L"}
+    if known < len(trades):
+        return {
+            **base,
+            "value": None,
+            "unavailable_reason": unknown_charges_reason(known, len(trades)),
+        }
     return {
         **base,
         "value": max_drawdown_from_zero(series),

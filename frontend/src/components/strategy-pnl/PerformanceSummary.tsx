@@ -29,6 +29,20 @@ export function calmarWithheldText(daily: {
   return daily.calmar_unavailable_reason ?? undefined
 }
 
+/** Coverage for the net profit factor: it is computed over trades with a known charge only. */
+function pfHint(daily: StrategyDailyPerformance): string {
+  const c = daily.insights?.cost_coverage
+  if (!c || c.costed >= c.total) return 'after charges'
+  return `after charges, ${c.costed} of ${c.total} trades with ${knownChargesWord(daily)} charges`
+}
+
+/** ", 288 of 2532 trades with recorded charges" when only some trades have a net result. */
+function coverageSuffix(daily: StrategyDailyPerformance): string {
+  const c = daily.insights?.cost_coverage
+  if (!c || c.costed >= c.total) return ''
+  return `, ${c.costed} of ${c.total} trades with ${knownChargesWord(daily)} charges`
+}
+
 function SectionTitle({ children }: { children: string }) {
   return <h2 className="text-sm font-semibold text-muted-foreground pt-2">{children}</h2>
 }
@@ -54,7 +68,7 @@ export function ProfitabilitySection({
           negative={(net ?? 0) < 0}
           hint={
             net == null
-              ? 'a charge is unknown for some trades'
+              ? `a charge is unknown for some trades; gross (before charges) ${money(daily.net_profit ?? 0)}`
               : `before charges ${money(daily.net_profit ?? 0)}`
           }
         />
@@ -72,7 +86,7 @@ export function ProfitabilitySection({
         <MetricCard
           label="Profit factor (net)"
           value={num(daily.insights?.net_profit_factor)}
-          hint="after charges"
+          hint={pfHint(daily)}
         />
         <MetricCard
           label="Trades"
@@ -133,7 +147,7 @@ export function RiskSection({
               : `${daily.calmar_sessions ?? 0} sessions`
           }
         />
-        {d?.drawdown_duration_sessions != null && (
+        {d?.drawdown_duration_sessions != null && daily.max_drawdown != null && (
           <MetricCard
             label="Drawdown length"
             value={`${d.drawdown_duration_sessions} sessions`}
@@ -144,7 +158,7 @@ export function RiskSection({
           <MetricCard
             label="Longest losing run"
             value={`${streaks.max_consecutive_losses} trades`}
-            hint={`average run ${num(streaks.avg_losing_streak)}`}
+            hint={`average run ${num(streaks.avg_losing_streak)}${coverageSuffix(daily)}`}
           />
         )}
         {showRecovery && (

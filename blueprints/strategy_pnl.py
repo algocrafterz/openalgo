@@ -423,6 +423,7 @@ EXPORT_COLUMNS = (
     "entry_slippage",
     "mfe",
     "mae",
+    "charges_basis",
 )
 _EXPORT_SOURCE = {"est_cost": "cost"}
 _NUMERIC_COLUMNS = {
@@ -477,13 +478,17 @@ def strategy_pnl_trades_export():
       entry_price, exit_price   average prices per unit, INR
       sl_price         the matched signal stop price used for R
       realized_pnl     gross P&L, INR
-      est_cost         estimated charges, INR
-      net_pnl          realized_pnl minus est_cost
+      est_cost         the leg's charges, INR, on the basis in charges_basis (a recorded
+                       Sandbox debit or an estimate); empty when unknown, never 0
+      net_pnl          realized_pnl minus est_cost; empty when the charge is unknown, never
+                       0 and never realized_pnl
       return_pct       realized_pnl / (entry_price * closed_quantity) * 100
       r_multiple       realized_pnl / (signal stop distance * quantity)
       entry_slippage   fill vs signal entry, INR (positive = worse than the alert)
       mfe, mae         best and worst open excursion in INR, an upper bound
                        from 1-minute bars; blank when a range exceeds 2000 trades
+      charges_basis    recorded, estimated or unknown (added last, so existing column
+                       positions are unchanged)
     """
     strategy, include, exclude, error = _strategy_filter()
     if error:

@@ -35,7 +35,7 @@ export function EdgeCheckCard({
       <CardContent className="space-y-3">
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
           <Stat
-            label="Net per trade"
+            label={`Net per assessed trade (${n} of ${total})`}
             value={daily.net_expectancy == null ? '—' : formatCurrency(daily.net_expectancy)}
             className={pnlClass(daily.net_expectancy ?? 0)}
           />
@@ -57,11 +57,13 @@ export function EdgeCheckCard({
           {daily.bootstrap_p_nonpositive == null
             ? ''
             : `, and ${(daily.bootstrap_p_nonpositive * 100).toFixed(1)}% of resamples averaged zero or less`}
-          . Based on {n} trades after charges
-          {total > n ? ` (charges known for ${n} of ${total}; the rest are left out)` : ''}. Trades
-          on the same day move together, so a positive edge needs at least 30 trades over 10 trading
-          days, with both t-stats at 2 or above and the resampled 95% range above zero. This card
-          gives the statistics only; the verdict is the one shown at the top of the page.
+          . Based on the {n} assessed trades after charges
+          {total > n
+            ? ` of ${total}: trades with an unknown charge and trades in incomplete or policy-allocated sessions are left out, so this differs from the net per trade of the whole period`
+            : ''}
+          . Trades on the same day move together, so a positive edge needs at least 30 trades over
+          10 trading days, with both t-stats at 2 or above and the resampled 95% range above zero.
+          This card gives the statistics only; the verdict is the one shown at the top of the page.
         </p>
       </CardContent>
     </Card>

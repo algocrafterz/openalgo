@@ -1,4 +1,4 @@
-"""Simple strategy performance report (paper, live or both) as one self-contained HTML file.
+"""Simple strategy performance report (Sandbox, Live or both) as one self-contained HTML file.
 
 A monitoring report for the owner, not a promotion system. It reuses the Performance page
 calculations (strategy_metrics_service.compute_metrics, strategy_trade_enrichment) and adds no
@@ -12,8 +12,13 @@ Used by the skill, the Friday close-day step and the Strategy Reports routes:
 Command line (from the repo root):
     PYTHONPATH=. uv run python -m services.strategy_performance_report_service --mode both
 
-Read only: every SQLite file is opened with mode=ro. Paper = ledger rows stored as 'analyze'.
-Paper and live are never mixed and never summed. Charges are estimates (no actual-charge source).
+Read only: every SQLite file is opened with mode=ro. The mode key "paper" (kept in file names and
+the CLI for compatibility) is the Sandbox: ledger rows stored as 'analyze'; the report text says
+Sandbox. Sandbox and Live are never mixed and never summed. The source is the strategy book
+(strategy_closed_trades), whose charges are estimated from the broker schedule; the Performance
+page uses recorded Sandbox charges where they exist, so its figures can differ. A net figure is
+withheld (shown as not available) when any trade's charge is unknown, never computed with that
+charge counted as 0.
 On any failure ReportError is raised and no file is written.
 """
 
@@ -43,6 +48,10 @@ FILENAME_RE = re.compile(r"^(paper|live|both)-(\d{4})-(\d{2})-(\d{2})\.html$")
 WINDOW_SESSIONS = 5  # recent / previous window size (skill step 2)
 ACTIVE_SESSIONS = 10  # a strategy is active when it traded in the last 10 sessions (skill step 1)
 NA = "insufficient data"
+#: Shown instead of a net figure when a trade's charge is unknown (never 0, never the gross).
+NET_NA = "not available (a charge is unknown)"
+#: Display names; the keys stay as they are in file names and the CLI.
+MODE_LABEL = {"paper": "Sandbox", "live": "Live"}
 IST = timezone(timedelta(hours=5, minutes=30))
 
 CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"
@@ -182,7 +191,9 @@ def _window_stats(trades: list[dict], days: list[str], signal_db: Path) -> dict:
     summary = summarize_enrichment(enriched)
     costs = [e["cost"] for e in enriched if e["cost"] is not None]
     gross = round(sum(float(t["realized_pnl"]) for t in trades), 2)
-    charges = round(sum(costs), 2)
+    # An unknown charge leaves the window's charges and net unknown: never summed as 0.
+    complete = len(costs) == len(trades)
+    charges = round(sum(costs), 2) if complete else None
     by_day: dict[str, float] = {}
     for t in trades:
         by_day[t["trade_date"]] = by_day.get(t["trade_date"], 0.0) + float(t["realized_pnl"])
@@ -190,7 +201,8 @@ def _window_stats(trades: list[dict], days: list[str], signal_db: Path) -> dict:
         gross=gross,
         charges=charges,
         charges_covered=len(costs),
-        net=round(gross - charges, 2),
+        charges_basis=summary.get("charges_basis"),
+        net=round(gross - charges, 2) if charges is not None else None,
         win_rate=m["win_rate"],
         profit_factor=m["profit_factor"],
         gross_loss=m["gross_loss"],
@@ -392,12 +404,12 @@ def _cell_na(w: dict, fn) -> str:
 
 
 def _no_live_text(mode: str, floor: str) -> str:
-    label = "live" if mode == "live" else "paper"
+    label = MODE_LABEL.get(mode, mode)
     if mode == "live":
         return (
-            "<p><b>No live performance report can yet be produced.</b> There are no live closed "
+            "<p><b>No Live performance report can yet be produced.</b> There are no Live closed "
             f"trades in the trade ledger since {_e(floor)}. No broker snapshot or estimate is used in "
-            "place of live trades. Nothing is invented. Paper results do not stand in for live results.</p>"
+            "place of Live trades. Nothing is invented. Sandbox results do not stand in for Live results.</p>"
         )
     return f"<p><b>No {label} closed trades</b> exist since {_e(floor)}, so there is nothing to report.</p>"
 
@@ -419,18 +431,32 @@ def _summary(d: dict) -> str:
         f"{len(strategies)} active strategies traded in the last {ACTIVE_SESSIONS} sessions; "
         f"{total_trades} closed trades in the reporting period.",
     ]
-    if nets:
+    label = MODE_LABEL.get(d["mode"], d["mode"])
+    known = {s: v for s, v in nets.items() if v is not None}
+    if nets and len(known) < len(nets):
         lines.append(
-            f"Total net P&amp;L after estimated charges for the {_e(d['mode'])} strategies in the period: "
-            f"{_e(_rs(sum(nets.values())))} (this mode only; paper and live are never added together)."
+            f"Total net P&amp;L after estimated charges for the {_e(label)} strategies in the period: "
+            f"{_e(NET_NA)} for {len(nets) - len(known)} of {len(nets)} strategies, so no total is "
+            "given (this mode only; Sandbox and Live are never added together)."
         )
-        ranked = sorted(nets.items(), key=lambda kv: kv[1], reverse=True)
+    elif nets:
+        lines.append(
+            f"Total net P&amp;L after estimated charges for the {_e(label)} strategies in the period: "
+            f"{_e(_rs(sum(known.values())))} (this mode only; Sandbox and Live are never added together)."
+        )
+    if known:
+        ranked = sorted(known.items(), key=lambda kv: kv[1], reverse=True)
         pos = [s for s, v in ranked if v > 0]
         neg = [s for s, v in ranked if v < 0]
         lines.append(
             f"{len(pos)} strategies made money after estimated charges and {len(neg)} lost money "
             f"in the period. Best: {_e(ranked[0][0])} ({_rs(ranked[0][1])}). "
             f"Weakest: {_e(ranked[-1][0])} ({_rs(ranked[-1][1])})."
+            + (
+                f" {len(nets) - len(known)} strategies with an unknown charge are not ranked."
+                if len(known) < len(nets)
+                else ""
+            )
         )
     for s, v in strategies.items():
         if v["windows"]["recent"]["trades"] == 0:
@@ -439,7 +465,8 @@ def _summary(d: dict) -> str:
             )
     lines.append(
         f"Data covers sessions from {_e(d['floor'])} (the date the trade ledger is considered reliable) "
-        f"up to {_e(d['cutoff'])}. Charges are estimates."
+        f"up to {_e(d['cutoff'])}. Charges are estimated from the broker schedule for these "
+        "strategy-book trades; the Performance page uses recorded Sandbox charges where they exist."
     )
     return _ul(lines)
 
@@ -454,13 +481,17 @@ def _comparison(d: dict) -> str:
             [
                 f"<b>{_e(s)}</b>",
                 _e(w["trades"]),
-                _cell_na(w, lambda w: _rs(w["net"])),
+                _cell_na(w, lambda w: NET_NA if w["net"] is None else _rs(w["net"])),
                 _cell_na(w, lambda w: _pct(w["win_rate"])),
                 _e(_pf(w)),
-                _cell_na(w, lambda w: _rs(w["expectancy_net"])),
+                _cell_na(
+                    w, lambda w: NET_NA if w["expectancy_net"] is None else _rs(w["expectancy_net"])
+                ),
                 _cell_na(w, lambda w: _rs(w["avg_win"])),
                 _cell_na(w, lambda w: _rs(-w["avg_loss"] if w["avg_loss"] else 0)),
-                _cell_na(w, lambda w: _rs(w["max_drawdown"])),
+                _cell_na(
+                    w, lambda w: NET_NA if w["max_drawdown"] is None else _rs(w["max_drawdown"])
+                ),
                 _e(w["confidence"]),
             ]
         )
@@ -480,9 +511,10 @@ def _comparison(d: dict) -> str:
         rows,
     )
     note = (
-        "<p class='small'>Win rate, profit factor, average win and loss, and drawdown are before charges. "
-        "Net P&L and expectancy are after estimated charges. Max drawdown is the largest fall of the "
-        "running daily P&amp;L inside the period.</p>"
+        "<p class='small'>Win rate, profit factor, and average win and loss are before charges. "
+        "Net P&amp;L, expectancy and max drawdown are after estimated charges, and are not available "
+        "when a trade's charge is unknown. Max drawdown is the largest fall of the running daily net "
+        "P&amp;L inside the period.</p>"
     )
     inactive = ""
     if d["inactive"]:
@@ -508,7 +540,7 @@ def _trends(d: dict) -> str:
                 cells.append(_e(NA))
             else:
                 cells.append(
-                    f"{_e(_rs(w['net']))} net, {_e(w['trades'])} trades<br>"
+                    f"{_e(NET_NA if w['net'] is None else _rs(w['net']))} net, {_e(w['trades'])} trades<br>"
                     f"<span class='small'>profit factor {_e(_pf(w))}, {_e(_pct(w['win_rate']))} win</span>"
                 )
         detail = ("; " + "; ".join(v["trend_detail"])) if v["trend_detail"] else ""
@@ -537,7 +569,12 @@ def _observations(d: dict) -> tuple[list[str], list[str]]:
     if d["status"] != "ok":
         return confirmed, possible
     traded = {s: v for s, v in d["strategies"].items() if v["windows"]["recent"]["trades"]}
-    ranked = sorted(traded.items(), key=lambda kv: kv[1]["windows"]["recent"]["net"], reverse=True)
+    # A strategy whose net is unknown is not ranked: an unknown charge is never counted as 0.
+    ranked = sorted(
+        ((s, v) for s, v in traded.items() if v["windows"]["recent"]["net"] is not None),
+        key=lambda kv: kv[1]["windows"]["recent"]["net"],
+        reverse=True,
+    )
     if ranked:
         top, bottom = ranked[0], ranked[-1]
         confirmed.append(
@@ -546,7 +583,7 @@ def _observations(d: dict) -> tuple[list[str], list[str]]:
         )
     for s, v in traded.items():
         w = v["windows"]["recent"]
-        if w["gross"] > 0 and w["net"] < 0:
+        if w["net"] is not None and w["gross"] > 0 and w["net"] < 0:
             confirmed.append(
                 f"{_e(s)}: gross profit of {_e(_rs(w['gross']))} becomes a loss of {_e(_rs(w['net']))} after estimated charges."
             )
@@ -606,6 +643,7 @@ def _observations(d: dict) -> tuple[list[str], list[str]]:
             and recw["expectancy_net"] is not None
             and allw["expectancy_net"] is not None
             and recw["expectancy_net"] > allw["expectancy_net"]
+            and allw["net"] is not None
             and allw["net"] < 0
         ):
             confirmed.append(
@@ -618,8 +656,8 @@ def _observations(d: dict) -> tuple[list[str], list[str]]:
         )
     if d["mode"] == "paper":
         possible.append(
-            "Paper fills come from the sandbox price feed and charges are estimates, so live results may "
-            "differ in fill quality, rejections and actual charges."
+            "Sandbox fills come from the Sandbox price feed and these charges are estimates, so Live "
+            "results may differ in fill quality, rejections and actual charges."
         )
     return confirmed, possible
 
@@ -636,7 +674,7 @@ def _issues(d: dict) -> list[str]:
             out.append(
                 f"{_e(s)}: only {_e(w['trades'])} closed trades in the period, so it is not assessed."
             )
-        if w["net"] < 0:
+        if w["net"] is not None and w["net"] < 0:
             out.append(
                 f"{_e(s)}: net loss of {_e(_rs(-w['net']))} after estimated charges in the period."
             )
@@ -645,7 +683,7 @@ def _issues(d: dict) -> list[str]:
         if w["charges_covered"] < w["trades"]:
             out.append(
                 f"{_e(s)}: charges could not be estimated for {_e(w['trades'] - w['charges_covered'])} "
-                "trade(s) (instrument not in the cost schedule), so net P&amp;L may be overstated."
+                "trade(s) (instrument not in the cost schedule), so its net P&amp;L is not available."
             )
         if v["own_sessions"] < 20:
             out.append(f"{_e(s)}: only {_e(v['own_sessions'])} trading sessions so far (under 20).")
@@ -668,7 +706,7 @@ def _suggestions(d: dict) -> list[str]:
         base = ""
         if v["own_sessions"] < 20:
             base = f" It has {_e(v['own_sessions'])} sessions (under 20), so no change to its settings should be based on this report."
-        if w["net"] < 0 or v["trend"] == "deteriorating":
+        if (w["net"] is not None and w["net"] < 0) or v["trend"] == "deteriorating":
             out.append(
                 f"{_e(s)}: review the losing trades of the period (symbols, entry hours, exit types listed above)."
                 f"{base} For the owner to decide."
@@ -680,10 +718,12 @@ def _suggestions(d: dict) -> list[str]:
 
 def _limitations(d: dict) -> list[str]:
     out = [
-        "Charges are estimates from the Performance page schedule. No actual-charge source exists in the repository.",
+        "Charges here are estimates from the broker schedule, applied to the strategy-book trades. "
+        "The Sandbox records actual charges per trade, which the Performance page uses where they "
+        "exist, so its net figures can differ from this report.",
         "Samples are small. Windows under 10 trades are not assessed and 10 to 19 trades are low confidence. "
         "A strategy with under 20 sessions gets no tuning suggestion.",
-        "Paper fills come from the sandbox price feed. Live fills differ in slippage, queueing and rejections.",
+        "Sandbox fills come from the Sandbox price feed. Live fills differ in slippage, queueing and rejections.",
         "No market regime data is stored, so market conditions cannot be confirmed as a cause.",
         "This report does not check missing sessions, engine incidents or frozen-strategy status. Use the "
         "smi-strategy-performance-analyst skill for the full analysis.",
@@ -715,7 +755,7 @@ def _render(
     generated: datetime,
     filters_note: str = "",
 ) -> str:
-    title = {"paper": "Paper", "live": "Live", "both": "Paper and live (shown separately)"}
+    title = {"paper": "Sandbox", "live": "Live", "both": "Sandbox and Live (shown separately)"}
     mode_key = modes[0] if len(modes) == 1 else "both"
     sections = []
 
@@ -724,7 +764,7 @@ def _render(
         for m in modes:
             body = fn(data[m])
             if len(modes) > 1:
-                parts.append(f"<h3>{_e(m.capitalize())}</h3>{body}")
+                parts.append(f"<h3>{_e(MODE_LABEL.get(m, m))}</h3>{body}")
             else:
                 parts.append(body)
         return f"<h2>{_e(name)}</h2>" + "".join(parts)
@@ -736,7 +776,7 @@ def _render(
     obs_parts = []
     for m in modes:
         confirmed, possible = _observations(data[m])
-        head = f"<h3>{_e(m.capitalize())}</h3>" if len(modes) > 1 else ""
+        head = f"<h3>{_e(MODE_LABEL.get(m, m))}</h3>" if len(modes) > 1 else ""
         if data[m]["status"] != "ok":
             obs_parts.append(head + _no_live_text(m, data[m]["floor"]))
             continue
@@ -752,7 +792,7 @@ def _render(
     def issues_block(name, fn):
         parts = []
         for m in modes:
-            head = f"<h3>{_e(m.capitalize())}</h3>" if len(modes) > 1 else ""
+            head = f"<h3>{_e(MODE_LABEL.get(m, m))}</h3>" if len(modes) > 1 else ""
             body = (
                 _no_live_text(m, data[m]["floor"])
                 if data[m]["status"] != "ok"
@@ -769,7 +809,8 @@ def _render(
 
     ts = generated.strftime("%Y-%m-%d %H:%M IST")
     covered = ", ".join(
-        f"{m}: " + (f"data up to {data[m]['cutoff']}" if data[m]["status"] == "ok" else "no data")
+        f"{MODE_LABEL.get(m, m)}: "
+        + (f"data up to {data[m]['cutoff']}" if data[m]["status"] == "ok" else "no data")
         for m in modes
     )
     return (
@@ -779,7 +820,7 @@ def _render(
         f"<title>Strategy Performance Report - {_e(title[mode_key])}</title><style>{CSS}</style></head><body>"
         f"<h1>Strategy Performance Report - {_e(title[mode_key])}</h1>"
         f'<div class="meta">Generated {_e(ts)}. {_e(covered)}. Charges are estimated. '
-        f"Paper and live are never combined.{_e(filters_note)}</div>" + "".join(sections) + "</body></html>\n"
+        f"Sandbox and Live are never combined.{_e(filters_note)}</div>" + "".join(sections) + "</body></html>\n"
     )
 
 

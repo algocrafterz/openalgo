@@ -227,7 +227,7 @@ def test_export_columns_place_hold_after_closed_at():
         (
             "trade_date opened_at closed_at hold_min entry_hour weekday mode strategy broker "
             "symbol exchange product direction closed_quantity entry_price exit_price sl_price "
-            "realized_pnl est_cost net_pnl return_pct r_multiple entry_slippage mfe mae"
+            "realized_pnl est_cost net_pnl return_pct r_multiple entry_slippage mfe mae charges_basis"
         ).split()
     )
     assert {"hold_min", "net_pnl", "return_pct", "mfe", "mae", "sl_price", "entry_hour"} <= (

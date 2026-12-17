@@ -11,7 +11,8 @@ import {
   TableRow,
 } from '@/components/ui/table'
 
-const MODE_LABEL = { paper: 'Paper', live: 'Live', both: 'Paper and live' } as const
+// The file-name key "paper" is the Sandbox; it is shown as Sandbox.
+const MODE_LABEL = { paper: 'Sandbox', live: 'Live', both: 'Sandbox and Live' } as const
 
 /** Saved strategy performance reports: date, mode, View (new tab) and Download. */
 export function StrategyReports() {

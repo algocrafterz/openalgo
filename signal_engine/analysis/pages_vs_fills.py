@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sqlite3
 import sys
 from collections import defaultdict
@@ -136,6 +137,8 @@ class Result:
     account: list[str] = field(default_factory=list)
     charges: list[str] = field(default_factory=list)
     charges_headline: str = ""
+    #: The Strategy Performance page's own figures for the day (performance_page_lines).
+    performance_page: list[str] = field(default_factory=list)
     by_strategy: dict[str, tuple[float, float]] = field(default_factory=dict)  # fills, page
     engine_gap: dict[str, tuple[float, float]] = field(default_factory=dict)  # engine, page
     duplicates: list[DuplicateFill] = field(default_factory=list)
@@ -195,10 +198,18 @@ class Result:
                 "Whole-account view (informational; why Positions / Dashboard can differ from the strategy pages)"
             )
             lines.extend(f"  {item}" for item in self.account)
+        if self.performance_page:
+            lines.append("")
+            lines.append(
+                "Performance page figure (the same trades and charges as the Strategy Performance "
+                "page; quote this for the day's gross, charges and net)"
+            )
+            lines.extend(f"  {item}" for item in self.performance_page)
         if self.charges:
             lines.append("")
             lines.append(
-                "Estimated charges (same schedule as the Performance page; before slippage)"
+                "Strategy book with estimated charges (the page rows compared above, priced on the "
+                "broker schedule; not the Performance page figure when it uses Sandbox fills)"
             )
             lines.extend(f"  {item}" for item in self.charges)
         lines.append("")
@@ -510,6 +521,72 @@ def charge_lines(trades: list[dict]) -> tuple[list[str], str]:
     return lines, headline
 
 
+def _page_flag_on() -> bool:
+    """STRATEGY_PNL_FILL_ACCOUNTING as the app reads it: the environment, else the repo .env."""
+    from services import fill_accounting
+
+    raw = os.getenv(fill_accounting.PAGE_FLAG)
+    if raw is None:
+        try:
+            from dotenv import dotenv_values
+
+            raw = dotenv_values(REPO / ".env").get(fill_accounting.PAGE_FLAG)
+        except Exception:  # noqa: BLE001 - no .env: the flag is off, as in the app
+            raw = None
+    return str(raw or "false").strip().lower() in ("1", "true", "yes", "on")
+
+
+def performance_page_lines(
+    day: str, mode: str, sandbox_db: Path = SANDBOX_DB, core_db: Path = CORE_DB
+) -> list[str]:
+    """The day's gross, charges and net exactly as the Strategy Performance page shows them.
+
+    The page's source: Sandbox fills with their recorded charges when the fill-accounting flag
+    is on in analyze mode, else the strategy book on the broker schedule. The figures come from
+    the page's own summarize_costs, so the two always agree. A net is never shown when a charge
+    is unknown. Best effort: any failure yields one explanatory line.
+    """
+    try:
+        from services import fill_accounting
+        from services.strategy_trade_enrichment import summarize_costs
+
+        if mode == "analyze" and _page_flag_on():
+            rows = [
+                t
+                for t in fill_accounting.page_closed_trades(str(sandbox_db))
+                if t.get("trade_date") == day
+            ]
+            source = "Sandbox fills"
+        else:
+            rows = load_closed_trades(day, mode, core_db)
+            source = "strategy book"
+    except Exception as exc:  # noqa: BLE001 - optional insight, never a reason to fail the check
+        return [f"unavailable ({type(exc).__name__})"]
+
+    def line(label: str, legs: list[dict]) -> str:
+        c = summarize_costs(legs)
+        gross = sum(float(t["realized_pnl"]) for t in legs)
+        if c["net_after_costs"] is None:
+            return (
+                f"{label:28} gross {gross:10,.2f}   charges unknown for "
+                f"{c['charges_unknown_legs']} of {c['charges_total_legs']} legs   net withheld"
+            )
+        return (
+            f"{label:28} gross {gross:10,.2f}   charges {c['est_costs']:9,.2f} "
+            f"({c['charges_basis']})   net {c['net_after_costs']:10,.2f}"
+        )
+
+    if not rows:
+        return [f"source {source}: no closed trades on {day}"]
+    by: dict[str, list[dict]] = defaultdict(list)
+    for t in rows:
+        by[t["strategy"]].append(t)
+    out = [f"source {source}, {len(rows)} closed trades"]
+    out.extend(line(s, by[s]) for s in sorted(by))
+    out.append(line("ALL STRATEGIES", rows))
+    return out
+
+
 def load_sandbox_totals(sandbox_db: Path = SANDBOX_DB):
     """(sum of per-position today_realized_pnl, funds today_realized_pnl) - the Positions page
     and the Trading Dashboard figures. None where a table is empty."""
@@ -607,6 +684,7 @@ def run(day: str, mode: str) -> Result:
         funds_total=sandbox_totals[1],
     )
     res.charges, res.charges_headline = charge_lines(load_closed_trades(day, mode))
+    res.performance_page = performance_page_lines(day, mode)
     for f in unattributed:
         res.notes.append(
             f"untagged {f.action} {f.quantity:g} {f.symbol} @ {f.price} closed nothing a strategy held"

@@ -173,6 +173,24 @@ afterEach(() => {
   delete url.revokeObjectURL
 })
 
+describe('PnLTracker cards before the first load', () => {
+  it('shows a dash, never Rs 0.00, until the P&L has loaded, and no assumed-capital percent', async () => {
+    let release: (value: Response) => void = () => {}
+    fetchMock.mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          release = resolve
+        })
+    )
+    render(<PnLTracker />)
+    expect(screen.getAllByText('not loaded yet').length).toBe(4)
+    expect(screen.queryByText(/0\.00/)).not.toBeInTheDocument()
+    release({ ok: true, json: async () => nextResponse } as Response)
+    await waitFor(() => expect(screen.queryByText('not loaded yet')).not.toBeInTheDocument())
+    expect(screen.queryByText(/%$/)).not.toBeInTheDocument()
+  })
+})
+
 describe('PnLTracker', () => {
   it('draws MTM over drawdown, 3 to 1, both split at zero', () => {
     render(<PnLTracker />)

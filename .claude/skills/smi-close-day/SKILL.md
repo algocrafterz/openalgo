@@ -63,13 +63,16 @@ opening with one plain sentence before its technical detail. Every number names 
 simulated account is **sandbox** (or analyzer mode), never "paper trading"; no emojis.
 
 1. **Verdict, three lines.** Did the system run clean (yes / with issues / no)? Today's P&L, gross
-   and after charges. Is anything open or unprotected now?
+   and after charges, from the `pages_vs_fills` "Performance page figure" section (the same trades
+   and charges as the Strategy Performance page; never the "Strategy book with estimated charges"
+   section). If that section withholds the net, say so. Is anything open or unprotected now?
 2. **Safety at the close.** Every MIS position flat (eod report "still open", `pages_vs_fills`
    whole-account rebuild), no working orders left, no untracked broker fills (ledger "broker
    fills the engine never sent"), no position that ran without a stop (log: `TRACKING BLIND`,
    `no stop`, `UNCONFIRMED`). Any of these is HIGH and goes first.
 3. **Sandbox strategies, today.** One table: strategy, entries, gross (pages_vs_fills **fills**
-   column), charges, net, win/loss, best and worst trade, declines by reason (grouped). Use fills,
+   column), charges and net (both from the "Performance page figure" section), win/loss, best and
+   worst trade, declines by reason (grouped). Use fills,
    never the engine's `context.pnl` (it double counts partial exits). Note any strategy that did
    not trade and why (config change, filter, retired), from evidence. The deep per-strategy review
    (funnel, recompute, defects) is `smi-daily-paper-review`; trends are `smi-strategy-performance-analyst`.
@@ -98,7 +101,8 @@ simulated account is **sandbox** (or analyzer mode), never "paper trading"; no e
     and the `smi-bug-tracker` "Weekly sweep" (open, fixed-but-unproven, verified this week). The
     `smi-daily-paper-review` skill's `references/weekly-report.md` has the method.
 11. **In plain words**, 4-8 sentences for a trader: what the system did, what it made or lost after
-    charges in a ₹1,00,000-account example, what (if anything) needs attention before the open.
+    charges in rupees (the Performance page figure, never scaled to an assumed account size), what
+    (if anything) needs attention before the open.
 
 ## Unattended run (from close_day.sh)
 

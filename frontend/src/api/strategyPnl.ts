@@ -178,6 +178,12 @@ export interface DailyPnlPoint {
   pnl: number
 }
 
+/** Net P&L of one day; null when a charge on that day is unknown (never 0 for that). */
+export interface NetDailyPnlPoint {
+  date: string
+  pnl: number | null
+}
+
 export interface EquityPoint {
   date: string
   value: number
@@ -350,9 +356,12 @@ export interface PerformanceInsights {
   }
   monthly: {
     month: string
+    /** Trades with a known charge; trades_total counts every trade of the month. */
     trades: number
+    trades_total?: number
     traded_days: number
-    net: number
+    /** Null when a trade of the month has an unknown charge. */
+    net: number | null
     win_rate: number | null
     profit_factor: number | null
     profitable_days_pct: number | null
@@ -508,8 +517,8 @@ export interface StrategyDailyPerformance {
   /** Sharpe and Sortino use trades with a known charge only. */
   ratio_trades?: number
   ratio_trades_total?: number
-  /** Net P&L per calendar day on the dates of daily_pnl (trades with a known charge). */
-  daily_pnl_net?: DailyPnlPoint[]
+  /** Net P&L per calendar day on the dates of daily_pnl; null on a day with an unknown charge. */
+  daily_pnl_net?: NetDailyPnlPoint[]
   verdict?: StrategyVerdict
   edge_trades_total?: number
   /** Charges as a percent of gross P&L (winners less losers); null unless gross P&L > 0. */
@@ -692,7 +701,14 @@ export interface StrategyComparisonRow {
   charges_total_legs?: number
   verdict?: StrategyVerdict
   sessions?: number
+  /** Net P&L divided by trades_count; null whenever the net is withheld. */
+  net_per_trade?: number | null
+  /** False when any trade's charge is unknown: every net figure of the row is then null. */
+  charges_known?: boolean
+  /** The edge check's mean over the assessed trades (edge_trades of edge_trades_total). */
   net_expectancy?: number | null
+  edge_trades?: number
+  edge_trades_total?: number
   t_stat?: number | null
   edge_verdict?: EdgeVerdict
   gross_profit_factor?: number | null
@@ -713,10 +729,16 @@ export interface StrategyComparisonRow {
 
 export interface ComparisonPortfolio {
   verdict?: StrategyVerdict
-  net: number
+  /** Null when any trade's charge is unknown (charges_known false); never a subset or 0. */
+  net: number | null
+  /** Gross P&L (before charges) of every trade. */
+  gross?: number
+  charges_known?: boolean
+  net_trades?: number
+  trades?: number
   net_profit_factor: number | null
   return_on_capital_pct: number
-  max_drawdown: number
+  max_drawdown: number | null
   max_drawdown_pct: number
   recovery_factor: number | null
   overall_grade: Grade | null
@@ -729,17 +751,22 @@ export interface ComparisonPortfolio {
 
 export interface ContributionRow {
   strategy: string
-  net: number
+  /** Null when a charge of this strategy is unknown. */
+  net: number | null
+  gross?: number
+  charges_known?: boolean
+  /** The share and drawdown figures are null when any strategy has an unknown charge. */
   share_of_net_pct: number | null
-  portfolio_dd_with: number
-  portfolio_dd_without: number
-  drawdown_change: number
+  portfolio_dd_with: number | null
+  portfolio_dd_without: number | null
+  drawdown_change: number | null
 }
 
-/** One strategy in one mode; every per-trade figure uses trades with a known charge. */
+/** One strategy in one mode. Net and charge figures are null unless every charge is known. */
 export interface ModeSide {
   trades: number
   net_trades: number
+  charges_known?: boolean
   net_pnl: number | null
   net_per_trade: number | null
   gross_per_trade: number | null

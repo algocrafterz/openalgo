@@ -94,8 +94,8 @@ export function DataQualityBanner({ quality }: DataQualityBannerProps) {
       <Info className="h-4 w-4" />
       <div className="space-y-2 text-sm">
         <p className="font-medium">
-          Source: fill-derived paper accounting ({quality.start} to {quality.end}); default
-          evaluation window from {quality.default_evaluation_start}
+          Source: Sandbox fills ({quality.start} to {quality.end}); default evaluation window from{' '}
+          {quality.default_evaluation_start}
         </p>
         {quality.error && <p>Fill-derived data unavailable: {quality.error}</p>}
         {quality.strategies.map((s) => (

@@ -224,6 +224,9 @@ function SortableHeader({
   )
 }
 
+/** Shown on a stats card until the position book has been read: not known yet, not zero. */
+const NOT_LOADED = '\u2014'
+
 export default function Positions() {
   const { apiKey, user } = useAuthStore()
   const { isCrypto } = useSupportedExchanges()
@@ -231,6 +234,8 @@ export default function Positions() {
   const [positions, setPositions] = useState<Position[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [isRefreshing, setIsRefreshing] = useState(false)
+  // False until a position book has been read: the cards show a dash, not a zero, before then.
+  const [fetched, setFetched] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [showStaleWarning, setShowStaleWarning] = useState(false)
 
@@ -305,6 +310,7 @@ export default function Positions() {
         const response = await tradingApi.getPositions(apiKey)
         if (response.status === 'success' && response.data) {
           setPositions(response.data)
+          setFetched(true)
           setError(null)
         } else {
           setError(response.message || 'Failed to fetch positions')
@@ -992,19 +998,23 @@ export default function Positions() {
         <Card>
           <CardHeader className="pb-2">
             <CardDescription>Open Positions</CardDescription>
-            <CardTitle className="text-2xl">{stats.total}</CardTitle>
+            <CardTitle className="text-2xl">{fetched ? stats.total : NOT_LOADED}</CardTitle>
           </CardHeader>
         </Card>
         <Card>
           <CardHeader className="pb-2">
             <CardDescription>Long</CardDescription>
-            <CardTitle className="text-2xl text-green-600">{stats.long}</CardTitle>
+            <CardTitle className="text-2xl text-green-600">
+              {fetched ? stats.long : NOT_LOADED}
+            </CardTitle>
           </CardHeader>
         </Card>
         <Card>
           <CardHeader className="pb-2">
             <CardDescription>Short</CardDescription>
-            <CardTitle className="text-2xl text-red-600">{stats.short}</CardTitle>
+            <CardTitle className="text-2xl text-red-600">
+              {fetched ? stats.short : NOT_LOADED}
+            </CardTitle>
           </CardHeader>
         </Card>
         <Card>
@@ -1013,10 +1023,15 @@ export default function Positions() {
             <CardTitle
               className={cn(
                 'text-2xl',
-                isProfit(stats.totalPnl) ? 'text-green-600' : 'text-red-600'
+                !fetched
+                  ? 'text-muted-foreground'
+                  : isProfit(stats.totalPnl)
+                    ? 'text-green-600'
+                    : 'text-red-600'
               )}
+              title={fetched ? undefined : 'Positions not loaded yet'}
             >
-              {formatCurrency(stats.totalPnl)}
+              {fetched ? formatCurrency(stats.totalPnl) : NOT_LOADED}
             </CardTitle>
           </CardHeader>
         </Card>

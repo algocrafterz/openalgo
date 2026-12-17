@@ -46,7 +46,7 @@ function pnlClass(value: number | null): string {
 }
 
 function netUnavailable(row: MarketStateRow): string {
-  return `Net unavailable: ${row.net_coverage.costed} of ${row.net_coverage.total} trades costed`
+  return `Net unavailable: charges known for ${row.net_coverage.costed} of ${row.net_coverage.total} trades`
 }
 
 function StateRow({
@@ -95,7 +95,7 @@ function StateRow({
         {netCell(row.net_pnl === null ? null : formatCurrency(row.net_pnl))}
         {incomplete && (
           <div className="text-[11px] font-sans text-muted-foreground">
-            {row.net_coverage.costed} of {row.net_coverage.total} costed
+            charges known for {row.net_coverage.costed} of {row.net_coverage.total}
           </div>
         )}
       </TableCell>

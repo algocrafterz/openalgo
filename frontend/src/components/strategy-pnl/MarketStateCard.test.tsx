@@ -130,9 +130,9 @@ describe('MarketStateCard', () => {
     renderCard()
     const down = within(await screen.findByTestId('market-state-row-Downtrend'))
     expect(down.getByText('Rs -300.00')).toBeInTheDocument()
-    const dashes = down.getAllByTitle('Net unavailable: 3 of 4 trades costed')
+    const dashes = down.getAllByTitle('Net unavailable: charges known for 3 of 4 trades')
     expect(dashes).toHaveLength(3) // net, avg net, profit factor
-    expect(down.getByText('3 of 4 costed')).toBeInTheDocument()
+    expect(down.getByText('charges known for 3 of 4')).toBeInTheDocument()
   })
 
   it('marks small samples per row and states the disclosure', async () => {

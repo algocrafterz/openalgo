@@ -373,7 +373,7 @@ so a refresh or a shared link reopens the same view.
 
 **Breakdowns.** The daily response has `by_hour` (bucketed by EXIT hour from `closed_at`; the ledger stores no entry time) and `by_weekday`. The page shows them in a "When trades close" card.
 
-**Net equity curve.** `equity_curve_net` is cumulative daily gross P&L minus that day's estimated charges. A trade with no cost estimate counts as 0. `equity_net_cost_coverage` {covered, total} says how many trades were priced. The chart draws it as a dashed "After est. charges" line.
+**Net equity curve.** `equity_curve_net` is cumulative daily gross P&L minus that day's charges, over the trades whose charge is known. A trade with an unknown charge is left out, never counted as 0, and `equity_net_cost_coverage` {covered, total} says how many trades are included. `daily_pnl_net` (the daily P&L grid) gives `pnl: null` for a day on which any charge is unknown, and 0 only for a day with no trade.
 
 **MAE/MFE.** Single-day views only. Each trade gets `mfe` and `mae` in rupees times quantity, or null. Entry time comes from the matching signal in `signal_engine/data/trades.db` (same match rule as R). Prices come from Historify 1-minute bars between entry and `closed_at`, using full-bar highs and lows, so the values are an upper estimate. `excursion_covered`/`excursion_total` give coverage. Results for past sessions are cached in-process for 6 hours (`LockedTTLCache`). Today's results are recomputed on each request because bars may still be arriving.
 
@@ -451,8 +451,10 @@ cards, holding-time row and trade table the Performance page shows for 1D.
 trade_date, opened_at, closed_at, hold_min, entry_hour, weekday, mode,
 strategy, broker, symbol, exchange, product, direction, closed_quantity,
 entry_price, exit_price, sl_price, realized_pnl, est_cost, net_pnl,
-return_pct, r_multiple, entry_slippage, mfe, mae. MFE/MAE are left empty for a
-range over 2000 trades.
+return_pct, r_multiple, entry_slippage, mfe, mae, charges_basis. `est_cost` is
+the leg's charge on its own basis (`charges_basis`: recorded, estimated or
+unknown); `est_cost` and `net_pnl` are empty when the charge is unknown, never
+0 and never the gross. MFE/MAE are left empty for a range over 2000 trades.
 
 ## Statistics methodology (2026-11-03)
 
@@ -467,10 +469,29 @@ committed).
 
 - **Gross** is `realized_pnl`. **Net** is gross minus charges
   (`net = realized_pnl - est_cost`, charges deducted once). A trade with an
-  unknown charge has no net: it is left out of every net figure, never counted
-  as 0, and the number left out is shown beside the figure. Charges are the
+  unknown charge has no net and is never counted as 0. Charges are the
   ones Sandbox recorded on each fill; an estimate from the dated fee schedule
   appears only in its own labelled view. They are never broker-reported.
+- **One withhold rule.** A net total or a net per trade is given only when every
+  charge in its scope is known. Otherwise it is `null`, shown as a dash with a
+  short reason, and the gross may be shown beside it with a "Gross" label. This
+  covers the headline net, net per trade (`expectancy`) and net drawdown, the
+  comparison rows (`net_after_costs`, `net_per_trade`, `net_win_rate`,
+  `net_profit_factor`, `max_drawdown`), the Sandbox versus Live table
+  (`net_pnl`, `net_per_trade`, `charges_per_trade`), the combined `portfolio`
+  (`net`, `net_profit_factor`, `max_drawdown`; `gross`, `charges_known`,
+  `net_trades`, `trades` say why), the `contribution` rows (a strategy's own
+  `net`; `share_of_net_pct` and the drawdown with and without it whenever any
+  strategy has an unknown charge), the `correlation` matrix, the CSV export and
+  the weekly report. Each row and block carries `charges_known`. A scope with no
+  trades is a genuine 0. Figures that show their own sample (net win rate on
+  the card, net profit factor, Sharpe, Sortino, the consistency, monthly and
+  entry-quality tables) use the trades with a known charge and state the count.
+- **Net per trade.** The comparison table's `net_per_trade` is `net_after_costs /
+  trades_count`, so it reconciles with the Net P&L and Trades columns. The edge
+  check's `net_expectancy` is a different figure: the mean over the verdict's
+  assessed trades (`edge_trades` of `edge_trades_total`), labelled "Net per
+  assessed trade" on the page.
 - Net: Sharpe, Sortino, edge check, net R, net profit factor, net drawdown,
   concentration, rolling and monthly figures, entry-quality tables, grading.
 - Gross: the Net P&L (gross) card, the Max Drawdown card, Calmar, the comparison

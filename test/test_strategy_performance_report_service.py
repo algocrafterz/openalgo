@@ -90,7 +90,8 @@ def test_paper_report_numbers_and_floor(ledger, tmp_path):
     path = _gen("paper", ledger, out)
     assert path.name == "paper-2026-11-13.html"
     html = path.read_text(encoding="utf-8")
-    assert "Strategy Performance Report - Paper" in html
+    assert "Strategy Performance Report - Sandbox" in html
+    assert "Paper" not in html and "paper trading" not in html.lower()
     assert "ALPHA" in html
     assert "BEFORE-FLOOR" not in html  # excluded: before the ledger reliable-since date
     assert "Charges are estimated" in html
@@ -105,14 +106,14 @@ def test_paper_report_numbers_and_floor(ledger, tmp_path):
 
 def test_live_unavailable_states_it_plainly(ledger, tmp_path):
     html = _gen("live", ledger, tmp_path / "out").read_text(encoding="utf-8")
-    assert "No live performance report can yet be produced" in html
+    assert "No Live performance report can yet be produced" in html
     assert "ALPHA" not in html  # paper rows never stand in for live
 
 
 def test_both_keeps_modes_separate(ledger, tmp_path):
     html = _gen("both", ledger, tmp_path / "out").read_text(encoding="utf-8")
-    assert "<h3>Paper</h3>" in html and "<h3>Live</h3>" in html
-    assert "No live performance report can yet be produced" in html
+    assert "<h3>Sandbox</h3>" in html and "<h3>Live</h3>" in html
+    assert "No Live performance report can yet be produced" in html
     assert "never added together" in html
     assert "combined total" not in html.lower()
 
@@ -123,7 +124,7 @@ def test_both_with_live_rows_never_mixes(tmp_path):
     _make_ledger(path, rows)
     html = _gen("both", path, tmp_path / "out").read_text(encoding="utf-8")
     paper, live = html.split("<h3>Live</h3>", 1)[0], html.split("<h3>Live</h3>", 1)[1]
-    assert "LIVEONLY" not in paper.split("<h3>Paper</h3>", 1)[1].split("<h2>2.")[0]
+    assert "LIVEONLY" not in paper.split("<h3>Sandbox</h3>", 1)[1].split("<h2>2.")[0]
     assert "LIVEONLY" in live
     only_paper = _gen("paper", path, tmp_path / "out2").read_text(encoding="utf-8")
     assert "LIVEONLY" not in only_paper

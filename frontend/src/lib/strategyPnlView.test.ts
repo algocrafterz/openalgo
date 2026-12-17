@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest'
 import {
   basisFromCounts,
   chargesLabel,
+  chargesSourceSentence,
   edgeShortLabel,
   exclusionText,
   fmtDuration,
   fmtR,
   knownChargesWord,
+  netCoverageText,
   netLabel,
   sampleText,
 } from './strategyPnlView'
@@ -91,5 +93,27 @@ describe('charges labels', () => {
         policy_allocated_sessions: 0,
       })
     ).toBe('Left out: 5 with charges not recorded; 3 in 1 incomplete sessions.')
+  })
+})
+
+describe('charge wording follows the cost basis', () => {
+  it('names recorded charges as recorded and estimates as estimates', () => {
+    const recorded = basisFromCounts(88, 0, 0)
+    expect(chargesSourceSentence(recorded)).toBe('Charges are the amounts recorded for each trade.')
+    expect(chargesSourceSentence(basisFromCounts(0, 5, 0))).toMatch(/^Charges are estimates/)
+    expect(chargesSourceSentence(basisFromCounts(288, 0, 2244))).toMatch(
+      /recorded for 288 of 2532 trade legs; legs with an unknown charge are left out/
+    )
+    expect(netCoverageText(recorded, { costed: 88, total: 88 })).toBe(
+      'All figures are after recorded charges.'
+    )
+    expect(netCoverageText(recorded, undefined)).not.toMatch(/estimated/)
+  })
+
+  it('states the sample when only some trades have a known charge', () => {
+    const partial = basisFromCounts(288, 0, 2244)
+    expect(netCoverageText(partial, { costed: 288, total: 2532 })).toMatch(
+      /^Computed on the 288 of 2532 trades with recorded charges/
+    )
   })
 })

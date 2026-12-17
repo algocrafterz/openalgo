@@ -21,7 +21,7 @@ export function StrategyModeBadge({ mode }: { mode?: 'live' | 'analyze' }) {
       title={
         isLive
           ? 'Real broker orders. Figures below are live-mode trades only.'
-          : 'Paper trading in the sandbox. Figures below are Analyze-mode trades only.'
+          : 'Sandbox (Analyze mode) trades. Figures below are Analyze-mode trades only.'
       }
     >
       {isLive ? 'LIVE (real money)' : 'ANALYZE (Sandbox)'}

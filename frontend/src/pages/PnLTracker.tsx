@@ -107,6 +107,10 @@ interface PnLData {
   drawdown_series: PnLDataPoint[]
 }
 
+/** Shown on a card until the first load returns: the value is not known yet, not zero. */
+const NOT_LOADED = '\u2014'
+const LOADING_HINT = 'not loaded yet'
+
 export default function PnLTracker() {
   const mode = useThemeStore((state) => state.mode)
   const appMode = useThemeStore((state) => state.appMode)
@@ -116,6 +120,8 @@ export default function PnLTracker() {
   // State
   const [isLoading, setIsLoading] = useState(false)
   const [isCapturing, setIsCapturing] = useState(false)
+  // False until the first successful load: the cards show a dash, not a zero, before then.
+  const [loaded, setLoaded] = useState(false)
   const [metrics, setMetrics] = useState({
     currentMtm: 0,
     maxMtm: 0,
@@ -255,6 +261,7 @@ export default function PnLTracker() {
           minMtmTime: data.min_mtm_time || '--:--',
           maxDrawdown: data.max_drawdown,
         })
+        setLoaded(true)
 
         // Update chart. Milliseconds to seconds, still real UTC: see the
         // module docstring.
@@ -467,15 +474,12 @@ export default function PnLTracker() {
             </CardHeader>
             <CardContent>
               <div
-                className={`text-2xl font-bold font-mono ${metrics.currentMtm >= 0 ? 'text-green-500' : 'text-red-500'}`}
+                className={`text-2xl font-bold font-mono ${!loaded ? 'text-muted-foreground' : metrics.currentMtm >= 0 ? 'text-green-500' : 'text-red-500'}`}
               >
-                {formatCurrency(metrics.currentMtm)}
+                {loaded ? formatCurrency(metrics.currentMtm) : NOT_LOADED}
               </div>
-              <div
-                className={`text-sm ${metrics.currentMtm >= 0 ? 'text-green-500' : 'text-red-500'}`}
-              >
-                {metrics.currentMtm >= 0 ? '+' : ''}
-                {((metrics.currentMtm / 100000) * 100).toFixed(2)}%
+              <div className="text-sm text-muted-foreground">
+                {loaded ? 'Rupees, no percentage: no capital base is stored' : LOADING_HINT}
               </div>
             </CardContent>
           </Card>
@@ -490,9 +494,11 @@ export default function PnLTracker() {
             </CardHeader>
             <CardContent>
               <div className="text-2xl font-bold font-mono text-green-500">
-                {formatCurrency(metrics.maxMtm)}
+                {loaded ? formatCurrency(metrics.maxMtm) : NOT_LOADED}
               </div>
-              <div className="text-sm text-muted-foreground">at {metrics.maxMtmTime}</div>
+              <div className="text-sm text-muted-foreground">
+                {loaded ? `at ${metrics.maxMtmTime}` : LOADING_HINT}
+              </div>
             </CardContent>
           </Card>
 
@@ -506,9 +512,11 @@ export default function PnLTracker() {
             </CardHeader>
             <CardContent>
               <div className="text-2xl font-bold font-mono text-red-500">
-                {formatCurrency(metrics.minMtm)}
+                {loaded ? formatCurrency(metrics.minMtm) : NOT_LOADED}
               </div>
-              <div className="text-sm text-muted-foreground">at {metrics.minMtmTime}</div>
+              <div className="text-sm text-muted-foreground">
+                {loaded ? `at ${metrics.minMtmTime}` : LOADING_HINT}
+              </div>
             </CardContent>
           </Card>
 
@@ -522,9 +530,11 @@ export default function PnLTracker() {
             </CardHeader>
             <CardContent>
               <div className="text-2xl font-bold font-mono text-yellow-500">
-                {formatCurrency(Math.abs(metrics.maxDrawdown))}
+                {loaded ? formatCurrency(Math.abs(metrics.maxDrawdown)) : NOT_LOADED}
               </div>
-              <div className="text-sm text-muted-foreground">Peak to trough</div>
+              <div className="text-sm text-muted-foreground">
+                {loaded ? 'Peak to trough' : LOADING_HINT}
+              </div>
             </CardContent>
           </Card>
         </div>

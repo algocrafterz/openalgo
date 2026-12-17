@@ -139,10 +139,16 @@ class TestUnknownChargeIsNeverZero:
         row = extras["per_strategy"]["ORB"]
         assert row["verdict"]["state"] == "preliminary" and row["sessions"] == 1
 
-    def test_net_daily_pnl_skips_unknown_charge(self):
+    def test_net_daily_pnl_withholds_a_day_with_an_unknown_charge(self):
+        # A day with an unknown charge has no net (None), never the known subset
+        # (90.0 before) and never 0; a day with no trade is a genuine 0.
         daily = [{"date": "2026-10-26", "pnl": 200.0}, {"date": "2026-10-27", "pnl": 0.0}]
         enriched = [_trade(pnl=100.0, cost=10.0), _trade(pnl=100.0, cost=None)]
-        assert net_daily_pnl(daily, enriched)[0] == {"date": "2026-10-26", "pnl": 90.0}
+        out = net_daily_pnl(daily, enriched)
+        assert out[0] == {"date": "2026-10-26", "pnl": None}
+        assert out[1] == {"date": "2026-10-27", "pnl": 0.0}
+        known = net_daily_pnl(daily, [_trade(pnl=100.0, cost=10.0)])
+        assert known[0] == {"date": "2026-10-26", "pnl": 90.0}
 
 
 class TestModeComparison:

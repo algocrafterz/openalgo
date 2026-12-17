@@ -200,6 +200,32 @@ export function knownChargesWord(d: ChargesBasisFields): string {
   return 'recorded'
 }
 
+/** One sentence naming where the charges behind the figures come from, by their basis. */
+export function chargesSourceSentence(d: ChargesBasisFields): string {
+  switch (d.charges_basis) {
+    case 'recorded':
+      return 'Charges are the amounts recorded for each trade.'
+    case 'mixed':
+      return `Charges are recorded for ${d.charges_recorded_legs ?? 0} of ${d.charges_total_legs ?? 0} trade legs and estimated for the rest.`
+    case 'partial':
+    case 'unknown':
+      return `Charges are recorded for ${d.charges_recorded_legs ?? 0} of ${d.charges_total_legs ?? 0} trade legs; legs with an unknown charge are left out, never counted as zero.`
+    default:
+      return 'Charges are estimates from the broker schedule, not amounts your broker reported.'
+  }
+}
+
+/** "after recorded charges, 288 of 2532 trades" style coverage for a net figure set. */
+export function netCoverageText(
+  d: ChargesBasisFields,
+  coverage: { costed: number; total: number } | undefined
+): string {
+  const word = knownChargesWord(d)
+  if (!coverage || coverage.costed >= coverage.total)
+    return `All figures are after ${word} charges.`
+  return `Computed on the ${coverage.costed} of ${coverage.total} trades with ${word} charges; the other trades have an unknown charge and no net result, so they are left out, never counted as zero.`
+}
+
 /** One line for a verdict's sample: "42 trades, 11 sessions", or "42 of 60 trades assessed". */
 export function sampleText(v: { trades: number; trades_total: number; sessions: number }): string {
   const trades =
