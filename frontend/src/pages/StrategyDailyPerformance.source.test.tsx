@@ -234,7 +234,7 @@ describe('Net drawdown and Calmar cards', () => {
       calmar_unavailable_reason: 'needs 60 trading sessions; 12 so far',
     })
     renderPage('/strategy-pnl/daily')
-    expect(await screen.findByText('4 of 5 trades with known charges')).toBeInTheDocument()
+    expect(await screen.findByText('by day, 4 of 5 trades with known charges')).toBeInTheDocument()
     expect(screen.getByText('Calmar withheld: 12 of 60 sessions')).toBeInTheDocument()
   })
 })
