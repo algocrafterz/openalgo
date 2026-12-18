@@ -67,6 +67,7 @@ db/backups/
 # Ad-hoc manual DB snapshots (e.g. sandbox.db.bak-20260911-160450) taken before
 # a risky operation. Left on disk for the operator, never committed.
 db/*.bak*
+db/sandbox_daily_pnl_catch_up_rows-*.json
 
 # CSV Files (except specific data files)
 *.csv
