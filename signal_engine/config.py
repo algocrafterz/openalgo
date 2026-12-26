@@ -7,7 +7,9 @@ All values are loaded from config.yaml with no in-code defaults.
 Missing keys or sections cause a ConfigError at startup.
 """
 
+import dataclasses
 import os
+import re
 from dataclasses import dataclass
 
 import yaml
@@ -319,6 +321,53 @@ class Settings:
     #: Telegram channels the engine only RECORDS (signal_engine/ingest.py). Never traded from,
     #: never reposted. Empty by default, so a Settings built without the key ingests nothing.
     ingest_sources: tuple[TelegramChannel, ...] = ()
+
+    def __repr__(self) -> str:
+        """Every field, with credentials and Telegram chat ids masked (see _masked_field_value).
+
+        The dataclass repr printed the Telegram API hash, phone and OpenAlgo API key in full
+        whenever a Settings object reached a log line or a failing test's assertion output.
+        Only the text is masked: the attributes keep their real values. str() uses this too.
+        """
+        parts = ", ".join(
+            f"{f.name}={_masked_field_value(f.name, getattr(self, f.name))}"
+            for f in dataclasses.fields(self)
+        )
+        return f"{type(self).__name__}({parts})"
+
+
+#: A field or mapping key whose name matches this is a credential and is never printed.
+_SECRET_NAME = re.compile(
+    r"key|token|secret|hash|phone|password|passwd|session|credential|api_id", re.IGNORECASE
+)
+_MASK = "'***'"
+
+
+def _is_secret_name(name) -> bool:
+    return isinstance(name, str) and bool(_SECRET_NAME.search(name))
+
+
+def _masked_value(value) -> str:
+    """repr() of a value with secret-named mapping keys and channel chat ids masked."""
+    if isinstance(value, dict):
+        items = ", ".join(
+            f"{k!r}: {_MASK if _is_secret_name(k) and value[k] else _masked_value(value[k])}"
+            for k in value
+        )
+        return "{" + items + "}"
+    if isinstance(value, TelegramChannel):
+        return f"TelegramChannel(name={value.name!r}, id={_MASK}, enabled={value.enabled!r})"
+    if isinstance(value, (tuple, list)) and any(isinstance(v, TelegramChannel) for v in value):
+        inner = ", ".join(_masked_value(v) for v in value)
+        return f"({inner}{',' if len(value) == 1 else ''})" if isinstance(value, tuple) else f"[{inner}]"
+    return repr(value)
+
+
+def _masked_field_value(name: str, value) -> str:
+    """A set credential prints as '***'; an empty one stays visible so "not configured" shows."""
+    if _is_secret_name(name):
+        return _MASK if value else repr(value)
+    return _masked_value(value)
 
 
 def _parse_no_progress(cfg: dict) -> dict:
