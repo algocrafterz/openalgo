@@ -71,7 +71,9 @@ function SessionRow({ row }: { row: DataQualitySession }) {
         <span className="opacity-80">(policy {rupees(row.pnl_policy_allocated)})</span>
       )}
       <span className="opacity-80">
-        {row.net === null ? (row.charges_note ?? 'net n/a') : `net ${rupees(row.net)}`}
+        {row.net === null
+          ? (row.charges_note ?? 'net n/a')
+          : `net ${rupees(row.net)}${(row.estimated_charge_fills ?? 0) > 0 ? ' est.' : ''}`}
       </span>
     </li>
   )
@@ -98,6 +100,12 @@ export function DataQualityBanner({ quality }: DataQualityBannerProps) {
           {quality.default_evaluation_start}
         </p>
         {quality.error && <p>Fill-derived data unavailable: {quality.error}</p>}
+        {quality.strategies.some((s) => (s.charges.estimated_fills ?? 0) > 0) && (
+          <p data-testid="dq-estimate-note">
+            est. marks net figures that include fills with no recorded charge, priced at typical
+            Sandbox charge rates; actual may differ.
+          </p>
+        )}
         {quality.strategies.map((s) => (
           <details key={s.strategy} data-testid={`data-quality-${s.strategy}`}>
             <summary className="cursor-pointer">
@@ -105,6 +113,9 @@ export function DataQualityBanner({ quality }: DataQualityBannerProps) {
               {' - '}tag-verified {rupees(s.pnl_tag_verified)}, single-holder{' '}
               {rupees(s.pnl_single_holder)}, policy {rupees(s.pnl_policy_allocated)}
               {s.charges.net === null ? ` - ${s.charges.net_note ?? 'net n/a'}` : ''}
+              {s.charges.net !== null && (s.charges.estimated_fills ?? 0) > 0
+                ? ` - net ${rupees(s.charges.net)} est.`
+                : ''}
             </summary>
             <ul className="ml-4 mt-1 space-y-1">
               {s.sessions.map((row) => (

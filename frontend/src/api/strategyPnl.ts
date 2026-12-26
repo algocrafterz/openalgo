@@ -42,6 +42,10 @@ export interface DataQualitySession {
   unresolved_rupees: number
   fills: number
   unknown_charge_fills: number
+  /** Fills priced with the typical estimate: any fill with a recorded charge not above 0
+   * (including deliberately zero Sandbox charges), when the estimate view is on. */
+  estimated_charge_fills?: number
+  /** Charges of legs that have one; includes estimated amounts when the estimate view is on. */
   known_charges: number
   net: number | null
   charges_note: string | null
@@ -68,6 +72,10 @@ export interface DataQualityStrategy {
     fills: number
     unknown_fills: number
     unknown_share: number
+    estimated_fills?: number
+    estimated_charges?: number
+    estimate_note?: string | null
+    /** Includes estimated amounts when the estimate view is on (see estimated_charges). */
     known_charges: number
     net: number | null
     net_note: string | null
@@ -276,6 +284,9 @@ export interface NetDrawdown {
   drawdown_duration_sessions?: number
   drawdown_recovered?: boolean
   calmar_ratio: number | null
+  /** Same formula below the 60-session gate; shown only with calmar_preliminary_label. */
+  calmar_ratio_preliminary?: number | null
+  calmar_preliminary_label?: string | null
   max_drawdown_trade_sequence: number
   recovery_factor_trade_sequence: number | null
 }
@@ -446,9 +457,67 @@ export interface StrategyVerdict {
 }
 
 /** Where the charges behind a figure come from. partial: some legs recorded, some unknown. */
-export type ChargesBasis = 'recorded' | 'estimated' | 'mixed' | 'partial' | 'unknown'
+export type ChargesBasis =
+  | 'recorded'
+  | 'estimated'
+  | 'estimated_typical'
+  | 'mixed'
+  | 'partial'
+  | 'unknown'
 
-export interface StrategyDailyPerformance {
+/** Leg counts and estimate range behind a net figure; see the est. label on every such figure. */
+export interface ChargesEstimateFields {
+  /** Legs whose charge is the recorded Sandbox debit (exact). */
+  charges_exact_legs?: number
+  /** Legs with no recorded charge, priced at typical Sandbox rates (est.). */
+  charges_typical_estimate_legs?: number
+  /** True when any leg behind the figure is a typical-rate estimate. */
+  charges_include_estimate?: boolean
+  charges_estimate_first_date?: string | null
+  charges_estimate_last_date?: string | null
+}
+
+/** Page-level note: which dates rest on typical Sandbox charge rates. */
+export interface ChargesEstimateNote {
+  legs: number
+  total_legs: number
+  exact_legs: number
+  unknown_legs: number
+  first_date: string | null
+  last_date: string | null
+  text: string
+}
+
+/** Small-sample values, shown only with their label (sample size, not evidence of an edge). */
+export interface PreliminaryRatioFields {
+  sharpe_preliminary?: number | null
+  sortino_preliminary?: number | null
+  sharpe_preliminary_reason?: string | null
+  sortino_preliminary_reason?: string | null
+  preliminary_sessions?: number
+  preliminary_label?: string | null
+  calmar_ratio_preliminary?: number | null
+  calmar_preliminary_label?: string | null
+}
+
+export interface PreliminaryEdgeFields {
+  expectancy_preliminary?: number | null
+  t_stat_preliminary?: number | null
+  day_t_stat_preliminary?: number | null
+  expectancy_ci90_preliminary?: [number, number] | null
+  expectancy_ci95_preliminary?: [number, number] | null
+  edge_preliminary_trades?: number
+  edge_preliminary_days?: number | null
+  edge_preliminary_reason?: string | null
+  edge_preliminary_label?: string | null
+}
+
+export interface StrategyDailyPerformance
+  extends ChargesEstimateFields,
+    PreliminaryRatioFields,
+    PreliminaryEdgeFields {
+  /** Present when any net figure rests on typical-rate charge estimates. */
+  charges_estimate_note?: ChargesEstimateNote | null
   status: 'success' | 'error'
   mode?: 'live' | 'analyze'
   strategy?: string | null
@@ -665,14 +734,19 @@ export interface PerformanceTrade {
   /** 'sandbox_recorded' when the charge was recorded by the Sandbox, else priced from a schedule. */
   charges_source?: string | null
   /** Where `cost` came from; unknown means no recorded charge (never estimated, never 0). */
-  cost_basis?: 'recorded' | 'estimated' | 'unknown'
+  cost_basis?: 'recorded' | 'estimated' | 'estimated_typical' | 'unknown'
   r_multiple: number | null
   /** Rupees, positive; upper-bound estimate from 1-minute bars (single-day views only). */
   mfe?: number | null
   mae?: number | null
 }
 
-export interface StrategyComparisonRow {
+export interface StrategyComparisonRow
+  extends ChargesEstimateFields,
+    PreliminaryRatioFields,
+    PreliminaryEdgeFields {
+  calmar_ratio?: number | null
+  calmar_unavailable_reason?: string | null
   strategy: string
   trades_count: number
   win_rate: number
@@ -728,6 +802,7 @@ export interface StrategyComparisonRow {
 }
 
 export interface ComparisonPortfolio {
+  charges_include_estimate?: boolean
   verdict?: StrategyVerdict
   /** Null when any trade's charge is unknown (charges_known false); never a subset or 0. */
   net: number | null
@@ -772,6 +847,7 @@ export interface ModeSide {
   gross_per_trade: number | null
   charges_per_trade: number | null
   charges_basis: ChargesBasis
+  charges_include_estimate?: boolean
   /** Entry fill against the alert price, per trade, over trades whose signal was matched. */
   slippage_per_trade: number | null
   slippage_covered: number
@@ -792,7 +868,16 @@ export interface StrategyComparisonResponse {
   end_date?: string
   strategies?: StrategyComparisonRow[]
   portfolio?: ComparisonPortfolio | null
-  correlation?: { strategies: string[]; matrix: (number | null)[][]; sessions: number } | null
+  correlation?: {
+    strategies: string[]
+    matrix: (number | null)[][]
+    sessions: number
+    /** Same arithmetic from 3 sessions; shown only with its label. */
+    matrix_preliminary?: (number | null)[][] | null
+    correlation_preliminary_label?: string | null
+    correlation_preliminary_reason?: string | null
+  } | null
+  charges_estimate_note?: ChargesEstimateNote | null
   contribution?: ContributionRow[]
   /** Every strategy with trades, whatever the filter, so an excluded one can be added back. */
   all_strategies?: string[]

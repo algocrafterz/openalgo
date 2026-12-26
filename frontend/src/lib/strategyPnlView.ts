@@ -1,4 +1,4 @@
-import type { VerdictExclusions } from '@/api/strategyPnl'
+import type { ChargesEstimateNote, VerdictExclusions } from '@/api/strategyPnl'
 
 /** Today in IST as YYYY-MM-DD - the platform trades Indian markets only. */
 export function todayIst(): string {
@@ -138,8 +138,11 @@ export function edgeVerdictText(verdict: string | undefined): string {
 
 /** Where the charges behind a figure come from, with how many legs have each basis. */
 export interface ChargesBasisFields {
-  charges_basis?: 'recorded' | 'estimated' | 'mixed' | 'partial' | 'unknown'
+  charges_basis?: 'recorded' | 'estimated' | 'estimated_typical' | 'mixed' | 'partial' | 'unknown'
   charges_recorded_legs?: number
+  /** Legs priced at typical Sandbox rates because no charge was recorded (shown as est.). */
+  charges_typical_estimate_legs?: number
+  charges_include_estimate?: boolean
   charges_estimated_legs?: number
   charges_unknown_legs?: number
   charges_total_legs?: number
@@ -149,9 +152,10 @@ export interface ChargesBasisFields {
 export function basisFromCounts(
   recorded: number,
   estimated: number,
-  unknown: number
+  unknown: number,
+  typical = 0
 ): ChargesBasisFields {
-  const total = recorded + estimated + unknown
+  const total = recorded + estimated + unknown + typical
   const basis: ChargesBasisFields['charges_basis'] =
     total === 0 || estimated === total
       ? 'estimated'
@@ -161,9 +165,13 @@ export function basisFromCounts(
           ? 'unknown'
           : unknown > 0
             ? 'partial'
-            : 'mixed'
+            : typical === total
+              ? 'estimated_typical'
+              : 'mixed'
   return {
     charges_basis: basis,
+    charges_typical_estimate_legs: typical,
+    charges_include_estimate: typical > 0,
     charges_recorded_legs: recorded,
     charges_estimated_legs: estimated,
     charges_unknown_legs: unknown,
@@ -178,6 +186,9 @@ function mixedCounts(d: ChargesBasisFields): string {
 /** Label for the charges figure: recorded, estimated, not recorded, or a mix with the counts. */
 export function chargesLabel(d: ChargesBasisFields): string {
   if (d.charges_basis === 'recorded') return 'Charges (recorded)'
+  if (d.charges_basis === 'estimated_typical') return 'Charges (est., typical rates)'
+  if (d.charges_basis === 'mixed' && hasTypicalEstimate(d))
+    return `Charges (${mixedCounts(d)}, rest est.)`
   if (d.charges_basis === 'mixed' || d.charges_basis === 'partial')
     return `Charges (${mixedCounts(d)})`
   if (d.charges_basis === 'unknown') return 'Charges (not recorded)'
@@ -187,6 +198,9 @@ export function chargesLabel(d: ChargesBasisFields): string {
 /** Label for the P&L after charges, named for the kind of charges taken off. */
 export function netLabel(d: ChargesBasisFields): string {
   if (d.charges_basis === 'recorded') return 'Net P&L (after recorded charges)'
+  if (d.charges_basis === 'estimated_typical') return 'Net P&L (after est. charges)'
+  if (d.charges_basis === 'mixed' && hasTypicalEstimate(d))
+    return `Net P&L (after charges, est.: ${d.charges_typical_estimate_legs ?? 0} of ${d.charges_total_legs ?? 0} legs estimated)`
   if (d.charges_basis === 'mixed') return `Net P&L (after charges, ${mixedCounts(d)})`
   if (d.charges_basis === 'partial' || d.charges_basis === 'unknown')
     return `Net P&L (after recorded charges, ${mixedCounts(d)})`
@@ -195,13 +209,18 @@ export function netLabel(d: ChargesBasisFields): string {
 
 /** "recorded" or "estimated": the kind of charge behind a "trades with ... charges" count. */
 export function knownChargesWord(d: ChargesBasisFields): string {
-  if (d.charges_basis === 'estimated') return 'estimated'
+  if (d.charges_basis === 'estimated' || d.charges_basis === 'estimated_typical') return 'estimated'
+  if (d.charges_basis === 'mixed' && hasTypicalEstimate(d)) return 'recorded or estimated'
   if (d.charges_basis === undefined || d.charges_basis === 'mixed') return 'known'
   return 'recorded'
 }
 
 /** One sentence naming where the charges behind the figures come from, by their basis. */
 export function chargesSourceSentence(d: ChargesBasisFields): string {
+  if (d.charges_basis === 'estimated_typical')
+    return `Charges are estimated from typical Sandbox charge rates for all ${d.charges_total_legs ?? 0} trade legs; actual may differ.`
+  if (hasTypicalEstimate(d) && d.charges_basis === 'mixed')
+    return `Charges are recorded for ${d.charges_recorded_legs ?? 0} of ${d.charges_total_legs ?? 0} trade legs and estimated from typical Sandbox charge rates for ${d.charges_typical_estimate_legs ?? 0}; actual may differ.`
   switch (d.charges_basis) {
     case 'recorded':
       return 'Charges are the amounts recorded for each trade.'
@@ -224,6 +243,41 @@ export function netCoverageText(
   if (!coverage || coverage.costed >= coverage.total)
     return `All figures are after ${word} charges.`
   return `Computed on the ${coverage.costed} of ${coverage.total} trades with ${word} charges; the other trades have an unknown charge and no net result, so they are left out, never counted as zero.`
+}
+
+/** True when a figure rests on legs priced at typical Sandbox rates, so it carries est. */
+export function hasTypicalEstimate(d: ChargesBasisFields | undefined): boolean {
+  return !!d && (d.charges_include_estimate === true || (d.charges_typical_estimate_legs ?? 0) > 0)
+}
+
+/** Suffix shown next to every net or charge figure that includes estimated legs. */
+export const EST_TAG = 'est.'
+
+/** "est." when the figure includes estimated legs, else an empty string. */
+export function estSuffix(d: ChargesBasisFields | undefined): string {
+  return hasTypicalEstimate(d) ? ` ${EST_TAG}` : ''
+}
+
+/** The page-level note: estimated date range and the basis. */
+export function estimateNoteText(note: ChargesEstimateNote | null | undefined): string {
+  if (!note) return ''
+  const range =
+    note.first_date && note.last_date
+      ? ` (${fmtDate(note.first_date)} to ${fmtDate(note.last_date)})`
+      : ''
+  return `${note.legs} of ${note.total_legs} trade legs${range} have no recorded charge and use typical Sandbox charge rates; actual may differ. Net figures that include them are marked ${EST_TAG}`
+}
+
+/** A preliminary value with its sample label, or the reason it is unavailable. */
+export function preliminaryText(
+  value: number | null | undefined,
+  label: string | null | undefined,
+  reason: string | null | undefined,
+  digits = 2
+): { value: string; hint: string | undefined } {
+  if (value == null || !Number.isFinite(value))
+    return { value: '—', hint: reason ? `Not available: ${reason}` : undefined }
+  return { value: value.toFixed(digits), hint: label ?? 'Preliminary, not evidence of an edge' }
 }
 
 /** One line for a verdict's sample: "42 trades, 11 sessions", or "42 of 60 trades assessed". */

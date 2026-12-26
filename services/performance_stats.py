@@ -202,6 +202,8 @@ def risk_adjusted_summary(
     returns = daily_returns(pnl, capital)
     if not np.isfinite(returns).all():
         return {
+            # Preliminary keys stay present (all None, with the reason) so callers can index them.
+            **preliminary_ratios(pnl, capital, risk_free_annual, target_daily),
             "sharpe_ratio": None,
             "sortino_ratio": None,
             "ratio_sessions": sessions,
@@ -219,7 +221,13 @@ def risk_adjusted_summary(
     enough = sessions >= MIN_SESSIONS and downside >= MIN_DOWNSIDE_SESSIONS
     sharpe = sharpe_ratio(returns, risk_free_annual) if enough else None
     sortino = sortino_ratio(returns, target_daily) if enough else None
+    prelim = preliminary_ratios(pnl, capital, risk_free_annual, target_daily)
+    if enough:  # the validated figures are shown: no preliminary copy beside them
+        for key in ("sharpe_preliminary", "sortino_preliminary"):
+            prelim[key] = None
+            prelim[key + "_reason"] = "validated figure is shown"
     return {
+        **prelim,
         "sharpe_ratio": _round(sharpe),
         "sortino_ratio": _round(sortino),
         "ratio_sessions": sessions,
@@ -237,6 +245,126 @@ def risk_adjusted_summary(
             target_is_zero=target_daily == 0,
         ),
     }
+
+
+# ---------------------------------------------------------------- preliminary (small sample)
+
+# Preliminary figures are the same arithmetic as the validated ones, shown below the sample gates
+# so strategies and date ranges can be compared. They live in separate fields, always carry their
+# sample size, and are never evidence of an edge. A series that cannot support the arithmetic
+# (too few observations, no spread, no downside) gives None and a plain reason, never inf or NaN.
+PRELIMINARY_MIN_SESSIONS = 2
+PRELIMINARY_MIN_TRADES = 2
+# A correlation over two points is always +1 or -1, so three is the smallest informative sample.
+PRELIMINARY_MIN_CORRELATION_SESSIONS = 3
+
+
+def preliminary_label(unit: str, count: int) -> str:
+    """The wording shown with every preliminary figure."""
+    noun = unit if count == 1 else f"{unit}s"
+    return f"Preliminary, {count} {noun}, not evidence of an edge"
+
+
+def preliminary_ratios(
+    daily_pnl: np.ndarray,
+    capital: float,
+    risk_free_annual: float = 0.0,
+    target_daily: float = 0.0,
+) -> dict:
+    """Sharpe and Sortino on any series of at least PRELIMINARY_MIN_SESSIONS sessions.
+
+    Same formulas as sharpe_ratio and sortino_ratio, without the MIN_SESSIONS and
+    MIN_DOWNSIDE_SESSIONS gates. `sharpe_preliminary_reason` and `sortino_preliminary_reason`
+    say why a value is None. Returned values are finite floats or None.
+    """
+    pnl = np.asarray(daily_pnl, dtype=float)
+    sessions = int(pnl.size)
+    out: dict = {
+        "sharpe_preliminary": None,
+        "sortino_preliminary": None,
+        "sharpe_preliminary_reason": None,
+        "sortino_preliminary_reason": None,
+        "preliminary_sessions": sessions,
+        "preliminary_label": preliminary_label("session", sessions),
+    }
+    if sessions < PRELIMINARY_MIN_SESSIONS:
+        why = (
+            f"needs at least {PRELIMINARY_MIN_SESSIONS} trading sessions, this range has {sessions}"
+        )
+        out["sharpe_preliminary_reason"] = out["sortino_preliminary_reason"] = why
+        return out
+    returns = daily_returns(pnl, capital)
+    if not np.isfinite(returns).all():
+        why = "some daily results could not be read"
+        out["sharpe_preliminary_reason"] = out["sortino_preliminary_reason"] = why
+        return out
+    sharpe = sharpe_ratio(returns, risk_free_annual)
+    sortino = sortino_ratio(returns, target_daily)
+    out["sharpe_preliminary"] = _round(sharpe)
+    out["sortino_preliminary"] = _round(sortino)
+    flat = "daily results do not vary, so the ratio is undefined"
+    if out["sharpe_preliminary"] is None:
+        out["sharpe_preliminary_reason"] = flat
+    if out["sortino_preliminary"] is None:
+        out["sortino_preliminary_reason"] = (
+            flat
+            if _is_flat(returns)
+            else "no session fell below the target, so there is no downside to measure"
+        )
+    return out
+
+
+def preliminary_edge(net_pnls: list[float], trade_dates: list[str] | None = None) -> dict:
+    """Expectancy, t-statistics and Student-t intervals for any sample of >= 2 trades.
+
+    The same per-trade mean, sample standard deviation (ddof=1) and t critical values as
+    edge_stats, with no sample gate, no bootstrap and no verdict. With `trade_dates` the t-test
+    is also run on per-day totals. `edge_preliminary_reason` says why the figures are None.
+    """
+    n = len(net_pnls)
+    if trade_dates is not None and len(trade_dates) != n:
+        raise ValueError("trade_dates must have one entry per trade")
+    out: dict = {
+        "edge_preliminary_trades": n,
+        "edge_preliminary_days": None,
+        "expectancy_preliminary": None,
+        "t_stat_preliminary": None,
+        "day_t_stat_preliminary": None,
+        "expectancy_ci90_preliminary": None,
+        "expectancy_ci95_preliminary": None,
+        "edge_preliminary_reason": None,
+        "edge_preliminary_label": preliminary_label("trade", n),
+    }
+    arr = np.asarray(net_pnls, dtype=float)
+    if n < PRELIMINARY_MIN_TRADES:
+        out["edge_preliminary_reason"] = (
+            f"needs at least {PRELIMINARY_MIN_TRADES} trades, this range has {n}"
+        )
+        return out
+    if not np.isfinite(arr).all():
+        out["edge_preliminary_reason"] = "some trade results could not be read"
+        return out
+    mean = float(arr.mean())
+    out["expectancy_preliminary"] = round(mean, 2)
+    if _is_flat(arr):
+        out["edge_preliminary_reason"] = "every trade has the same result, so the spread is zero"
+        return out
+    stderr = float(arr.std(ddof=1)) / math.sqrt(n)
+    out["t_stat_preliminary"] = round(mean / stderr, 2)
+    for level, key in (
+        (0.90, "expectancy_ci90_preliminary"),
+        (0.95, "expectancy_ci95_preliminary"),
+    ):
+        crit = t_critical(level, n - 1)
+        out[key] = [round(mean - crit * stderr, 2), round(mean + crit * stderr, 2)]
+    if trade_dates is not None:
+        by_day: dict[str, float] = {}
+        for value, day in zip(arr, trade_dates, strict=True):
+            by_day[day] = by_day.get(day, 0.0) + float(value)
+        out["edge_preliminary_days"] = len(by_day)
+        day_t = _t(np.array(list(by_day.values())))
+        out["day_t_stat_preliminary"] = None if day_t is None else round(day_t, 2)
+    return out
 
 
 # ---------------------------------------------------------------- Student t
@@ -633,6 +761,13 @@ def net_drawdown(
         out["calmar_ratio"] = round(net * TRADING_DAYS_PER_YEAR / (len(values) * abs(dd)), 2)
     else:
         out["calmar_ratio"] = None
+    out["calmar_ratio_preliminary"] = None
+    out["calmar_preliminary_label"] = None
+    if out["calmar_ratio"] is None and len(values) >= PRELIMINARY_MIN_SESSIONS and dd < 0:
+        out["calmar_ratio_preliminary"] = round(
+            net * TRADING_DAYS_PER_YEAR / (len(values) * abs(dd)), 2
+        )
+        out["calmar_preliminary_label"] = preliminary_label("session", len(values))
     seq_dd = _drawdown_path(np.asarray(trade_nets, dtype=float))[0] if trade_nets else 0.0
     out["max_drawdown_trade_sequence"] = round(seq_dd, 2)
     out["recovery_factor_trade_sequence"] = round(net / abs(seq_dd), 2) if seq_dd < 0 else None
@@ -960,7 +1095,63 @@ def daily_correlation(series: dict[str, np.ndarray]) -> dict:
             else:
                 row.append(round(float(np.corrcoef(x, y)[0, 1]), 3))
         matrix.append(row)
-    return {"strategies": names, "matrix": matrix, "sessions": len(next(iter(series.values()), []))}
+    sessions = len(next(iter(series.values()), []))
+    return {
+        "strategies": names,
+        "matrix": matrix,
+        "sessions": sessions,
+        **preliminary_correlation(series, matrix),
+    }
+
+
+def preliminary_correlation(series: dict[str, np.ndarray], validated: list[list]) -> dict:
+    """Pearson correlation below the MIN_CORRELATION_SESSIONS gate (>= 3 sessions, not flat).
+
+    `matrix_preliminary` has a value only where `validated` has None because the sample is small
+    and the pair has spread; None elsewhere with the reason in `correlation_preliminary_reason`.
+    """
+    names = sorted(series)
+    sessions = len(next(iter(series.values()), []))
+    out = {
+        "matrix_preliminary": None,
+        "correlation_preliminary_label": None,
+        "correlation_preliminary_reason": None,
+    }
+    if sessions >= MIN_CORRELATION_SESSIONS:
+        return out  # the validated matrix is shown
+    if sessions < PRELIMINARY_MIN_CORRELATION_SESSIONS:
+        out["correlation_preliminary_reason"] = (
+            f"needs at least {PRELIMINARY_MIN_CORRELATION_SESSIONS} sessions, this range has "
+            f"{sessions}"
+        )
+        return out
+    matrix: list[list[float | None]] = []
+    unreadable = flat = False
+    for i, a in enumerate(names):
+        row = []
+        for j, b in enumerate(names):
+            x, y = np.asarray(series[a], float), np.asarray(series[b], float)
+            if i == j:
+                row.append(1.0)
+            elif not (np.isfinite(x).all() and np.isfinite(y).all()):
+                unreadable = True
+                row.append(None)
+            elif _is_flat(x) or _is_flat(y):
+                flat = True
+                row.append(None)
+            else:
+                row.append(round(float(np.corrcoef(x, y)[0, 1]), 3))
+        matrix.append(row)
+    out["matrix_preliminary"] = matrix
+    out["correlation_preliminary_label"] = preliminary_label("session", sessions)
+    # The reason covers only the off-diagonal cells left empty; None when every pair has a value.
+    reasons = []
+    if flat:
+        reasons.append("a flat series has no correlation")
+    if unreadable:
+        reasons.append("some daily results could not be read")
+    out["correlation_preliminary_reason"] = "; ".join(reasons) or None
+    return out
 
 
 def portfolio_contribution(series: dict[str, np.ndarray]) -> list[dict]:

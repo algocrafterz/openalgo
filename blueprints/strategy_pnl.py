@@ -479,7 +479,8 @@ def strategy_pnl_trades_export():
       sl_price         the matched signal stop price used for R
       realized_pnl     gross P&L, INR
       est_cost         the leg's charges, INR, on the basis in charges_basis (a recorded
-                       Sandbox debit or an estimate); empty when unknown, never 0
+                       Sandbox debit or an estimate; may include typical estimates for
+                       fills with no recorded charge); empty when unknown, never 0
       net_pnl          realized_pnl minus est_cost; empty when the charge is unknown, never
                        0 and never realized_pnl
       return_pct       realized_pnl / (entry_price * closed_quantity) * 100
@@ -487,8 +488,10 @@ def strategy_pnl_trades_export():
       entry_slippage   fill vs signal entry, INR (positive = worse than the alert)
       mfe, mae         best and worst open excursion in INR, an upper bound
                        from 1-minute bars; blank when a range exceeds 2000 trades
-      charges_basis    recorded, estimated or unknown (added last, so existing column
-                       positions are unchanged)
+      charges_basis    recorded, estimated, estimated_typical (a Sandbox fill with no
+                       recorded debit, priced at typical Sandbox rates; actual may
+                       differ) or unknown (added last, so existing column positions
+                       are unchanged)
     """
     strategy, include, exclude, error = _strategy_filter()
     if error:

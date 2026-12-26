@@ -24,7 +24,7 @@ from sqlalchemy import text
 from database.engine_factory import create_db_engine
 from portfolio.broker_fees import attention_for, fees_for
 from portfolio.costs import india_delivery, india_intraday
-from services.fill_accounting import SCHEDULE_NOTE, net_rupees, rupees
+from services.fill_accounting import ESTIMATE_SOURCE, SCHEDULE_NOTE, net_rupees, rupees
 from utils.logging import get_logger
 from utils.thread_safe_cache import LockedTTLCache
 
@@ -113,6 +113,10 @@ def _recorded_cost(trade: dict) -> float | None:
 CHARGE_RECORDED = "recorded"
 CHARGE_ESTIMATED = "estimated"
 CHARGE_UNKNOWN = "unknown"
+# A fill-derived Sandbox leg with no recorded debit, priced from the typical Sandbox rate card
+# (fill_accounting.estimate_leg_charge). Kept apart from CHARGE_ESTIMATED (a broker schedule) and
+# from CHARGE_RECORDED: the three states are counted and shown separately, never merged.
+CHARGE_ESTIMATED_TYPICAL = "estimated_typical"
 # The "Charges by broker" group for fill-derived Sandbox legs.
 SANDBOX_GROUP = "sandbox"
 
@@ -133,6 +137,8 @@ def charge_kind(trade: dict) -> str:
     source = str(trade.get("charges_source") or "")
     if source == "sandbox_recorded":
         return CHARGE_RECORDED
+    if source == ESTIMATE_SOURCE:
+        return CHARGE_ESTIMATED_TYPICAL
     return CHARGE_ESTIMATED if source.startswith("schedule:") else CHARGE_UNKNOWN
 
 
@@ -457,6 +463,7 @@ def charges_basis(trades: list[dict]) -> dict:
     total = len(kinds)
     recorded = kinds.count(CHARGE_RECORDED)
     estimated = kinds.count(CHARGE_ESTIMATED)
+    typical = kinds.count(CHARGE_ESTIMATED_TYPICAL)
     unknown = kinds.count(CHARGE_UNKNOWN)
     if total == 0 or estimated == total:
         basis = "estimated"
@@ -466,14 +473,53 @@ def charges_basis(trades: list[dict]) -> dict:
         basis = "unknown"
     elif unknown:
         basis = "partial"
+    elif typical == total:
+        basis = "estimated_typical"
     else:
         basis = "mixed"
+    dates = sorted(
+        str(t["trade_date"])
+        for t, kind in zip(trades, kinds, strict=True)
+        if kind == CHARGE_ESTIMATED_TYPICAL and t.get("trade_date")
+    )
     return {
         "charges_basis": basis,
         "charges_recorded_legs": recorded,
+        "charges_exact_legs": recorded,
         "charges_estimated_legs": estimated,
+        "charges_typical_estimate_legs": typical,
         "charges_unknown_legs": unknown,
         "charges_total_legs": total,
+        # True when any leg's charge is a typical-rate estimate, so a net figure carries "est.".
+        "charges_include_estimate": typical > 0,
+        "charges_estimate_first_date": dates[0] if dates else None,
+        "charges_estimate_last_date": dates[-1] if dates else None,
+    }
+
+
+def typical_estimate_note(trades: list[dict]) -> dict | None:
+    """The page-level note for figures that include typical-rate charge estimates, or None.
+
+    Names how many legs are estimated, the first and last estimated session and the basis, so
+    a trader sees which dates rest on estimates and that actual charges may differ.
+    """
+    basis = charges_basis(trades)
+    legs = basis["charges_typical_estimate_legs"]
+    if not legs:
+        return None
+    first, last = basis["charges_estimate_first_date"], basis["charges_estimate_last_date"]
+    return {
+        "legs": legs,
+        "total_legs": basis["charges_total_legs"],
+        "exact_legs": basis["charges_exact_legs"],
+        "unknown_legs": basis["charges_unknown_legs"],
+        "first_date": first,
+        "last_date": last,
+        "text": (
+            f"Charges on {legs} of {basis['charges_total_legs']} trade legs "
+            f"({first} to {last}) are estimated from typical sandbox charge rates; "
+            "actual may differ. Net figures that include them are marked est."
+        ),
     }
 
 

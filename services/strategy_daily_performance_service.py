@@ -23,7 +23,7 @@ from services.performance_insights_service import (
     comparison_extras,
     excursion_report,
 )
-from services.performance_stats import trading_sessions
+from services.performance_stats import preliminary_edge, trading_sessions
 from services.performance_verdict import assessable
 from services.strategy_metrics_service import (
     LEDGER_RELIABLE_SINCE,
@@ -49,6 +49,7 @@ from services.strategy_trade_enrichment import (
     summarize_costs,
     summarize_enrichment,
     symbol_breakdown,
+    typical_estimate_note,
     weekday_breakdown,
     with_export_fields,
     with_hold_minutes,
@@ -151,6 +152,9 @@ def _edge_from_costs(trades: list[dict], costs: list[float | None]) -> dict:
         costed=len(kept),
         trade_dates=[t["trade_date"] for t in kept],
     )
+    # Small-sample figures in their own fields (never the validated ones): see
+    # performance_stats.preliminary_edge.
+    result.update(preliminary_edge(net, [t["trade_date"] for t in kept]))
     result["edge_trades_total"] = len(trades)
     result["edge_excluded"] = excluded
     return result
@@ -246,6 +250,7 @@ def get_daily_performance(
             start_date, end_date, included or None
         )
         response["charges_estimate"] = estimated_scenario(trades_in_range)
+    response["charges_estimate_note"] = typical_estimate_note(enriched)
     return True, response, 200
 
 
@@ -275,6 +280,8 @@ def _mode_side(enriched: list[dict]) -> dict:
         "gross_per_trade": round(gross / len(enriched), 2) if enriched else None,
         "charges_per_trade": round(charges / len(known), 2) if complete else None,
         "charges_basis": basis["charges_basis"],
+        "charges_include_estimate": basis["charges_include_estimate"],
+        "charges_typical_estimate_legs": basis["charges_typical_estimate_legs"],
         "slippage_per_trade": round(sum(slipped) / len(slipped), 2) if slipped else None,
         "slippage_covered": len(slipped),
         "slippage_total": len(enriched),
@@ -406,6 +413,11 @@ def get_strategy_comparison(
                 "charges_estimated_legs": costs["charges_estimated_legs"],
                 "charges_unknown_legs": costs["charges_unknown_legs"],
                 "charges_total_legs": costs["charges_total_legs"],
+                "charges_exact_legs": costs["charges_exact_legs"],
+                "charges_typical_estimate_legs": costs["charges_typical_estimate_legs"],
+                "charges_include_estimate": costs["charges_include_estimate"],
+                "charges_estimate_first_date": costs["charges_estimate_first_date"],
+                "charges_estimate_last_date": costs["charges_estimate_last_date"],
                 "trades_count": m["trades_count"],
                 "win_rate": m["win_rate"],
                 "profit_factor": m["profit_factor"],
@@ -414,6 +426,16 @@ def get_strategy_comparison(
                 "sharpe_ratio": m["sharpe_ratio"],
                 "sortino_ratio": m["sortino_ratio"],
                 "ratio_warning": m["ratio_warning"],
+                "sharpe_preliminary": m["sharpe_preliminary"],
+                "sortino_preliminary": m["sortino_preliminary"],
+                "sharpe_preliminary_reason": m["sharpe_preliminary_reason"],
+                "sortino_preliminary_reason": m["sortino_preliminary_reason"],
+                "preliminary_sessions": m["preliminary_sessions"],
+                "preliminary_label": m["preliminary_label"],
+                "calmar_ratio": m["calmar_ratio"],
+                "calmar_ratio_preliminary": m["calmar_ratio_preliminary"],
+                "calmar_preliminary_label": m["calmar_preliminary_label"],
+                "calmar_unavailable_reason": m["calmar_unavailable_reason"],
                 "max_drawdown": m["max_drawdown"],
                 "best_win_streak": m["best_win_streak"],
                 "best_loss_streak": m["best_loss_streak"],
@@ -433,6 +455,13 @@ def get_strategy_comparison(
                 "edge_trades_total": edge["edge_trades_total"],
                 "t_stat": edge["t_stat"],
                 "edge_verdict": edge["edge_verdict"],
+                "expectancy_preliminary": edge["expectancy_preliminary"],
+                "t_stat_preliminary": edge["t_stat_preliminary"],
+                "day_t_stat_preliminary": edge["day_t_stat_preliminary"],
+                "expectancy_ci95_preliminary": edge["expectancy_ci95_preliminary"],
+                "edge_preliminary_trades": edge["edge_preliminary_trades"],
+                "edge_preliminary_reason": edge["edge_preliminary_reason"],
+                "edge_preliminary_label": edge["edge_preliminary_label"],
                 "charges_estimate": estimated_scenario(trades_in_range),
             }
         )
@@ -475,6 +504,7 @@ def get_strategy_comparison(
             "contribution": extras["contribution"],
             "mode_comparison": mode_comparison,
             "all_strategies": all_strategies,
+            "charges_estimate_note": typical_estimate_note(enriched_all),
         },
         200,
     )

@@ -12,14 +12,16 @@ import {
   basisFromCounts,
   type ChargesBasisFields,
   chargesLabel,
+  estSuffix,
   netLabel,
   pnlClass,
+  preliminaryText,
 } from '@/lib/strategyPnlView'
 import { cn } from '@/lib/utils'
 
 const dash = '—'
 
-/** The nine columns of the strategy comparison, in order. */
+/** The columns of the strategy comparison, in order. */
 export const COMPARISON_COLUMNS = [
   'Strategy',
   'Verdict',
@@ -29,6 +31,10 @@ export const COMPARISON_COLUMNS = [
   'Profit factor (net)',
   'Max drawdown (net, Rs, by day)',
   'Gross vs charges per trade',
+  'Sharpe (net)',
+  'Sortino (net)',
+  'Calmar (net)',
+  't-stat (net)',
   'Trades',
 ] as const
 
@@ -38,7 +44,25 @@ export function tableBasis(rows: StrategyComparisonRow[]): ChargesBasisFields {
     rows.reduce((n, r) => n + (pick(r) ?? 0), 0)
   const recorded = sum((r) => r.charges_recorded_legs)
   const unknown = sum((r) => r.charges_unknown_legs)
-  return basisFromCounts(recorded, sum((r) => r.charges_total_legs) - recorded - unknown, unknown)
+  const typical = sum((r) => r.charges_typical_estimate_legs)
+  return basisFromCounts(
+    recorded,
+    sum((r) => r.charges_total_legs) - recorded - unknown - typical,
+    unknown,
+    typical
+  )
+}
+
+/** A validated value, else the preliminary one marked * with its sample label on hover. */
+function ratioCell(
+  validated: number | null | undefined,
+  preliminary: number | null | undefined,
+  label: string | null | undefined,
+  reason: string | null | undefined
+): { text: string; title: string | undefined } {
+  if (validated != null) return { text: validated.toFixed(2), title: undefined }
+  const p = preliminaryText(preliminary, label, reason)
+  return { text: preliminary == null ? p.value : `${p.value}*`, title: p.hint }
 }
 
 export function StrategyComparisonTable({
@@ -81,6 +105,30 @@ export function StrategyComparisonTable({
             <TableHead className="text-right" title={chargesLabel(basis)}>
               Gross vs charges per trade
             </TableHead>
+            <TableHead
+              className="text-right"
+              title="Sharpe needs 60 sessions; * marks a preliminary value on fewer, not evidence of an edge"
+            >
+              Sharpe (net)
+            </TableHead>
+            <TableHead
+              className="text-right"
+              title="Sortino needs 60 sessions and 10 losing sessions; * marks a preliminary value, not evidence of an edge"
+            >
+              Sortino (net)
+            </TableHead>
+            <TableHead
+              className="text-right"
+              title="Calmar needs 60 sessions; * marks a preliminary value, not evidence of an edge"
+            >
+              Calmar (net)
+            </TableHead>
+            <TableHead
+              className="text-right"
+              title="Per-trade t-stat of net P&L; * marks a preliminary value below 30 trades or 10 days, not evidence of an edge"
+            >
+              t-stat (net)
+            </TableHead>
             <TableHead className="text-right">Trades</TableHead>
           </TableRow>
         </TableHeader>
@@ -96,10 +144,12 @@ export function StrategyComparisonTable({
                 <VerdictBadge verdict={row.verdict} />
               </TableCell>
               <TableCell className={cn('text-right font-mono', pnlClass(row.net_after_costs ?? 0))}>
-                {row.net_after_costs == null ? dash : money(row.net_after_costs)}
+                {row.net_after_costs == null
+                  ? dash
+                  : `${money(row.net_after_costs)}${estSuffix(row)}`}
               </TableCell>
               <TableCell className={cn('text-right font-mono', pnlClass(row.net_per_trade ?? 0))}>
-                {row.net_per_trade == null ? dash : money(row.net_per_trade)}
+                {row.net_per_trade == null ? dash : `${money(row.net_per_trade)}${estSuffix(row)}`}
               </TableCell>
               <TableCell className="text-right font-mono">
                 {row.net_win_rate == null ? dash : `${row.net_win_rate.toFixed(1)}%`}
@@ -119,13 +169,64 @@ export function StrategyComparisonTable({
               <TableCell className="text-right font-mono text-xs">
                 {row.gross_per_trade == null ? dash : money(row.gross_per_trade)}
                 <span className="text-muted-foreground"> vs </span>
-                {row.charges_per_trade == null ? dash : money(row.charges_per_trade)}
+                {row.charges_per_trade == null
+                  ? dash
+                  : `${money(row.charges_per_trade)}${estSuffix(row)}`}
               </TableCell>
+              {(() => {
+                const sharpe = ratioCell(
+                  row.sharpe_ratio,
+                  row.sharpe_preliminary,
+                  row.preliminary_label,
+                  row.sharpe_preliminary_reason
+                )
+                const sortino = ratioCell(
+                  row.sortino_ratio,
+                  row.sortino_preliminary,
+                  row.preliminary_label,
+                  row.sortino_preliminary_reason
+                )
+                const calmar = ratioCell(
+                  row.calmar_ratio,
+                  row.calmar_ratio_preliminary,
+                  row.calmar_preliminary_label,
+                  row.calmar_unavailable_reason
+                )
+                const t = ratioCell(
+                  row.t_stat,
+                  row.t_stat_preliminary,
+                  row.edge_preliminary_label,
+                  row.edge_preliminary_reason
+                )
+                return (
+                  <>
+                    <TableCell className="text-right font-mono" title={sharpe.title}>
+                      {sharpe.text}
+                    </TableCell>
+                    <TableCell className="text-right font-mono" title={sortino.title}>
+                      {sortino.text}
+                    </TableCell>
+                    <TableCell className="text-right font-mono" title={calmar.title}>
+                      {calmar.text}
+                    </TableCell>
+                    <TableCell className="text-right font-mono" title={t.title}>
+                      {t.text}
+                    </TableCell>
+                  </>
+                )
+              })()}
               <TableCell className="text-right font-mono">{row.trades_count}</TableCell>
             </TableRow>
           ))}
         </TableBody>
       </Table>
+      {rows.some((r) => r.charges_include_estimate) && (
+        <p className="text-xs text-muted-foreground py-2">
+          est. marks a figure that includes trades with no recorded charge, priced at typical
+          Sandbox charge rates; actual may differ. * marks a preliminary value on a small sample,
+          not evidence of an edge.
+        </p>
+      )}
       {withheld > 0 && (
         <p className="text-xs text-muted-foreground py-2">
           A dash in a net column means a charge is unknown for some of that strategy&apos;s trades,

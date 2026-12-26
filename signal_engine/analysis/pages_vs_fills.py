@@ -202,7 +202,8 @@ class Result:
             lines.append("")
             lines.append(
                 "Performance page figure (the same trades and charges as the Strategy Performance "
-                "page; quote this for the day's gross, charges and net)"
+                "page; charges may include typical estimates; quote this for the day's gross, "
+                "charges and net)"
             )
             lines.extend(f"  {item}" for item in self.performance_page)
         if self.charges:
@@ -541,8 +542,9 @@ def performance_page_lines(
 ) -> list[str]:
     """The day's gross, charges and net exactly as the Strategy Performance page shows them.
 
-    The page's source: Sandbox fills with their recorded charges when the fill-accounting flag
-    is on in analyze mode, else the strategy book on the broker schedule. The figures come from
+    The page's source: Sandbox fills with their recorded charges (charges may include typical
+    estimates for fills with none recorded) when the fill-accounting flag is on in analyze mode,
+    else the strategy book on the broker schedule. The figures come from
     the page's own summarize_costs, so the two always agree. A net is never shown when a charge
     is unknown. Best effort: any failure yields one explanatory line.
     """

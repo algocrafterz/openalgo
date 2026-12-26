@@ -140,6 +140,10 @@ def test_flag_on_daily_reproduces_phase1_new_gross(monkeypatch, paper_db):
 
 def test_flag_on_data_quality_block_counts(monkeypatch, paper_db):
     monkeypatch.setenv(FLAG, "true")
+    # Updated for the estimated-charge fallback (default on): this test pins the OLD unknown-charge
+    # behaviour, so it runs with the fallback switched off. Assertions are unchanged; the
+    # fallback-on shapes are asserted in test_strategy_estimated_charges.py.
+    monkeypatch.setenv(fa.ESTIMATE_SWITCH, "false")
     q = fa.data_quality("2026-09-17", "2026-12-09")
     assert q["default_evaluation_start"] == "2026-09-25" and "SMOKE_TEST" in q["excluded"]
     s = {x["strategy"]: x for x in q["strategies"]}
@@ -454,12 +458,16 @@ def test_flag_on_daily_charges_are_the_recorded_debit_not_the_schedule_estimate(
     assert body["est_costs"] == pytest.approx(sum(page.values()), abs=0.011)
 
 
-def test_recorded_charge_unknown_is_none_never_estimated_or_zero(paper_db):
+def test_recorded_charge_unknown_is_none_never_estimated_or_zero(monkeypatch, paper_db):
     """The real unknown shape: fill_accounting emits charges=None with charges_source "none" for a
     leg whose fills recorded 0 (D2). It was once built here as charges_source "sandbox_recorded",
     which production never emits, so the schedule estimate on the real shape went untested."""
     from services.strategy_trade_enrichment import charges_basis, enrich_trades
 
+    # Updated for the estimated-charge fallback (default on): this pins the OLD behaviour, so the
+    # switch is off here. Assertions are unchanged; the fallback-on shape is tested in
+    # test_strategy_estimated_charges.py.
+    monkeypatch.setenv(fa.ESTIMATE_SWITCH, "false")
     rows = fa.page_closed_trades(paper_db)
     unknown = next(r for r in rows if r["trade_date"] == "2026-10-21")
     recorded = next(r for r in rows if r["trade_date"] == "2026-12-09")

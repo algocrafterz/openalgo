@@ -204,3 +204,79 @@ describe('DataQualityBanner integrity exceptions', () => {
     expect(dup).toHaveTextContent('alternative Rs 1.50')
   })
 })
+
+describe('DataQualityBanner estimated charges', () => {
+  it('marks net est. and explains the basis when fills used typical charge rates', () => {
+    const strategy = {
+      strategy: 'ORB',
+      session_counts: {
+        'tag-verified': 1,
+        'single-holder': 0,
+        'policy-allocated': 0,
+        'incomplete-or-integrity': 0,
+      },
+      sessions_total: 1,
+      fully_reliable_sessions: 1,
+      outside_default_window_sessions: 0,
+      gross: 100,
+      pnl_tag_verified: 100,
+      pnl_single_holder: 0,
+      pnl_policy_allocated: 0,
+      incomplete_sessions: [],
+      unresolved: { count: 0, rupees: 0 },
+      policy_allocation: { rupees: 0, legs: 0, share_of_legs: 0, label: '' },
+      integrity_exceptions: [],
+      charges: {
+        basis: 'sandbox_recorded',
+        fills: 4,
+        unknown_fills: 0,
+        unknown_share: 0,
+        estimated_fills: 4,
+        estimated_charges: 40,
+        known_charges: 40,
+        net: 60,
+        net_note: null,
+      },
+      sessions: [
+        {
+          session: '2026-10-21',
+          reliability: 'tag-verified',
+          reasons: [],
+          in_default_window: true,
+          gross: 100,
+          pnl_tag_verified: 100,
+          pnl_single_holder: 0,
+          pnl_policy_allocated: 0,
+          legs: 2,
+          executions_complete: true,
+          attribution_basis: 'tag',
+          unresolved_count: 0,
+          unresolved_rupees: 0,
+          fills: 4,
+          unknown_charge_fills: 0,
+          estimated_charge_fills: 4,
+          known_charges: 40,
+          net: 60,
+          charges_note: null,
+        },
+      ],
+    }
+    render(
+      <DataQualityBanner
+        quality={
+          {
+            source: 'fill-derived',
+            mode: 'analyze',
+            start: '2026-10-21',
+            end: '2026-10-21',
+            default_evaluation_start: '2026-09-25',
+            strategies: [strategy],
+          } as never
+        }
+      />
+    )
+    expect(screen.getByTestId('dq-estimate-note')).toHaveTextContent('actual may differ')
+    expect(screen.getByTestId('dq-session-2026-10-21')).toHaveTextContent('est.')
+    expect(screen.getByTestId('data-quality-ORB')).toHaveTextContent('est.')
+  })
+})

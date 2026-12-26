@@ -46,12 +46,19 @@ def _rows(n, net=5.0, sessions=None):
 class TestChargesBasis:
     def test_recorded_when_every_leg_is_recorded(self):
         legs = [_trade(source="sandbox_recorded"), _trade(source="sandbox_recorded")]
+        # Updated: charges_basis() gained the typical-estimate keys; the original five keys and
+        # their values are asserted unchanged and the new ones say nothing is estimated.
         assert charges_basis(legs) == {
             "charges_basis": "recorded",
             "charges_recorded_legs": 2,
             "charges_estimated_legs": 0,
             "charges_unknown_legs": 0,
             "charges_total_legs": 2,
+            "charges_exact_legs": 2,
+            "charges_typical_estimate_legs": 0,
+            "charges_include_estimate": False,
+            "charges_estimate_first_date": None,
+            "charges_estimate_last_date": None,
         }
 
     def test_estimated_when_none_is_recorded(self):
@@ -59,12 +66,18 @@ class TestChargesBasis:
 
     def test_mixed_reports_the_counts(self):
         out = charges_basis([_trade(source="sandbox_recorded"), _trade(), _trade()])
+        # Updated for the new typical-estimate keys (see test above); original keys unchanged.
         assert out == {
             "charges_basis": "mixed",
             "charges_recorded_legs": 1,
             "charges_estimated_legs": 2,
             "charges_unknown_legs": 0,
             "charges_total_legs": 3,
+            "charges_exact_legs": 1,
+            "charges_typical_estimate_legs": 0,
+            "charges_include_estimate": False,
+            "charges_estimate_first_date": None,
+            "charges_estimate_last_date": None,
         }
 
     def test_empty_is_estimated(self):

@@ -221,7 +221,7 @@ describe('one verdict per strategy', () => {
 })
 
 describe('strategy comparison table', () => {
-  it('has exactly the nine columns', async () => {
+  it('has exactly the thirteen columns', async () => {
     renderPage()
     const table = await screen.findByTestId('comparison-table')
     const headers = within(table)
@@ -236,6 +236,10 @@ describe('strategy comparison table', () => {
       'Profit factor (net)',
       'Max drawdown (net, Rs, by day)',
       'Gross vs charges per trade',
+      'Sharpe (net)',
+      'Sortino (net)',
+      'Calmar (net)',
+      't-stat (net)',
       'Trades',
     ])
     expect(within(table).getByText('ORB')).toBeInTheDocument()
@@ -254,7 +258,8 @@ describe('Detail section and Calmar', () => {
   it('shows one Calmar, withheld with its reason and session count', async () => {
     renderPage()
     await screen.findByText('Net P&L (after recorded charges)')
-    expect(screen.getAllByText('Calmar (net)')).toHaveLength(1)
+    // one card; the comparison table header carries the same name since the metric columns were added
+    expect(screen.getAllByText('Calmar (net)').filter((el) => el.tagName !== 'TH')).toHaveLength(1)
     expect(screen.getByText('Calmar withheld: 4 of 60 sessions')).toBeInTheDocument()
     expect(screen.getAllByText(/Max drawdown \(net, Rs\)/)).toHaveLength(1)
   })

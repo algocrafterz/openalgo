@@ -19,6 +19,7 @@ import numpy as np
 from services import performance_stats as ps
 from services.performance_verdict import assessable, strategy_verdict
 from services.strategy_metrics_service import REFERENCE_CAPITAL_PER_STRATEGY
+from services.strategy_trade_enrichment import CHARGE_ESTIMATED_TYPICAL
 
 
 def costed(enriched: list[dict]) -> list[dict]:
@@ -260,6 +261,9 @@ def comparison_extras(
             "net": core["drawdown"]["net"] if complete else None,
             "gross": round(sum(float(t["realized_pnl"]) for t in all_enriched), 2),
             "charges_known": complete,
+            "charges_include_estimate": any(
+                t.get("cost_basis") == CHARGE_ESTIMATED_TYPICAL for t in all_enriched
+            ),
             "net_trades": len(known_all),
             "trades": len(all_enriched),
             "net_profit_factor": core["net_profit_factor"] if complete else None,

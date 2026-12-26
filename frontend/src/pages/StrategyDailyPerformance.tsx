@@ -75,6 +75,8 @@ import {
 import {
   type ChargesBasisFields,
   chargesLabel,
+  estimateNoteText,
+  preliminaryText,
   fmtDate,
   knownChargesWord,
   pnlClass,
@@ -798,6 +800,14 @@ export default function StrategyDailyPerformance() {
             </>
           )}
 
+          {!isToday &&
+            (daily?.charges_estimate_note ?? compareQuery.data?.charges_estimate_note) && (
+              <p className="text-xs text-muted-foreground" data-testid="charges-estimate-note">
+                {estimateNoteText(
+                  daily?.charges_estimate_note ?? compareQuery.data?.charges_estimate_note
+                )}
+              </p>
+            )}
           {!isToday && daily.ratio_warning && (
             <p className="text-xs text-muted-foreground">{daily.ratio_warning}</p>
           )}
@@ -868,6 +878,44 @@ export default function StrategyDailyPerformance() {
           <div className="space-y-6 pt-4">
             {!isToday && (
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                {daily.sharpe_ratio == null && (
+                  <MetricCard
+                    label="Sharpe (net), preliminary"
+                    value={
+                      preliminaryText(
+                        daily.sharpe_preliminary,
+                        daily.preliminary_label,
+                        daily.sharpe_preliminary_reason
+                      ).value
+                    }
+                    hint={
+                      preliminaryText(
+                        daily.sharpe_preliminary,
+                        daily.preliminary_label,
+                        daily.sharpe_preliminary_reason
+                      ).hint
+                    }
+                  />
+                )}
+                {daily.sortino_ratio == null && (
+                  <MetricCard
+                    label="Sortino (net), preliminary"
+                    value={
+                      preliminaryText(
+                        daily.sortino_preliminary,
+                        daily.preliminary_label,
+                        daily.sortino_preliminary_reason
+                      ).value
+                    }
+                    hint={
+                      preliminaryText(
+                        daily.sortino_preliminary,
+                        daily.preliminary_label,
+                        daily.sortino_preliminary_reason
+                      ).hint
+                    }
+                  />
+                )}
                 <MetricCard
                   label="Sharpe (net)"
                   value={fmtRatio(daily.sharpe_ratio)}

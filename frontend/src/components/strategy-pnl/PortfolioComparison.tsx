@@ -47,7 +47,7 @@ export function PortfolioComparison({
               className={cn('font-mono', p.net != null && pnlClass(p.net))}
               title={p.net == null ? NET_WITHHELD : undefined}
             >
-              {p.net == null ? dash : money(p.net)}
+              {p.net == null ? dash : `${money(p.net)}${p.charges_include_estimate ? ' est.' : ''}`}
             </TableCell>
             <TableCell className="text-right font-mono">
               {p.net_profit_factor?.toFixed(2) ?? dash}
@@ -115,7 +115,12 @@ export function PortfolioComparison({
       )}
       {corr && corr.strategies.length > 1 && (
         <div className="space-y-1">
-          <div className="text-sm font-medium">Correlation of daily results</div>
+          <div className="text-sm font-medium">
+            Correlation of daily results
+            {!corr.matrix.some((row, i) => row.some((v, j) => i !== j && v != null)) &&
+              corr.matrix_preliminary &&
+              ` (${corr.correlation_preliminary_label})`}
+          </div>
           <Table>
             <TableHeader>
               <TableRow>
@@ -131,11 +136,25 @@ export function PortfolioComparison({
               {corr.strategies.map((n, i) => (
                 <TableRow key={n}>
                   <TableCell>{n}</TableCell>
-                  {corr.matrix[i].map((v, j) => (
-                    <TableCell key={corr.strategies[j]} className="text-right font-mono">
-                      {v === null ? dash : v.toFixed(2)}
-                    </TableCell>
-                  ))}
+                  {corr.matrix[i].map((v, j) => {
+                    const shown = v ?? corr.matrix_preliminary?.[i]?.[j] ?? null
+                    return (
+                      <TableCell
+                        key={corr.strategies[j]}
+                        className="text-right font-mono"
+                        title={
+                          v == null && shown != null
+                            ? (corr.correlation_preliminary_label ?? undefined)
+                            : i !== j && shown == null
+                              ? (corr.correlation_preliminary_reason ?? undefined)
+                              : undefined
+                        }
+                      >
+                        {shown === null ? dash : shown.toFixed(2)}
+                        {v == null && shown != null ? '*' : ''}
+                      </TableCell>
+                    )
+                  })}
                 </TableRow>
               ))}
             </TableBody>
@@ -146,7 +165,9 @@ export function PortfolioComparison({
         Net figures are after charges and are shown only where every trade's charge is known; a dash
         means a charge is unknown, never a zero. Correlation needs at least 20 trading sessions and
         every charge known, and with few sessions it moves a lot; a low number now does not show the
-        strategies will keep hedging each other.
+        strategies will keep hedging each other. A figure marked * is preliminary: the same
+        calculation on fewer than 20 sessions (at least 3), not evidence that the strategies hedge
+        each other.
       </p>
     </div>
   )

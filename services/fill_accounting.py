@@ -74,7 +74,58 @@ MULTIPLIER_ONE_EXCHANGES = ("NSE", "BSE")
 DISCRETIONARY_STATES = ("manual", "ui_manual")
 EVALUATION_START = "2026-09-08"  # earlier sessions were set-up/test activity
 TEST_STRATEGIES = ("PAPER_TRADING_SMI", "SMOKE_TEST")
-CHARGE_VIEWS = ("sandbox_recorded", "flattrade_schedule")
+CHARGE_VIEWS = ("sandbox_recorded", "flattrade_schedule", "sandbox_recorded_estimated")
+
+# Estimated-charge fallback for Sandbox fills with no recorded charge. The sandbox wrote 0 in
+# total_charges before 2026-12-08, so those fills are priced here from the same rate card the
+# simulator uses today (sandbox.charges.compute_charges with its default brokerage plan). Three
+# states are never merged: recorded (exact), estimated typical (this fallback) and unknown (a fill
+# that cannot be priced). Recorded charges are never overwritten. Env switch, default on; off
+# reproduces the old behaviour exactly (unknown legs, net withheld).
+ESTIMATE_SWITCH = "STRATEGY_PNL_ESTIMATE_UNKNOWN_CHARGES"
+ESTIMATE_SOURCE = "sandbox_typical_estimate"
+ESTIMATE_LABEL_NOTE = "typical sandbox charge rates; actual may differ"
+
+
+def estimate_unknown_enabled() -> bool:
+    """True unless STRATEGY_PNL_ESTIMATE_UNKNOWN_CHARGES is set to a false value (default on)."""
+    value = os.getenv(ESTIMATE_SWITCH, "true").strip().lower()
+    return value not in ("0", "false", "no", "off")
+
+
+def estimate_leg_charge(e: dict, rates: dict | None = None) -> float | None:
+    """Typical charge of one whole execution (never a pro-rated part), or None when not priceable.
+
+    Pure: no I/O. The rate card is ``sandbox.charges.compute_charges`` (brokerage lower of the
+    flat amount and the percentage, STT, stamp duty, exchange transaction, SEBI, GST), with the
+    simulator's default brokerage plan unless ``rates`` maps a segment key to (flat, percent).
+    Only NSE/BSE executions are priced (contract multiplier 1, as everywhere in this module);
+    anything else, or a fill without a positive price and quantity, is None (unknown, never 0).
+    """
+    from decimal import Decimal
+
+    from sandbox.charges import SEGMENTS_BY_KEY, classify_segment, compute_charges
+
+    exchange = str(e.get("exchange") or "").upper()
+    qty, price = float(e.get("qty") or 0), float(e.get("price") or 0)
+    if exchange not in MULTIPLIER_ONE_EXCHANGES or qty <= 0 or price <= 0:
+        return None
+    key = classify_segment(exchange, str(e.get("product") or ""), str(e.get("symbol") or ""))
+    segment = SEGMENTS_BY_KEY.get(key or "")
+    if segment is None:
+        return None
+    flat, percent = (rates or {}).get(key, (segment.default_flat, segment.default_percent))
+    total = compute_charges(
+        key,
+        exchange,
+        str(e.get("side") or ""),
+        Decimal(repr(price)) * Decimal(repr(qty)),
+        Decimal(str(flat)),
+        Decimal(str(percent)),
+    ).total
+    return float(total)
+
+
 # Identical filled orders this close are duplicate suspects. Same window and chaining as
 # signal_engine/analysis/pages_vs_fills.DUPLICATE_WINDOW_SECONDS; untagged fills are included here.
 DUP_WINDOW_S = 120.0
@@ -424,11 +475,13 @@ def resolve_ownership(
 # ---------------------------------------------------------------- reconstruction
 
 
-def _fill(e: dict, account: str, qty: float, broker: str, fid: str | None = None) -> dict:
+def _fill(
+    e: dict, account: str, qty: float, broker: str, fid: str | None = None, estimate: bool = False
+) -> dict:
     share = qty / e["qty"]
     chg = e["recorded_charges"]
     known = chg is not None and float(chg) > 0
-    return {
+    out = {
         "id": fid or e["exec_id"],
         "parent": e["exec_id"],
         "broker": broker,
@@ -444,6 +497,15 @@ def _fill(e: dict, account: str, qty: float, broker: str, fid: str | None = None
         "fill_time": e["ts"],
         "rec_charge": float(chg) * share if known else None,
     }
+    if estimate and not known:
+        # Only a fill whose recorded charge is not above 0 is priced. That includes fills whose
+        # Sandbox charges were deliberately zero (charges off), which are estimated as well: the
+        # data cannot tell "not recorded" from "zero by choice", and no date cutoff is applied.
+        # The whole execution is priced once (brokerage is per order) and then shared out like a
+        # recorded charge would be.
+        whole = estimate_leg_charge(e) if e.get("mode") == "analyze" else None
+        out["est_charge"] = None if whole is None else whole * share
+    return out
 
 
 def _partition_key(fill: dict) -> str:
@@ -495,6 +557,33 @@ def estimate_schedule(exchange: str, product: str, _broker, when: datetime):
             ),
             Charge(key="stamp_duty", label="Stamp duty", basis="buy", rate=rates["stamp_buy"]),
         ),
+    )
+
+
+def _price_leg_with_estimate(t: dict, links: list[dict], by_id: dict) -> None:
+    """One leg's charge: the recorded debit of each fill where there is one, else its typical
+    estimate. A leg any of whose fills can be neither is unknown (charges None, net None).
+    Recorded parts are never replaced; ``charges_exact_part`` and ``charges_estimated_part`` keep
+    the two apart so the leg total is the exact part plus the estimated part, counted once."""
+    exact = estimated = 0.0
+    for lk in links:
+        f = by_id[lk["fill_ref"]]
+        portion = lk["qty_used"] / f["qty"]
+        if f["rec_charge"] is not None:
+            exact += f["rec_charge"] * portion
+        elif f.get("est_charge") is not None:
+            estimated += f["est_charge"] * portion
+        else:
+            t.update(charges=None, charges_basis="unknown", charges_source="none", net=None)
+            return
+    charged = exact + estimated
+    t.update(
+        charges=charged,
+        charges_basis="estimated_typical" if estimated else "actual",
+        charges_source=ESTIMATE_SOURCE if estimated else "sandbox_recorded",
+        charges_exact_part=exact,
+        charges_estimated_part=estimated,
+        net=t["realized_pnl"] - charged,
     )
 
 
@@ -558,6 +647,9 @@ def _partitioned(fills: list[dict], charges: str) -> dict:
             if "trade_idx" in lk:
                 legs[lk["trade_idx"]].append(lk)
         for i, t in enumerate(res["trades"]):
+            if charges == "sandbox_recorded_estimated":
+                _price_leg_with_estimate(t, legs[i], by_id)
+                continue
             parts_ = [by_id[lk["fill_ref"]]["rec_charge"] for lk in legs[i]]
             if any(c is None for c in parts_):
                 t.update(charges=None, charges_basis="unknown", charges_source="none", net=None)
@@ -594,19 +686,28 @@ def derive(
         raise ValueError(f"charges view must be one of {CHARGE_VIEWS}")
     attrs = resolve_ownership(execs, allow_policy=allow_policy)
     broker = lambda e: "flattrade" if charges == "flattrade_schedule" else e["broker"]  # noqa: E731
+    est = charges == "sandbox_recorded_estimated"
     sfills, dfills, afills = [], [], []
     for e in execs:
         a = attrs[e["exec_id"]]
         if a["reason"] in EXCLUDED_REASONS:
             continue
-        afills.append(_fill(e, f"{e['account']}|*", e["qty"], broker(e)))
+        afills.append(_fill(e, f"{e['account']}|*", e["qty"], broker(e), estimate=est))
         if a["allocations"]:
             for n, q in a["allocations"]:
-                sfills.append(_fill(e, f"{e['account']}|{n}", q, broker(e), f"{e['exec_id']}#{n}"))
+                sfills.append(
+                    _fill(
+                        e, f"{e['account']}|{n}", q, broker(e), f"{e['exec_id']}#{n}", estimate=est
+                    )
+                )
         elif a["ownership"].startswith("strategy:"):
-            sfills.append(_fill(e, f"{e['account']}|{a['ownership'][9:]}", e["qty"], broker(e)))
+            sfills.append(
+                _fill(e, f"{e['account']}|{a['ownership'][9:]}", e["qty"], broker(e), estimate=est)
+            )
         elif a["ownership"] == "discretionary":
-            dfills.append(_fill(e, f"{e['account']}|DISCRETIONARY", e["qty"], broker(e)))
+            dfills.append(
+                _fill(e, f"{e['account']}|DISCRETIONARY", e["qty"], broker(e), estimate=est)
+            )
     out = {
         "attributions": attrs,
         "strategy": _partitioned(sfills, charges),
@@ -1550,6 +1651,14 @@ def page_rows(d: dict, estimated: dict | None = None) -> list[dict]:
                 "source": "fill-derived",
                 "charges": t.get("charges"),
                 "charges_source": t.get("charges_source"),
+                **(
+                    {
+                        "charges_exact_part": t.get("charges_exact_part"),
+                        "charges_estimated_part": t.get("charges_estimated_part"),
+                    }
+                    if t.get("charges_source") == ESTIMATE_SOURCE
+                    else {}
+                ),
                 "estimated_charges": e.get("charges"),
                 "estimated_charges_source": e.get("charges_source"),
                 "estimated_charges_effective_from": e.get("charges_effective_from"),
@@ -1562,12 +1671,18 @@ def page_rows(d: dict, estimated: dict | None = None) -> list[dict]:
     return sorted(rows, key=lambda r: (r["trade_date"], r["closed_at"] or ""))
 
 
+def page_charges_view() -> str:
+    """The charges view the pages read: recorded charges plus typical estimates for fills with
+    none (default), or recorded charges only when the switch is off."""
+    return "sandbox_recorded_estimated" if estimate_unknown_enabled() else "sandbox_recorded"
+
+
 def page_closed_trades(path: str | None = None) -> list[dict]:
     """The page rows (see page_rows) from the cached derivations. A read failure degrades to an
     empty history, as get_closed_trades does; data_quality reports it. When only the estimated
     view fails, the rows keep their recorded charges and carry no estimate."""
     try:
-        d = page_derivation(path)
+        d = page_derivation(path, page_charges_view())
     except Exception:
         logger.exception("Fill-derived closed trades unavailable")
         return []
@@ -1687,9 +1802,17 @@ def data_quality(
     """The page's data-quality block for the paper window [start, end]: one reliability
     category per strategy-session (with reason chips), the P&L split by attribution basis,
     and per-strategy counts of sessions per category. Test strategies stay excluded; sessions
-    before DEFAULT_EVALUATION_START stay visible, marked outside the default window."""
+    before DEFAULT_EVALUATION_START stay visible, marked outside the default window.
+
+    Charge fields: ``unknown_charge_fills`` counts fills that are neither recorded nor priceable.
+    ``estimated_charge_fills`` counts fills priced with the typical Sandbox estimate: any fill
+    whose recorded charge is not above 0 (including fills whose Sandbox charges were deliberately
+    zero) when the estimate view is on; there is no date cutoff. ``known_charges`` (per session)
+    and ``known_charges_exact`` (the strategy total behind ``charges.known_charges``) are the
+    charges of the legs that have a charge, and so INCLUDE estimated amounts when the estimate
+    view is on; ``estimated_charges`` is the estimated part alone."""
     try:
-        d = page_derivation(path)
+        d = page_derivation(path, page_charges_view())
     except Exception as exc:
         logger.exception("Fill-derived data quality unavailable")
         return {"source": "fill-derived", "mode": "analyze", "error": str(exc), "strategies": []}
@@ -1709,7 +1832,11 @@ def data_quality(
     fills: dict[tuple, dict] = defaultdict(dict)  # (strategy, session) -> exec id -> charge known
     for f in d["inputs"]["strategy"]:
         k = (f["account"].split("|", 1)[1], session_date_of(f["fill_time"]))
-        fills[k][f["parent"]] = f["rec_charge"] is not None
+        fills[k][f["parent"]] = (
+            "exact"
+            if f["rec_charge"] is not None
+            else ("estimated" if f.get("est_charge") is not None else "unknown")
+        )
     keep = (
         "kind",
         "category",
@@ -1736,7 +1863,8 @@ def data_quality(
             split = defaultdict(float)
             for t in lg:
                 split[t["exit_reason"]] += t["realized_pnl"]
-            unknown_f = sum(not v for v in fk.values())
+            unknown_f = sum(v == "unknown" for v in fk.values())
+            estimated_f = sum(v == "estimated" for v in fk.values())
             known_sum = sum(t["charges"] for t in known)
             charges_unknown = bool(unknown_f) or len(known) != len(lg)
             row = {
@@ -1757,6 +1885,7 @@ def data_quality(
                 "unresolved_rupees": round(sum(x.get("account_pnl", 0.0) for x in unres), 2),
                 "fills": len(fk),
                 "unknown_charge_fills": unknown_f,
+                "estimated_charge_fills": estimated_f,
                 "known_charges": rupees(known_sum),
                 "net": net_rupees(r["fills_pnl"], known_sum)
                 if lg and not charges_unknown
@@ -1778,10 +1907,12 @@ def data_quality(
                 "unresolved_rupees",
                 "fills",
                 "unknown_charge_fills",
+                "estimated_charge_fills",
                 "known_charges",
             ):
                 tot[key] += row[key]
             tot["known_charges_exact"] += known_sum
+            tot["charges_estimated_part"] += sum(t.get("charges_estimated_part") or 0.0 for t in lg)
             tot["policy_legs"] += sum(t["exit_reason"] == "policy_allocation" for t in lg)
             for x in ex:
                 if x["kind"] in (
@@ -1845,6 +1976,9 @@ def data_quality(
                     "unknown_share": round(tot["unknown_charge_fills"] / tot["fills"], 4)
                     if tot["fills"]
                     else 0.0,
+                    "estimated_fills": int(tot["estimated_charge_fills"]),
+                    "estimated_charges": rupees(tot["charges_estimated_part"]),
+                    "estimate_note": ESTIMATE_LABEL_NOTE if tot["estimated_charge_fills"] else None,
                     "known_charges": rupees(tot["known_charges_exact"]),
                     "net": net_rupees(tot["gross"], tot["known_charges_exact"])
                     if all_known

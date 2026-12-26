@@ -129,15 +129,25 @@ def calmar(trades: list[dict], sessions: int) -> dict:
         "sessions_required": MIN_CALMAR_SESSIONS,
         "sample_included": 0,
         "sample_total": len(trades),
+        "value_preliminary": None,
     }
     if sessions < MIN_CALMAR_SESSIONS:
-        return {
+        out = {
             **base,
             "value": None,
             "unavailable_reason": (
                 f"needs {MIN_CALMAR_SESSIONS} trading sessions; {int(sessions)} so far"
             ),
         }
+        if sessions >= 2:
+            # Same formula on the real session count; only the gate is lifted.
+            dd = drawdown(trades)
+            if dd["value"] is not None and dd["sample_included"] == len(trades) and dd["value"] < 0:
+                series, _ = _daily_net(trades)
+                out["value_preliminary"] = round(
+                    sum(series) / sessions * TRADING_SESSIONS_PER_YEAR / abs(dd["value"]), 2
+                )
+        return out
     dd = drawdown(trades)
     base["sample_included"] = dd["sample_included"]
     if dd["value"] is None:
@@ -184,4 +194,10 @@ def flat_fields(perf: dict) -> dict:
         "calmar_sessions": cal["sessions"],
         "calmar_sessions_required": cal["sessions_required"],
         "calmar_unavailable_reason": cal["unavailable_reason"],
+        "calmar_ratio_preliminary": cal["value_preliminary"],
+        "calmar_preliminary_label": (
+            None
+            if cal["value_preliminary"] is None
+            else f"Preliminary, {cal['sessions']} sessions, not evidence of an edge"
+        ),
     }

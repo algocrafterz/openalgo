@@ -5,9 +5,11 @@ import { Card, CardContent } from '@/components/ui/card'
 import {
   chargesHint,
   chargesLabel,
+  estSuffix,
   fmtR,
   knownChargesWord,
   netLabel,
+  preliminaryText,
   rCoverage,
 } from '@/lib/strategyPnlView'
 
@@ -63,7 +65,7 @@ export function ProfitabilitySection({
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
         <MetricCard
           label={netLabel(daily)}
-          value={net == null ? dash : money(net)}
+          value={net == null ? dash : `${money(net)}${estSuffix(daily)}`}
           positive={(net ?? 0) > 0}
           negative={(net ?? 0) < 0}
           hint={
@@ -147,6 +149,25 @@ export function RiskSection({
               : `${daily.calmar_sessions ?? 0} sessions`
           }
         />
+        {daily.calmar_ratio == null && (
+          <MetricCard
+            label="Calmar (net), preliminary"
+            value={
+              preliminaryText(
+                daily.calmar_ratio_preliminary,
+                daily.calmar_preliminary_label,
+                calmarWithheldText(daily)
+              ).value
+            }
+            hint={
+              preliminaryText(
+                daily.calmar_ratio_preliminary,
+                daily.calmar_preliminary_label,
+                calmarWithheldText(daily)
+              ).hint
+            }
+          />
+        )}
         {d?.drawdown_duration_sessions != null && daily.max_drawdown != null && (
           <MetricCard
             label="Drawdown length"
