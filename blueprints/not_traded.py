@@ -1,7 +1,7 @@
 """Not Traded Signals blueprint.
 
-Lists, at /logs/not-traded, the signals of one day that did NOT become a successful Sandbox
-trade: the ones the engine declined before sending an order (status DECLINED) and the orders
+Lists, at /logs/not-traded, the signals of one day that did NOT become a successful trade,
+in Sandbox and in Live alike (no mode filter; each row carries its trades.db trade_mode): the ones the engine declined before sending an order (status DECLINED) and the orders
 that failed (TIMEOUT, REJECTED, ERROR). Read-only over signal_engine/data/trades.db, opened
 with SQLite's read-only mode. The engine is the only writer of that file. Session-authed,
 UI-only.
@@ -334,6 +334,7 @@ def _read_day_once(day, path, strategy, statuses, row_limit) -> dict:
         if not _REQUIRED_COLUMNS <= columns:
             raise sqlite3.DatabaseError("trades table lacks expected columns")
         sig = "sig_id" if "sig_id" in columns else "NULL"
+        mode = "trade_mode" if "trade_mode" in columns else "NULL"
         scope = "substr(received_at, 1, 10) = ?"
         args: list = [day]
         if strategy:
@@ -354,13 +355,13 @@ def _read_day_once(day, path, strategy, statuses, row_limit) -> dict:
             smarks = ",".join("?" * len(shown))
             cur = conn.execute(
                 f"SELECT id, strategy, symbol, direction, entry, sl, tp, status, message, "
-                f"received_at, {sig} FROM trades WHERE {scope} AND status IN ({smarks}) "
+                f"received_at, {sig}, {mode} FROM trades WHERE {scope} AND status IN ({smarks}) "
                 "ORDER BY received_at, id LIMIT ?",
                 [*args, *shown, row_limit + 1],
             )
             names = (
                 "id", "strategy", "symbol", "direction", "entry", "sl", "tp",
-                "status", "message", "received_at", "sig_id",
+                "status", "message", "received_at", "sig_id", "trade_mode",
             )  # fmt: skip
             rows = [dict(zip(names, r, strict=True)) for r in cur.fetchall()]
         strategies = [
@@ -403,14 +404,15 @@ def _group_key(row: dict) -> tuple:
         row.get("tp"),
         row.get("status"),
         row.get("message"),
+        row.get("trade_mode"),
     )
 
 
 def group_rows(rows: list[dict], window: int = DUPLICATE_WINDOW_SECONDS) -> list[dict]:
     """Group genuine duplicates and label every group; newest group first.
 
-    Two rows are one group only when strategy, symbol, direction, entry, stop, target, status
-    and stored message are all identical AND the later row was received within `window` seconds
+    Two rows are one group only when strategy, symbol, direction, entry, stop, target, status,
+    stored message and trade mode are all identical AND the later row was received within `window` seconds
     of the group's FIRST row. The window does not slide, so a long chain cannot merge signals
     minutes apart. A row with an unreadable time is never grouped. Each group keeps every row id
     and sig_id, so any member can be traced.
@@ -446,6 +448,8 @@ def group_rows(rows: list[dict], window: int = DUPLICATE_WINDOW_SECONDS) -> list
                 "sl": head.get("sl"),
                 "tp": head.get("tp"),
                 "status": head.get("status") or "",
+                # "live", "analyze" (Sandbox) or "unknown"; "" for a database older than the column.
+                "trade_mode": head.get("trade_mode") or "",
                 **label,
                 "count": len(members),
                 "first_at": head.get("received_at"),

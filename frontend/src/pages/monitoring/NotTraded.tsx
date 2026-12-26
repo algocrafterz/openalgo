@@ -28,6 +28,7 @@ import {
   categoriesOf,
   filterByCategory,
   formatPrice,
+  modeLabel,
   parseDay,
   STATUS_BADGE,
   STATUS_ORDER,
@@ -156,8 +157,8 @@ export default function NotTraded() {
             Not Traded Signals
           </h1>
           <p className="text-muted-foreground mt-1">
-            Signals that did not become a successful Sandbox trade: declined before an order was
-            sent, or the order failed. Read-only.
+            Signals that did not become a successful trade, in Sandbox or Live: declined before an
+            order was sent, or the order failed. Read-only.
           </p>
         </div>
         <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
@@ -311,7 +312,12 @@ export default function NotTraded() {
                           {badge?.label ?? row.status}
                         </StatusBadge>
                       </TableCell>
-                      <TableCell>{row.strategy}</TableCell>
+                      <TableCell>
+                        <div>{row.strategy}</div>
+                        <div className={`text-[13px] ${TONE_TEXT.idle}`}>
+                          {modeLabel(row.trade_mode)}
+                        </div>
+                      </TableCell>
                       <TableCell className="font-medium">{row.symbol}</TableCell>
                       <TableCell>{row.direction}</TableCell>
                       <TableCell className="text-right tabular-nums">

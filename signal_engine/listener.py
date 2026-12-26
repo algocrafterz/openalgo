@@ -143,13 +143,18 @@ def _record_phase_decline(text: str, source: str, reason: str, sig_id: str | Non
     A signal that vanishes with nothing in the ledger is unauditable — which is exactly the
     gap save_declined() exists to close for every other refusal stage. Parsing can fail (the
     message may not be a signal at all); that is not an error here, just nothing to record.
+
+    The text is normalized first, exactly as main.handle_message does: every BREAKINGTRADE
+    and BREAKINGTRADE-RI alert carries a "[LIVE] "/"[PAPER] " phase tag, and parse() alone
+    returns None for it, so these refusals were silently never recorded.
     """
     try:
         from signal_engine.db import save_declined
         from signal_engine.models import Direction
+        from signal_engine.normalizer import normalize
         from signal_engine.parser import parse
 
-        signal = parse(text)
+        signal = parse(normalize(text))
         if signal is None or signal.direction not in (Direction.LONG, Direction.SHORT):
             return
         if sig_id and not signal.sig_id:

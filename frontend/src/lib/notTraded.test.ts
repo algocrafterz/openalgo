@@ -6,6 +6,7 @@ import {
   clockOf,
   filterByCategory,
   formatPrice,
+  modeLabel,
   parseDay,
   STATUS_BADGE,
   timeSpan,
@@ -127,6 +128,15 @@ describe('wording', () => {
     expect(STATUS_BADGE.TIMEOUT.tone).toBe('warn')
     expect(STATUS_BADGE.REJECTED.tone).toBe('bad')
     expect(STATUS_BADGE.ERROR.tone).toBe('bad')
+  })
+
+  it('labels the stored mode as Live or Sandbox, and never invents one', () => {
+    expect(modeLabel('live')).toBe('Live')
+    expect(modeLabel('LIVE')).toBe('Live')
+    expect(modeLabel('analyze')).toBe('Sandbox')
+    expect(modeLabel('unknown')).toBe('Mode not recorded')
+    expect(modeLabel('')).toBe('Mode not recorded')
+    expect(modeLabel(undefined)).toBe('Mode not recorded')
   })
 
   it('names what to check when the log cannot be read, with no codes', () => {

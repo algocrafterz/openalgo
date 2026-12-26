@@ -41,12 +41,13 @@ def add(conn, **over):
         "message": "[validator:IGNORED] R:R 0.45 below minimum 0.75",
         "received_at": f"{DAY}T11:01:19.427146",
         "sig_id": "S1",
+        "trade_mode": "analyze",
         **over,
     }
     conn.execute(
         "INSERT INTO trades (strategy, direction, symbol, entry, sl, tp, quantity, order_id, "
         "status, message, received_at, sig_id, trade_mode) "
-        "VALUES (?, ?, ?, ?, ?, ?, 0, '-DECLINED-', ?, ?, ?, ?, 'analyze')",
+        "VALUES (?, ?, ?, ?, ?, ?, 0, '-DECLINED-', ?, ?, ?, ?, ?)",
         (
             row["strategy"],
             row["direction"],
@@ -58,6 +59,7 @@ def add(conn, **over):
             row["message"],
             row["received_at"],
             row["sig_id"],
+            row["trade_mode"],
         ),
     )
 
@@ -652,3 +654,60 @@ def test_the_blueprint_is_registered_in_app_and_the_page_route_exists():
     assert "app.register_blueprint(not_traded_bp)" in app_source
     with open(os.path.join(root, "blueprints", "react_app.py"), encoding="utf-8") as handle:
         assert '"/logs/not-traded"' in handle.read()
+
+
+# ---- live mode -------------------------------------------------------------------------------
+
+
+def test_live_declines_are_listed_with_strategy_stage_reason_and_mode(db):
+    """A live-mode decline is listed like a Sandbox one, carries its mode, and is never filtered."""
+    _make_db(
+        db,
+        [
+            {
+                "strategy": "BREAKINGTRADE-RI",
+                "symbol": "IDEA",
+                "message": "[sizing] Sizing returned 0 for IDEA: entry 120.00 is below the "
+                "strategy's minimum price 150 (capital=22,000)",
+                "trade_mode": "live",
+                "sig_id": "L1",
+            },
+            {"trade_mode": "analyze", "sig_id": "A1", "received_at": f"{DAY}T10:00:00"},
+        ],
+    )
+    view = day_view(DAY, path=db)
+    assert view["totals"]["by_status"]["DECLINED"] == 2
+    assert "BREAKINGTRADE-RI" in view["strategies"]
+    live = [g for g in view["rows"] if g["trade_mode"] == "live"]
+    assert len(live) == 1
+    assert live[0]["strategy"] == "BREAKINGTRADE-RI"
+    assert live[0]["reason"] == "Price below the strategy minimum (entry 120.00, minimum 150)"
+    assert live[0]["detail"].startswith("[sizing] Sizing returned 0 for IDEA")
+    assert {g["trade_mode"] for g in view["rows"]} == {"live", "analyze"}
+
+
+def test_a_live_and_a_sandbox_copy_of_one_signal_are_never_one_group():
+    rows = [_raw(id=1, trade_mode="analyze"), _raw(id=2, trade_mode="live")]
+    groups = group_rows(rows)
+    assert len(groups) == 2
+    assert sorted(g["trade_mode"] for g in groups) == ["analyze", "live"]
+
+
+def test_a_live_decline_written_by_the_engine_is_shown(tmp_path, monkeypatch):
+    """End to end over a temporary file: the engine's own save_declined in live mode, then the page."""
+    from signal_engine.models import Direction, Signal
+
+    path = str(tmp_path / "trades.db")
+    monkeypatch.setattr(engine_db, "_DB_PATH", path)
+    monkeypatch.setattr(engine_db, "_TRADE_MODE", "live")
+    signal = Signal(
+        strategy="BREAKINGTRADE-RI", direction=Direction.LONG, symbol="BANKBARODA",
+        entry=297.1, sl=289.36, tp=300.15, raw_message="x", sig_id="BTO-TEST-1",
+    )  # fmt: skip
+    engine_db.save_declined(signal, stage="risk_gates", reason="Max trades/day (4/4)")
+    day = signal.received_at.isoformat()[:10]
+    view = day_view(day, path=path)
+    assert [(g["strategy"], g["trade_mode"], g["category"]) for g in view["rows"]] == [
+        ("BREAKINGTRADE-RI", "live", "Position or risk limit")
+    ]
+    assert view["rows"][0]["detail"] == "[risk_gates] Max trades/day (4/4)"

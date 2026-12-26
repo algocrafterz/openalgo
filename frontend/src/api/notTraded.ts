@@ -11,6 +11,8 @@ export interface NotTradedRow {
   sl: number | null
   tp: number | null
   status: NotTradedStatus
+  /** Mode the engine was in: 'live', 'analyze' (Sandbox), 'unknown', or '' when not stored. */
+  trade_mode?: string
   /** Short category for the filter, from the server's reason table. */
   category: string
   /** Plain reason for a trader. */

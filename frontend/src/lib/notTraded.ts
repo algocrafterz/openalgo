@@ -89,3 +89,11 @@ export function unavailableText(reason: string | null): string {
   }
   return 'The signal log could not be read right now. Try Refresh in a moment. If it keeps failing, check the app log.'
 }
+
+/** Trader wording for the stored trade mode: Live or Sandbox, never "analyze" or "paper". */
+export function modeLabel(mode: string | null | undefined): string {
+  const m = (mode ?? '').trim().toLowerCase()
+  if (m === 'live') return 'Live'
+  if (m === 'analyze') return 'Sandbox'
+  return 'Mode not recorded'
+}
