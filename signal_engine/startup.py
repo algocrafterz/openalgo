@@ -27,7 +27,7 @@ from signal_engine.listener import drain_inflight, start_listener
 from signal_engine.logger_setup import set_mode as set_log_mode
 from signal_engine.models import Direction
 from signal_engine.pipeline import service, single_source
-from signal_engine.runtime import apply_trade_mode
+from signal_engine.runtime import apply_trade_mode, log_effective_limits
 from signal_engine.timeutils import IST
 from signal_engine.tracker import TimeExitScheduler, TrackedPosition
 
@@ -1743,6 +1743,12 @@ async def _run_engine(risk_engine, tracker, handle_message, dispatch_signal=None
     startup_capital = await fetch_available_capital()
     if startup_capital > 0:
         risk_engine.log_startup_summary(startup_capital)
+    # One greppable block ("EFFECTIVE LIMITS") of every limit this mode will enforce.
+    # Logging only: a failure here must never stop the engine from starting.
+    try:
+        log_effective_limits(risk_engine, trade_mode, startup_capital)
+    except Exception:  # noqa: BLE001
+        logger.exception("EFFECTIVE LIMITS: could not log the effective limits")
 
     stopping = asyncio.Event()  # set once the shutdown sequence begins
     tracker_task = asyncio.create_task(tracker.start())

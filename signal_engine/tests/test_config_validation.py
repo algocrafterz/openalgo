@@ -52,18 +52,33 @@ class TestBothPhasesEnabledIsRefused:
 
 
 class TestShippedOrbChannels:
-    """ORB paper execution was stopped 2026-10-28 and re-enabled the same day by owner decision.
+    """The shipped channel switches match the owner's intended state.
 
-    Paper (-analyze) is on, live stays off until a deliberate promotion.
+    2026-12-26 owner decision: BREAKINGTRADE-RI goes live alone. Every other strategy channel,
+    ORB paper included, is disabled; the ORB pair stays configured for a later restore.
     """
+
+    #: The only strategy channel (one with an -analyze/-live suffix) that may be enabled.
+    ENABLED_STRATEGY_CHANNELS = {"intraday-breakingtrade-ri-live"}
 
     def _orb_channels(self):
         return [ch for ch in settings.telegram_channels if ch.name.startswith("intraday-orb-")]
 
-    def test_orb_paper_is_enabled_and_live_stays_disabled(self):
+    def test_only_breakingtrade_ri_live_is_enabled_among_strategy_channels(self):
+        strategy_channels = {
+            ch.name: ch.enabled
+            for ch in settings.telegram_channels
+            if ch.name.endswith(("-analyze", "-live"))
+        }
+        assert self.ENABLED_STRATEGY_CHANNELS <= set(strategy_channels)
+        assert strategy_channels == {
+            name: name in self.ENABLED_STRATEGY_CHANNELS for name in strategy_channels
+        }
+
+    def test_orb_pair_is_kept_and_both_phases_are_disabled(self):
         channels = {ch.name: ch for ch in self._orb_channels()}
         assert set(channels) == {"intraday-orb-analyze", "intraday-orb-live"}
-        assert channels["intraday-orb-analyze"].enabled
+        assert not channels["intraday-orb-analyze"].enabled
         assert not channels["intraday-orb-live"].enabled
 
     def test_the_orb_pair_still_validates(self):

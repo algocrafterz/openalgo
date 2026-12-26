@@ -52,13 +52,13 @@ class TestStartupLoadsTheStrategyLimits:
         engine = build_risk_engine(RiskStore(str(tmp_path / "risk.db")))
         assert engine._strategy_limits == {}
 
-    def test_breakout_py_starts_with_ten_trades_and_the_live_loss_limits(self, tmp_path):
+    def test_breakout_py_starts_with_four_trades_and_the_live_loss_limits(self, tmp_path):
         engine = engine_after_startup(tmp_path)
         limits = engine._strategy_limits[PY]
-        assert limits["max_trades_per_day"] == 10
-        assert limits["daily_loss_limit"] == 0.04
-        assert limits["weekly_loss_limit"] == 0.08
-        assert limits["monthly_loss_limit"] == 0.15
+        assert limits["max_trades_per_day"] == 4
+        assert limits["daily_loss_limit"] == 0.02
+        assert limits["weekly_loss_limit"] == 0.04
+        assert limits["monthly_loss_limit"] == 0.08
 
     def test_only_breakout_py_has_an_override(self, tmp_path):
         assert set(engine_after_startup(tmp_path)._strategy_limits) == {PY}
@@ -66,11 +66,11 @@ class TestStartupLoadsTheStrategyLimits:
     def test_the_cap_binds_breakout_py_and_no_other_strategy(self, tmp_path):
         engine = engine_after_startup(tmp_path)
         for tag in (PY, OTHER):
-            for i in range(10):
+            for i in range(4):
                 engine.record_trade(strategy=tag, symbol=f"S{i}")
                 engine.record_close(pnl=1.0, strategy=tag, symbol=f"S{i}")
         assert engine.check_exposure(PY) is False
-        assert "Max trades/day (10/10)" in engine.exposure_block_reason(PY)
+        assert "Max trades/day (4/4)" in engine.exposure_block_reason(PY)
         assert engine.check_exposure(OTHER) is True  # the analyze profile is unlimited
 
     def test_the_mode_wide_limits_are_unchanged(self, tmp_path):
@@ -84,6 +84,6 @@ class TestStartupLoadsTheStrategyLimits:
     def test_applying_the_mode_again_does_not_stack_or_leak_the_limits(self, tmp_path):
         engine = engine_after_startup(tmp_path)
         runtime.apply_trade_mode(engine, "analyze")
-        assert engine._strategy_limits[PY]["max_trades_per_day"] == 10
+        assert engine._strategy_limits[PY]["max_trades_per_day"] == 4
         runtime.apply_trade_mode(engine, "live")
         assert engine._strategy_limits == {}

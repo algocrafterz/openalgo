@@ -41,9 +41,22 @@ telegram:
   # OpenAlgo's current mode, PER MESSAGE (so a mid-session flip is caught too - subscriptions
   # are fixed once the client connects), logs it CRITICAL, records a DECLINED row, and alerts
   # once per channel. A channel with NO -analyze/-live suffix (smidestn) stays phase-agnostic.
+  # ── STRATEGY SWITCH TABLE (BREAKINGTRADE-RI) ─────────────────────────────────────────────
+  #   OFF         intraday-breakingtrade-ri-analyze false, intraday-breakingtrade-ri-live false.
+  #   FULL PAPER  -ri-analyze true, -ri-live false; put OpenAlgo's analyzer toggle in ANALYZE
+  #               mode; restart the signal engine.
+  #   FULL LIVE   -ri-live true, -ri-analyze false; put OpenAlgo's analyzer toggle in LIVE mode;
+  #               restart the signal engine.
+  # The OpenAlgo mode toggle is GLOBAL: every strategy is paper or every strategy is live, so no
+  # strategy can paper trade while another trades live. In live mode only `-live` channels act.
+  # Capital is read once per day and cached: after a deposit or withdrawal, restart the engine
+  # so sizing and the loss limits use the new balance.
+  # 2026-12-26 state: FULL LIVE for BREAKINGTRADE-RI only; every other channel false.
+  #
   channels:
     - name: "smidestn"           # test channel
       id: -1002773559154
+      enabled: false
     # Stood down 2026-09-06 so BREAKOUT ran alone in LIVE mode - two live strategies sharing
     # 4 slots on Rs35k of real capital would have been one contaminated experiment, not two,
     # since whichever fired first took the margin and the other's rejections read like signal
@@ -70,7 +83,7 @@ telegram:
     # The 10-year negative verdict still stands; this run does not override it.
     - name: "intraday-orb-analyze"
       id: -1003518225740
-      enabled: true
+      enabled: false
 
     - name: "intraday-orb-live"
       id: -1004333530764
@@ -125,7 +138,7 @@ telegram:
     # from OpenAlgo's live analyze/live state.
     - name: "intraday-breakingtrade-analyze"
       id: -1004379472313
-      enabled: true
+      enabled: false
 
     # LIVE counterpart of the channel above - flip enabled to true only when this strategy is
     # actually promoted (see the block comment at the top of `channels:` for the two-gate rule).
@@ -165,11 +178,11 @@ telegram:
     # signals at all. Same two-gate rule: the -live entry stays false until promoted.
     - name: "intraday-breakingtrade-ri-analyze"
       id: -1003902599946
-      enabled: true
+      enabled: false
 
     - name: "intraday-breakingtrade-ri-live"
       id: -1004467829402
-      enabled: false
+      enabled: true
 
   # Channels the engine only RECORDS (signal_engine/ingest.py): every message is stored in
   # data/breakingtrade_channel.db and nothing else happens to it - no signal, no order, no repost.
@@ -529,6 +542,11 @@ time_exit:
 #
 # signal_source is EXACTLY ONE of pine | python per strategy. Two active sources means duplicate
 # orders, so the engine drops the other source's alerts and refuses to start on a mismatch.
+#
+# 2026-12-26: runner.enabled stays TRUE on purpose. Setting it false while EVWAP-EARLY-PY,
+# EVWAP-EARLY-PY-CAP4 and ORB-PY are signal_source python makes startup refuse to run
+# (pipeline/single_source.check_consistency via startup.runner_config_ok). In LIVE mode all three
+# are paper_only, and service._without_live_paper_only drops them, so none of them trades live.
 runner:
   enabled: true
   bar_interval_minutes: 5
@@ -785,7 +803,8 @@ broker:
   # CRITICAL: must match your broker's actual NSE equity MIS margin percentage.
   # Flattrade = 20% (5x leverage). Used to estimate whether full-risk qty fits in live capital.
   # If wrong, margin floor check will either reject valid trades or allow broker rejections.
-  mis_margin_pct: 0.20
+  # 2026-12-26: owner's broker gives 4x MIS leverage, so 25% (was 0.20 = 5x).
+  mis_margin_pct: 0.25
 
 # ── Broker Restrictions ──────────────────────────────────
 # [tune] Symbols the broker is known to reject for a given product, regardless of capital.
@@ -954,12 +973,22 @@ mode_profiles:
   # Rs25k/35k/50k/75k/1L+ — see docs/PRD.md for the worked numbers at each of those points.
   # 0 keeps meaning "unlimited" (used by `analyze` below); -1 is the new "dynamic" sentinel,
   # distinct from 0 on purpose so a config typo of 0 in LIVE can never silently mean unlimited.
+  #
+  # 2026-12-26: first-live settings for BREAKINGTRADE-RI alone on ~Rs 22,000 real capital at
+  # 4x MIS (broker.mis_margin_pct 0.25). Live risks the SAME 1% per trade as paper. Rupee
+  # figures are at Rs 22,000; they scale with the day-start capital. max_open_positions is
+  # explicit, not -1. Margin per position = 220 x 0.25 / (1.10 x stop%): ~Rs 5,000 at the 1%
+  # minimum stop, ~Rs 3,300 at 1.5%, so 3 positions at a 1% stop need ~Rs 15,000 of 22,000.
+  # An entry the margin floor cannot fund at full size is REJECTED, never scaled down.
+  # Loss limits only block NEW entries: 3 open positions stopping together lose ~Rs 660 (3%),
+  # more than the daily limit.
   live:
-    max_open_positions: -1
-    max_trades_per_day: 10
-    daily_loss_limit: 0.04
-    weekly_loss_limit: 0.08
-    monthly_loss_limit: 0.15
+    risk_per_trade: 0.01           # same as paper, Rs 220 at 22k (one full stop)
+    max_open_positions: 3          # 3 x ~Rs 5,000 margin at a 1% stop = ~Rs 15,000 of 22,000
+    max_trades_per_day: 4
+    daily_loss_limit: 0.02         # ~Rs 440, about 2 full stops
+    weekly_loss_limit: 0.04        # ~Rs 880, about 4 full stops
+    monthly_loss_limit: 0.08       # ~Rs 1,760, about 8 full stops
     min_entry_price: 300
     max_entry_price: 5000
 
@@ -1128,8 +1157,13 @@ strategy_profiles:
     product: MIS
     # Identical to BREAKINGTRADE above on purpose: the two versions differ only in when they
     # enter (trigger.plan_trade_range_integrity), so every engine-side setting matches.
-    min_sl_pct: 0.002
-    min_entry_price: 0
-    max_entry_price: 0
+    # 2026-12-26: tightened for the conservative live start (applies in BOTH modes): stops
+    # under 1% and entries outside Rs 150-5000 are declined. Floor 150 because sub-150 names
+    # were net negative in paper (2026-10-28 to 2026-12-18: -1.29R after costs; Rs 150-300 was
+    # the best bucket). Ceiling 5000 matches the global band; at Rs 220 risk a Rs 5,000 stock
+    # with a 1% stop gives qty 4.
+    min_sl_pct: 0.01
+    min_entry_price: 150
+    max_entry_price: 5000
   # RSI-TP-MR profile removed 2026-10-29: the strategy is not running and has no engine channel.
   # Left in, it was listed as an MIS strategy and the 14:55 squareoff sent cancel/close requests for it.

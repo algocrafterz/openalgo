@@ -218,9 +218,10 @@ def _equity_margin_qty(signal, raw_qty: int, live_capital: float) -> int:
         )
         return raw_qty
     logger.info(
-        f"NSE equity margin floor: skipping {signal.symbol} — "
-        f"est_margin={estimated_margin:,.0f} > live_capital={live_capital:,.0f}, "
-        f"full qty {raw_qty} not feasible (won't scale down to preserve 1% risk)"
+        f"NSE equity margin floor: skipping {signal.symbol} - "
+        f"est_margin={estimated_margin:,.0f} ({settings.mis_margin_pct:.0%} of "
+        f"{raw_qty}x{signal.entry:.2f}) > live_capital={live_capital:,.0f}, "
+        f"full qty {raw_qty} not feasible (rejected, not scaled down)"
     )
     return 0
 
@@ -2670,7 +2671,11 @@ async def _resolve_entry_quantity(
             await _decline(signal, stage="margin", reason=msg)
             return None
         if quantity <= 0:
-            msg = f"Insufficient capital after margin check — {signal.symbol} requires more margin than available (capital={capital:,.0f})"
+            msg = (
+                f"Insufficient capital after margin check - {signal.symbol} requires more "
+                f"margin than available (capital={capital:,.0f}, risk-based qty="
+                f"{risk_based_quantity}, mis_margin_pct={settings.mis_margin_pct:.0%})"
+            )
             logger.warning(msg)
             await _decline(signal, stage="margin", reason=msg)
             return None
@@ -2697,6 +2702,18 @@ def _max_leverage() -> float:
     return 1 / margin_pct if margin_pct > 0 else 0.0
 
 
+def _effective_sizing_risk() -> tuple[float, str]:
+    """(risk_per_trade fraction, trade mode) that RiskEngine actually sizes with.
+
+    Logging-only helper. Falls back to the global setting only if the engine attribute is
+    missing, so the sizing line can never raise inside the entry path.
+    """
+    risk_pct = getattr(risk_engine, "risk_per_trade", None)
+    if not _is_number(risk_pct):
+        risk_pct = settings.risk_per_trade
+    return float(risk_pct), str(getattr(risk_engine, "_trade_mode", "unknown"))
+
+
 def _log_entry_sizing(
     signal, quantity: int, sizing_capital: float, risk_based_quantity: int = 0
 ) -> float:
@@ -2717,7 +2734,11 @@ def _log_entry_sizing(
     could not fund it.
     """
     risk_per_share = abs(signal.entry - signal.sl)
-    risk_amount = sizing_capital * settings.risk_per_trade
+    # The EFFECTIVE risk fraction is the one RiskEngine sized with: mode_profiles.<mode>
+    # may override sizing.risk_per_trade (runtime.apply_trade_mode), so the global setting
+    # can differ from what was actually used. Log what sizing used, never the global.
+    risk_pct, trade_mode = _effective_sizing_risk()
+    risk_amount = sizing_capital * risk_pct
     # Effective SL used for sizing — may be capped if max_sl_pct_for_sizing is set
     effective_sl = risk_per_share
     if settings.max_sl_pct_for_sizing > 0 and signal.entry > 0:
@@ -2740,7 +2761,7 @@ def _log_entry_sizing(
     scale_note = (
         f" [margin-scaled {risk_based_quantity} -> {quantity}, "
         f"actual risk {risk_total / sizing_capital:.2%} vs intended "
-        f"{settings.risk_per_trade:.2%}]"
+        f"{risk_pct:.2%}]"
         if risk_based_quantity != quantity
         else ""
     )
@@ -2757,7 +2778,8 @@ def _log_entry_sizing(
         )
 
     logger.info(
-        f"Sizing [{signal.symbol}]: capital={sizing_capital:,.0f} risk={settings.risk_per_trade:.1%}={risk_amount:,.0f} "
+        f"Sizing [{signal.symbol}]: mode={trade_mode} capital={sizing_capital:,.0f} "
+        f"risk={risk_pct:.2%}={risk_amount:,.0f} "
         f"entry={signal.entry} sl={signal.sl} tp={signal.tp} "
         f"risk/sh={risk_per_share:.2f}(+{settings.slippage_factor:.0%}slip={adjusted_rps:.2f}){cap_note} "
         f"reward/sh={reward_per_share:.2f} R:R=1:{rr:.1f} "

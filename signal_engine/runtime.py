@@ -67,6 +67,85 @@ def apply_trade_mode(engine: RiskEngine, trade_mode: str) -> None:
     )
 
 
+_PHASE_SUFFIXES = ("-live", "-analyze")
+
+
+def _channel_strategy_tag(channel_name: str) -> str:
+    """Best-effort strategy tag for a channel name, for the startup log only.
+
+    "intraday-breakingtrade-ri-live" -> "BREAKINGTRADE-RI". Never used to route signals.
+    """
+    name = (channel_name or "").strip().lower()
+    if name.startswith("intraday-"):
+        name = name[len("intraday-"):]
+    for suffix in _PHASE_SUFFIXES:
+        if name.endswith(suffix):
+            name = name[: -len(suffix)]
+            break
+    return name.upper()
+
+
+def log_effective_limits(engine: RiskEngine, trade_mode: str, capital: float) -> list[str]:
+    """Log, once at startup, every limit the engine will ACTUALLY enforce in this mode.
+
+    Logging only: reads the engine's resolved values (after apply_trade_mode), never sets
+    anything. Rupee figures use `capital` (the funds figure read at startup); the engine
+    measures the loss limits against the day-start capital, which is the same number on a
+    fresh day. Channel NAMES only are printed, never ids. ASCII only, one greppable prefix:
+    "EFFECTIVE LIMITS". Returns the lines (for tests).
+    """
+    from signal_engine.validator import _min_sl_pct_for
+
+    mode = (trade_mode or "unknown").upper()
+    cap = capital if capital and capital > 0 else 0.0
+
+    def pct_rs(frac: float) -> str:
+        if cap <= 0:
+            return f"{frac:.2%} (Rs n/a)"
+        return f"{frac:.2%} (Rs {frac * cap:,.0f})"
+
+    def cap_str(value) -> str:
+        return "unlimited" if not value or value <= 0 else str(value)
+
+    max_open = engine._effective_max_open_positions(cap)
+    configured_open = engine.max_open_positions
+    open_note = f" (configured {configured_open}, dynamic)" if configured_open == -1 else ""
+    lines = [
+        f"EFFECTIVE LIMITS [{mode}]: capital={cap:,.0f} "
+        f"risk_per_trade={pct_rs(engine.risk_per_trade)} "
+        f"(global sizing.risk_per_trade={settings.risk_per_trade:.2%}) "
+        f"sizing_mode={engine.sizing_mode} slippage_factor={engine.slippage_factor:.0%} "
+        f"day_start_capital={'on' if engine.use_day_start_capital else 'off'}",
+        f"EFFECTIVE LIMITS [{mode}]: max_open_positions={cap_str(max_open)}{open_note} "
+        f"max_trades_per_day={cap_str(engine.max_trades_per_day)} "
+        f"daily_loss_limit={pct_rs(engine.daily_loss_limit)} (gross) "
+        f"weekly_loss_limit={pct_rs(engine.weekly_loss_limit)} (net) "
+        f"monthly_loss_limit={pct_rs(engine.monthly_loss_limit)} (net)",
+        f"EFFECTIVE LIMITS [{mode}]: mis_margin_pct={settings.mis_margin_pct:.0%} "
+        f"min_capital_for_entry=Rs {settings.min_capital_for_entry:,.0f} "
+        f"global price band={engine.min_entry_price:g}-{engine.max_entry_price:g} "
+        f"global min_sl_pct={settings.min_sl_pct:.2%}",
+    ]
+    enabled = [ch.name for ch in settings.telegram_channels if ch.enabled]
+    lines.append(
+        f"EFFECTIVE LIMITS [{mode}]: enabled channels={', '.join(enabled) if enabled else 'none'}"
+    )
+    seen = set()
+    for name in enabled:
+        tag = _channel_strategy_tag(name)
+        if tag in seen or tag not in settings.strategy_profiles:
+            continue
+        seen.add(tag)
+        lo, hi = engine._price_band_for(tag)
+        lines.append(
+            f"EFFECTIVE LIMITS [{mode}]: strategy {tag} price band={lo:g}-{hi:g} "
+            f"min_sl_pct={_min_sl_pct_for(tag):.2%} (0 = no filter)"
+        )
+    for line in lines:
+        logger.info(line)
+    return lines
+
+
 def _worst_case_live_sl_pct() -> float:
     """Tightest min_sl_pct among strategies REGISTRY marks tradeable=True — the most
     margin-hungry position RiskEngine's dynamic max_open_positions must plan for
