@@ -53,7 +53,7 @@ def test_legacy_keys_load_without_error_and_are_ignored(legacy_settings):
 
 def test_channels_match_the_repo_config(legacy_settings):
     raw = _repo_yaml()["telegram"]["channels"]
-    expected = [(c["name"], c["id"], c.get("enabled", True)) for c in raw]
+    expected = [(c["name"], c.get("id"), c.get("enabled", True)) for c in raw]
     loaded = [(c.name, c.id, c.enabled) for c in legacy_settings.telegram_channels]
     assert len(loaded) == len(expected) > 0
     assert [(n, e) for n, _i, e in loaded] == [(n, e) for n, _i, e in expected]
