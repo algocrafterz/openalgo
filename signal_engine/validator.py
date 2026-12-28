@@ -130,12 +130,21 @@ def _check_reward_risk(signal: Signal):
     if risk <= 0:
         return None
     rr_ratio = round(abs(signal.tp - signal.entry) / risk, 2)
-    if rr_ratio < settings.min_rr:
+    floor = _min_rr_for(signal.strategy)
+    if rr_ratio < floor:
         return ValidationResult(
             status=ValidationStatus.IGNORED,
-            reason=f"R:R {rr_ratio:.2f} below minimum {settings.min_rr}",
+            reason=f"R:R {rr_ratio:.2f} below minimum {floor}",
         )
     return None
+
+
+def _min_rr_for(strategy: str) -> float:
+    """The reward:risk floor for this strategy: strategy_profiles.<TAG>.min_rr when set,
+    else the global risk.min_rr. Same inherit-when-absent convention as _min_sl_pct_for."""
+    profile = settings.strategy_profiles.get((strategy or "").upper(), {})
+    override = profile.get("min_rr")
+    return settings.min_rr if override is None else float(override)
 
 
 def _check_sl_distance(signal: Signal):

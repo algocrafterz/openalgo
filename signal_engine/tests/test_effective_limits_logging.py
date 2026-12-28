@@ -95,6 +95,8 @@ class TestChannelTag:
         [
             ("intraday-breakingtrade-ri-live", "BREAKINGTRADE-RI"),
             ("intraday-breakingtrade-ri-analyze", "BREAKINGTRADE-RI"),
+            ("intraday-breakingtrade-tail-analyze", "BREAKINGTRADE-TAIL"),
+            ("intraday-breakingtrade-tail-live", "BREAKINGTRADE-TAIL"),
             ("smidestn", "SMIDESTN"),
         ],
     )
@@ -115,6 +117,20 @@ class TestCurrentLiveConfig:
         assert live_engine.weekly_loss_limit == 0.04
         assert live_engine.monthly_loss_limit == 0.08
 
-    def test_ri_band_and_stop_floor(self, captured, live_engine):
+    def test_ri_band_and_stop_floor(self, live_engine):
+        # RI's live channel is off (2026-12-29), so the startup block no longer lists it; the
+        # band and floor it would trade with are unchanged.
+        from signal_engine.validator import _min_rr_for, _min_sl_pct_for
+
+        assert live_engine._price_band_for("BREAKINGTRADE-RI") == (150, 5000)
+        assert _min_sl_pct_for("BREAKINGTRADE-RI") == 0.01
+        assert _min_rr_for("BREAKINGTRADE-RI") == 0.75
+
+    def test_only_the_enabled_tail_channel_is_listed(self, captured, live_engine):
         text = "\n".join(log_effective_limits(live_engine, "live", 22_000))
-        assert "strategy BREAKINGTRADE-RI price band=150-5000 min_sl_pct=1.00%" in text
+        assert "enabled channels=intraday-breakingtrade-tail-analyze" in text
+        assert (
+            "strategy BREAKINGTRADE-TAIL price band=250-10000 min_sl_pct=0.25% (0 = no filter) "
+            "min_rr=0.5" in text
+        )
+        assert "BREAKINGTRADE-RI" not in text

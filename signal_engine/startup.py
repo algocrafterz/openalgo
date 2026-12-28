@@ -166,7 +166,8 @@ def log_startup_banner() -> None:
     logger.info(f"Min R:R: {settings.min_rr}")
     logger.info(f"Position poll interval: {settings.poll_interval}s")
     for ch in settings.telegram_channels:
-        logger.info(f"Telegram channel: {ch.name} ({ch.id})")
+        where = "outbox only" if ch.id is None else ch.id
+        logger.info(f"Telegram channel: {ch.name} ({where})")
 
 
 # ---------------------------------------------------------------------------

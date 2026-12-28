@@ -188,6 +188,61 @@ _OPENDRIVE_KEYWORDS = [
     ("Rejection", "rejection"),
 ]
 _TAIL_KEYWORDS = [("Buy Tail", "buy_tail"), ("Sell Tail", "sell_tail")]
+
+#: The vendor's raw tail key with its TPO-letter marker: "buyingTail {B}", "sellingTail {D}" or,
+#: for a tail spanning periods, 'buyingTail {["B","C"]}'. The api_scan cell carries it after the
+#: translated label ("Buy Tail [B]  buyingTail {B}"); the browser cell runs the two together.
+_TAIL_MARKER_RE = re.compile(r"(buying|selling)Tail\s*\{([^}]*)\}")
+#: Fallback when only the label survived: "Buy Tail [B]" / "Sell Tail [B,C]". "Early Buy ..."
+#: developing-tail pills carry no bracketed letters, so they never match.
+_TAIL_LABEL_RE = re.compile(r"(?<!Early )\b(Buy|Sell) Tail \[([^\]]*)\]")
+
+
+def parse_tail_letters(raw) -> list[tuple[str, tuple[str, ...]]]:
+    """Every completed tail in a Tail cell as (side, letters), side "buy" or "sell".
+
+    Letters are the vendor's TPO period markers, upper-case, in cell order: "Buy Tail [A]  Sell
+    Tail [D]" gives [("buy", ("A",)), ("sell", ("D",))]; a two-period tail gives ("B", "C").
+    Developing ("Early ...") tails are not completed tails and are ignored. The raw marker is
+    preferred; the label is read only when no raw marker is present, so a tail is never counted
+    twice. An empty or "-" cell gives [].
+    """
+    if not isinstance(raw, str) or raw.strip() in ("\u2014", "-", ""):
+        return []
+    found = []
+    for side, marker in _TAIL_MARKER_RE.findall(raw):
+        letters = tuple(re.findall(r"[A-Za-z]", marker))
+        if letters:
+            found.append(("buy" if side == "buying" else "sell", tuple(x.upper() for x in letters)))
+    if found:
+        return found
+    for side, inner in _TAIL_LABEL_RE.findall(raw):
+        letters = tuple(x.upper() for x in re.findall(r"[A-Za-z]", inner))
+        if letters:
+            found.append((side.lower(), letters))
+    return found
+
+
+def format_tail_tpo(tails: list) -> str | None:
+    """parse_tail_letters() output as the stored `tail_tpo` text, e.g. "buy:A|sell:D" or
+    "buy:B,C". None when there is no lettered tail."""
+    if not tails:
+        return None
+    return "|".join(f"{side}:{','.join(letters)}" for side, letters in tails)
+
+
+def parse_tail_tpo(text) -> list[tuple[str, tuple[str, ...]]]:
+    """The inverse of format_tail_tpo(): "buy:A|sell:D" -> [("buy", ("A",)), ("sell", ("D",))]."""
+    if not isinstance(text, str) or not text.strip():
+        return []
+    out = []
+    for part in text.split("|"):
+        side, _, letters = part.partition(":")
+        side = side.strip().lower()
+        letters = tuple(x.strip().upper() for x in letters.split(",") if x.strip())
+        if side in ("buy", "sell") and letters:
+            out.append((side, letters))
+    return out
 _SINGLEPRINT_KEYWORDS = [
     ("Failed High", "failed_high"),
     ("Failed Low", "failed_low"),
@@ -339,6 +394,10 @@ def _normalize_market_profile(frame: pd.DataFrame) -> pd.DataFrame:
     )
 
     out["tail"] = frame["Tail"].apply(lambda v: _normalize_cell(v, _TAIL_KEYWORDS))
+    # Which TPO period(s) each completed tail formed in ("buy:B", "buy:A|sell:D"). Kept in the
+    # stored payload for BREAKINGTRADE-TAIL (tail_watch.py) and later backtests; sparse by
+    # nature, so deliberately not in _ALWAYS_POPULATED.
+    out["tail_tpo"] = frame["Tail"].apply(lambda v: format_tail_tpo(parse_tail_letters(v)))
 
     out["single_print"] = frame["SinglePrint"].apply(
         lambda v: _normalize_cell(v, _SINGLEPRINT_KEYWORDS)

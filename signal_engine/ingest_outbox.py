@@ -122,7 +122,9 @@ def _cfg():
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "breakingtrade.db")
 
 #: Entry kinds the poller writes (alerts._SIGNAL_KINDS) and the TP exit kind (tp_watch).
-SIGNAL_KINDS = frozenset({"trade_signal", "trade_signal_watchlist", "trade_signal_ri"})
+SIGNAL_KINDS = frozenset(
+    {"trade_signal", "trade_signal_watchlist", "trade_signal_ri", "trade_signal_tail"}
+)
 OUTBOX_KINDS = SIGNAL_KINDS | {"tp_hit"}
 
 PENDING, CLAIMED, CONSUMED = "pending", "claimed", "consumed"
@@ -595,6 +597,8 @@ def _route_kind(kind: str, strategy: str | None) -> str:
         return "trade_signal_watchlist"
     if name.endswith("-RI"):
         return "trade_signal_ri"
+    if name.endswith("-TAIL"):
+        return "trade_signal_tail"
     return "trade_signal"
 
 

@@ -94,7 +94,7 @@ def log_effective_limits(engine: RiskEngine, trade_mode: str, capital: float) ->
     fresh day. Channel NAMES only are printed, never ids. ASCII only, one greppable prefix:
     "EFFECTIVE LIMITS". Returns the lines (for tests).
     """
-    from signal_engine.validator import _min_sl_pct_for
+    from signal_engine.validator import _min_rr_for, _min_sl_pct_for
 
     mode = (trade_mode or "unknown").upper()
     cap = capital if capital and capital > 0 else 0.0
@@ -139,7 +139,7 @@ def log_effective_limits(engine: RiskEngine, trade_mode: str, capital: float) ->
         lo, hi = engine._price_band_for(tag)
         lines.append(
             f"EFFECTIVE LIMITS [{mode}]: strategy {tag} price band={lo:g}-{hi:g} "
-            f"min_sl_pct={_min_sl_pct_for(tag):.2%} (0 = no filter)"
+            f"min_sl_pct={_min_sl_pct_for(tag):.2%} (0 = no filter) min_rr={_min_rr_for(tag):g}"
         )
     for line in lines:
         logger.info(line)

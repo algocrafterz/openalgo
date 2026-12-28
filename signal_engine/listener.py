@@ -322,6 +322,12 @@ async def _connect(client) -> None:
     await client.start(phone=settings.telegram_phone)
     watching, skipped = _split_by_enabled(settings.telegram_channels)
     for ch in watching:
+        if ch.id is None:
+            logger.info(
+                f"Outbox-only channel (no Telegram id, nothing subscribed): {ch.name} - its "
+                "signals arrive through the database outbox"
+            )
+            continue
         logger.info(f"Watching channel: {ch.name} ({ch.id})")
     for ch in skipped:
         logger.info(
@@ -363,11 +369,22 @@ async def start_listener(
         return
 
     client = _build_client()
-    chat_ids = [ch.id for ch in watching]
+    # An outbox-only channel (no id) has no chat behind it: its gate lives in ingest_outbox,
+    # which checks the entry's name, `enabled` and phase. When every enabled channel is
+    # outbox-only there is no trading subscription at all, but the client still connects, so
+    # ingest recording keeps running and this task does not end (which would put the engine
+    # into degraded mode and block the outbox entries too).
+    chat_ids = [ch.id for ch in watching if ch.id is not None]
     channel_names = _channel_names()
-    client.on(events.NewMessage(chats=chat_ids))(
-        _make_handler(on_message, channel_names)
-    )
+    if chat_ids:
+        client.on(events.NewMessage(chats=chat_ids))(
+            _make_handler(on_message, channel_names)
+        )
+    else:
+        logger.info(
+            "No Telegram signal subscription: every enabled channel is outbox-only "
+            f"({', '.join(ch.name for ch in watching)}). Signals arrive through the outbox."
+        )
     # Registered after the trading handler, with its own error handling. Records a source
     # channel to a database and never touches on_message.
     ingest.register(client)

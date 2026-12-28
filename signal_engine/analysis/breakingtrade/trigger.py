@@ -332,6 +332,143 @@ def plan_trade_range_integrity(
     )
 
 
+# -- BREAKINGTRADE-TAIL (2026-12-29) -----------------------------------------------------------
+#
+# The vendor marks a Buy/Sell Tail with the 30-minute TPO period it formed in. The strategy
+# trades the first B-E tail of the day, entering at market as that TPO closes. TPO high, low and
+# close come from OpenAlgo's 5-minute bars, rolled up over the period's six bars.
+
+#: (start, end) of the TPO periods the strategy trades, IST. A tail on any other letter is ignored.
+TPO_WINDOWS = {
+    "B": (time(9, 45), time(10, 15)),
+    "C": (time(10, 15), time(10, 45)),
+    "D": (time(10, 45), time(11, 15)),
+    "E": (time(11, 15), time(11, 45)),
+}
+#: 5-minute bars in one 30-minute TPO period.
+TPO_BARS = 6
+
+
+@dataclass(frozen=True)
+class TpoOhlc:
+    high: float
+    low: float
+    close: float
+    last_bar_at: datetime
+
+
+def tpo_ohlc(bars: pd.DataFrame, letter: str) -> TpoOhlc | None:
+    """High, low and close of one TPO period from 5-minute bars, or None when incomplete.
+
+    Only bars that START inside [start, end) count, so the bar that opens at the period's end
+    (10:15 for B) is never folded in. All six bars must be present: a missing last bar means the
+    close is not known yet, and the caller must defer rather than trade an unfinished period.
+    """
+    window = TPO_WINDOWS.get((letter or "").upper())
+    if window is None or bars is None or bars.empty or "timestamp" not in bars.columns:
+        return None
+    start, end = window
+    stamps = pd.to_datetime(bars["timestamp"])
+    inside = bars[(stamps.dt.time >= start) & (stamps.dt.time < end)]
+    if len(inside) < TPO_BARS:
+        return None
+    inside = inside.assign(_ts=pd.to_datetime(inside["timestamp"])).sort_values("_ts")
+    return TpoOhlc(
+        high=float(inside["high"].max()),
+        low=float(inside["low"].min()),
+        close=float(inside["close"].iloc[-1]),
+        last_bar_at=inside["_ts"].iloc[-1].to_pydatetime(),
+    )
+
+
+@dataclass
+class TailPlan:
+    """One BREAKINGTRADE-TAIL trade. Carries no IB fields, so alert_trade_signal() records NULL
+    range-integrity columns for it."""
+
+    symbol: str
+    direction: str  # "up" (buy tail, LONG) | "down" (sell tail, SHORT)
+    letter: str
+    entry: float
+    stop: float
+    targets: list
+    risk_per_share: float
+    tpo_high: float
+    tpo_low: float
+    tpo_close: float
+    ltp: float | None = None
+    triggered_at: datetime | None = None
+    notes: list = field(default_factory=list)
+
+    @property
+    def action(self) -> str:
+        return "BUY" if self.direction == "up" else "SELL"
+
+    @property
+    def reward_risk(self) -> float | None:
+        """R:R to the single target, the one the engine trades and exits 100% at."""
+        if not self.risk_per_share or not self.targets:
+            return None
+        return round(abs(self.targets[0] - self.entry) / self.risk_per_share, 2)
+
+
+def plan_trade_tail(
+    symbol: str,
+    side: str,
+    letter: str,
+    ohlc: TpoOhlc,
+    ltp: float | None,
+    now: datetime | None = None,
+    min_sl_pct: float = 0.0,
+) -> tuple:
+    """BREAKINGTRADE-TAIL's plan: (TailPlan, None), or (None, reason) when it must be skipped.
+
+    Entry reference is the TPO close (the close of the period's last 5-minute bar); the order
+    itself goes in at market. LONG (buy tail): stop = TPO low, TP1 = entry + (close - low).
+    SHORT (sell tail): stop = TPO high, TP1 = entry - (high - close). The live price is only a
+    sanity check: a quote already at or beyond the stop or TP1 means the trade has played out.
+    A stop closer than `min_sl_pct` of the entry is skipped (the engine applies the same floor).
+    """
+    up = side == "buy"
+    entry = ohlc.close
+    if up:
+        stop = ohlc.low
+        risk = entry - stop
+        target = entry + risk
+    else:
+        stop = ohlc.high
+        risk = stop - entry
+        target = entry - risk
+    if risk <= 0:
+        return None, f"zero risk: TPO close {entry:g} sits on the TPO {'low' if up else 'high'}"
+    if min_sl_pct and entry > 0 and risk / entry < min_sl_pct - 1e-9:
+        return None, f"stop distance {risk / entry:.4%} below minimum {min_sl_pct:.4%}"
+    if ltp is None or ltp <= 0:
+        return None, "no live quote"
+    if (up and ltp <= stop) or (not up and ltp >= stop):
+        return None, f"price {ltp:g} already past SL {stop:g}"
+    if (up and ltp >= target) or (not up and ltp <= target):
+        return None, f"price {ltp:g} already past TP1 {target:g}"
+    return (
+        TailPlan(
+            symbol=symbol,
+            direction="up" if up else "down",
+            letter=letter,
+            entry=round(entry, 2),
+            stop=round(stop, 2),
+            targets=[round(target, 2)],
+            risk_per_share=round(risk, 2),
+            tpo_high=round(ohlc.high, 2),
+            tpo_low=round(ohlc.low, 2),
+            tpo_close=round(ohlc.close, 2),
+            ltp=ltp,
+            triggered_at=now,
+            notes=[f"{'buy' if up else 'sell'} tail on TPO {letter}"],
+        ),
+        None,
+    )
+
+
 def plan_trade_watchlist(
     symbol: str,
     direction: str,

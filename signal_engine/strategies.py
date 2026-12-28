@@ -75,6 +75,11 @@ BREAKINGTRADE_WATCHLIST = "BREAKINGTRADE-WATCHLIST"
 # BREAKINGTRADE so the two can be compared. It reuses the retired watchlist channel ids.
 BREAKINGTRADE_RI = "BREAKINGTRADE-RI"
 
+# TPO tail version (2026-12-29): the first Buy/Sell Tail the vendor marks on TPO letter B, C, D
+# or E, entered MIS at market just after that TPO closes (analysis/breakingtrade/tail_watch.py,
+# trigger.plan_trade_tail). Stop at the TPO extreme, one target, 100% exit there. Paper first.
+BREAKINGTRADE_TAIL = "BREAKINGTRADE-TAIL"
+
 
 @dataclass(frozen=True)
 class StrategyMeta:
@@ -126,6 +131,11 @@ REGISTRY: dict[str, StrategyMeta] = {
         "BREAKINGTRADE-RI), so the scanner emits nothing for it.",
     ),
     BREAKINGTRADE_RI: StrategyMeta(BREAKINGTRADE_RI, "intraday-breakingtrade-ri", True),
+    BREAKINGTRADE_TAIL: StrategyMeta(
+        BREAKINGTRADE_TAIL, "intraday-breakingtrade-tail", True,
+        "Signals reach the engine only through the database outbox; its channel pair has no "
+        "Telegram id (outbox-only), so the listener subscribes to nothing for it.",
+    ),
     RSI_TP_MR: StrategyMeta(
         RSI_TP_MR, None, False,
         "Swing mean reversion (2-7 day CNC). Has a strategy_profiles entry but no engine "

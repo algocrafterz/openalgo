@@ -67,6 +67,27 @@ def test_normalize_cell_strips_trailing_bracket_tag():
     )
 
 
+@pytest.mark.parametrize(
+    "cell, letters",
+    [
+        ("Buy Tail [B]  buyingTail {B}", "buy:B"),
+        ("Buy Tail [A]  buyingTail {A}  Sell Tail [D]  sellingTail {D}", "buy:A|sell:D"),
+        ('Buy Tail [B,C]  buyingTail {["B","C"]}', "buy:B,C"),
+        ("Buy TailbuyingTail {B}", "buy:B"),  # a browser cell runs label and key together
+        ("Early Buy \u25cf\u25cf\u25cf 09:15  devBuyingTail_Strong", None),
+        ("\u2014", None),
+    ],
+)
+def test_tail_tpo_keeps_the_tpo_letters(cell, letters):
+    """BREAKINGTRADE-TAIL needs the TPO letter of each completed tail (stored as tail_tpo)."""
+    assert extractor.format_tail_tpo(extractor.parse_tail_letters(cell)) == letters
+
+
+def test_market_profile_snapshot_has_a_tail_tpo_column(market_profile_snapshot):
+    assert "tail_tpo" in market_profile_snapshot.frame.columns
+    assert "tail_tpo" not in extractor._ALWAYS_POPULATED
+
+
 def test_normalize_tpo_pos_extension_count():
     code, count = extractor._normalize_tpo_pos("3 TPO ↑ High 3Single TPO above Days High {C}")
     assert code == "tpo_ext_high"

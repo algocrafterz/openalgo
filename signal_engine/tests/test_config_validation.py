@@ -56,15 +56,17 @@ class TestShippedOrbChannels:
 
     2026-12-26 owner decision: BREAKINGTRADE-RI goes live alone. Every other strategy channel,
     ORB paper included, is disabled; the ORB pair stays configured for a later restore.
+    2026-12-29 owner decision: RI live is switched off and BREAKINGTRADE-TAIL paper trades alone
+    on its outbox-only (no Telegram id) analyze channel.
     """
 
     #: The only strategy channel (one with an -analyze/-live suffix) that may be enabled.
-    ENABLED_STRATEGY_CHANNELS = {"intraday-breakingtrade-ri-live"}
+    ENABLED_STRATEGY_CHANNELS = {"intraday-breakingtrade-tail-analyze"}
 
     def _orb_channels(self):
         return [ch for ch in settings.telegram_channels if ch.name.startswith("intraday-orb-")]
 
-    def test_only_breakingtrade_ri_live_is_enabled_among_strategy_channels(self):
+    def test_only_breakingtrade_tail_analyze_is_enabled_among_strategy_channels(self):
         strategy_channels = {
             ch.name: ch.enabled
             for ch in settings.telegram_channels
@@ -80,6 +82,19 @@ class TestShippedOrbChannels:
         assert set(channels) == {"intraday-orb-analyze", "intraday-orb-live"}
         assert not channels["intraday-orb-analyze"].enabled
         assert not channels["intraday-orb-live"].enabled
+
+    def test_the_tail_pair_is_outbox_only_and_the_whole_block_validates(self):
+        tail = {c.name: c for c in settings.telegram_channels if "-tail-" in c.name}
+        assert set(tail) == {
+            "intraday-breakingtrade-tail-analyze", "intraday-breakingtrade-tail-live",
+        }
+        assert all(c.id is None for c in tail.values())
+        assert validate_channels(settings.telegram_channels) == []
+
+    def test_ri_pair_is_kept_and_both_phases_are_disabled(self):
+        ri = {c.name: c for c in settings.telegram_channels if "-ri-" in c.name}
+        assert set(ri) == {"intraday-breakingtrade-ri-analyze", "intraday-breakingtrade-ri-live"}
+        assert not any(c.enabled for c in ri.values())
 
     def test_the_orb_pair_still_validates(self):
         assert validate_channels(tuple(self._orb_channels())) == []

@@ -56,6 +56,8 @@ _WATCHED_STRATEGIES = (
     ("BREAKINGTRADE-WATCHLIST", "trade_signal_watchlist"),
     # 2026-10-28: the range-integrity version, same staged exits as BREAKINGTRADE.
     ("BREAKINGTRADE-RI", "trade_signal_ri"),
+    # 2026-12-29: the TPO tail version - ONE target, 100% out there (see _LEVELS_BY_STRATEGY).
+    ("BREAKINGTRADE-TAIL", "trade_signal_tail"),
 )
 
 # Same R-multiples as main.py's _TP_LEVEL_R_MULTIPLIERS (TP1/TP1.5/TP2 subset - BreakingTrade's
@@ -68,16 +70,28 @@ _LEVEL_MULTIPLIER = {"TP1": 1.0, "TP1.5": 1.5, "TP2": 2.0}
 # docstring for why this doesn't yet vary by day type the way trigger.py's own computation does.
 DEFAULT_SPLIT = (0.50, 0.30, 0.20)
 
+#: Per-strategy (levels, split) overrides of the staged ladder above. A strategy absent here
+#: keeps TP1/TP1.5/TP2 with DEFAULT_SPLIT. BREAKINGTRADE-TAIL has a single target and exits the
+#: whole position at it: no TP1.5/TP2 is ever sent for it.
+_LEVELS_BY_STRATEGY = {
+    "BREAKINGTRADE-TAIL": (("TP1",), (1.0,)),
+}
 
-def _next_level(last_level: str | None) -> str | None:
-    """The level after `last_level` in the sequence, or the first level if None, or None if
-    `last_level` is already the final one."""
+
+def _levels_for(strategy: str) -> tuple:
+    """(levels, split) this strategy's positions are managed with."""
+    return _LEVELS_BY_STRATEGY.get(strategy, (_LEVEL_SEQUENCE, DEFAULT_SPLIT))
+
+
+def _next_level(last_level: str | None, levels: tuple = _LEVEL_SEQUENCE) -> str | None:
+    """The level after `last_level` in `levels`, or the first level if None, or None if
+    `last_level` is already the final one (or not one of `levels`)."""
     if last_level is None:
-        return _LEVEL_SEQUENCE[0]
-    if last_level not in _LEVEL_SEQUENCE:
+        return levels[0]
+    if last_level not in levels:
         return None
-    idx = _LEVEL_SEQUENCE.index(last_level)
-    return _LEVEL_SEQUENCE[idx + 1] if idx + 1 < len(_LEVEL_SEQUENCE) else None
+    idx = levels.index(last_level)
+    return levels[idx + 1] if idx + 1 < len(levels) else None
 
 
 def _expected_price(entry: float, tp1: float, level: str, direction: str) -> float:
@@ -198,10 +212,11 @@ def check(captured_at: datetime) -> int:
     # spends the broker data window shared with the rest of the platform.
     quotes: dict[str, float | None] = {}
     for strategy, kind in _WATCHED_STRATEGIES:
+        levels, split = _levels_for(strategy)
         positions = flip_watch._open_positions(today, strategy=strategy)
         for symbol, pos in positions.items():
             last_level = _last_level_hit(symbol, pos["executed_at"], strategy)
-            level = _next_level(last_level)
+            level = _next_level(last_level, levels)
             if level is None:
                 continue  # already booked out at the final target
 
@@ -216,8 +231,8 @@ def check(captured_at: datetime) -> int:
             if not crossed:
                 continue
 
-            level_index = _LEVEL_SEQUENCE.index(level)
-            exit_qty_pct = _exit_qty_pct_of_remaining(DEFAULT_SPLIT, level_index)
+            level_index = levels.index(level)
+            exit_qty_pct = _exit_qty_pct_of_remaining(split, level_index)
             _send_tp_hit(symbol, pos["direction"], ltp, level, exit_qty_pct, strategy, kind)
             sent += 1
     return sent

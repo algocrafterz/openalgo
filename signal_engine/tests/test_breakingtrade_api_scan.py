@@ -29,6 +29,8 @@ def _rows() -> list:
         ("gapUp", "Gap Up"),
         ("openDriveUpwards", "Open Drive ↑"),
         ("buyingTail {A}", "Buy Tail [A]"),
+        ('buyingTail {["B","C"]}', "Buy Tail [B,C]"),
+        ("sellingTail {D}", "Sell Tail [D]"),
         ("Inside Value Area {M}", "In VA"),
         ("7Single TPO above Days High {D}", "7 TPO ↑ High"),
         ("Above Previous Day High", "Above PDH"),

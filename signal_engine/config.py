@@ -89,8 +89,16 @@ class TelegramChannel:
     """
 
     name: str
-    id: int | str  # numeric chat ID or @username
+    #: Numeric chat ID or @username. None = an OUTBOX-ONLY channel: its signals reach the engine
+    #: only through the database outbox (ingest_outbox.py), which gates on the channel's name,
+    #: `enabled` flag and phase suffix, never on an id. The listener subscribes to nothing for it.
+    id: int | str | None
     enabled: bool = True
+
+    @property
+    def outbox_only(self) -> bool:
+        """True when there is no Telegram chat behind this entry (no `id` in config.yaml)."""
+        return self.id is None
 
 
 VALID_SIGNAL_SOURCES = ("pine", "python")
@@ -267,7 +275,8 @@ class Settings:
     # Strategy profiles (from yaml) — per-strategy TP levels and product defaults
     # Keys: strategy tag (e.g. "ORB", "RSI-TP-MR")
     # Values: dict with "tp_levels" (e.g. {"TP1": 0.5, "TP2": 1.0}), "product" (e.g. "CNC"),
-    # an optional "min_sl_pct" overriding the global stop-distance floor, and optional
+    # an optional "min_sl_pct" overriding the global stop-distance floor, an optional "min_rr"
+    # overriding the global reward:risk floor, and optional
     # "min_entry_price"/"max_entry_price" overriding the global price band (0 = no filter,
     # same convention as the global sizing.min_entry_price/max_entry_price).
     strategy_profiles: dict[str, dict]
@@ -505,8 +514,13 @@ def _channel_enabled(raw: dict) -> bool:
 
 
 def _parse_channel(raw: dict) -> TelegramChannel:
-    """Build a TelegramChannel, keeping the id numeric when it parses as one."""
-    raw_id = raw.get("id", "")
+    """Build a TelegramChannel, keeping the id numeric when it parses as one.
+
+    A missing or empty `id` gives id=None: an outbox-only channel (see TelegramChannel.id).
+    """
+    raw_id = raw.get("id")
+    if raw_id is None or (isinstance(raw_id, str) and not raw_id.strip()):
+        return TelegramChannel(name=raw.get("name", ""), id=None, enabled=_channel_enabled(raw))
     try:
         ch_id = int(raw_id)
     except (ValueError, TypeError):
@@ -555,6 +569,8 @@ def validate_channels(channels) -> list:
         if key in seen_names:
             problems.append(f"Duplicate channel name '{ch.name}' - only the first is ever used")
         seen_names[key] = ch
+        if ch.id is None:
+            continue  # outbox-only: no chat to subscribe to, so no id to collide
         if ch.id in seen_ids:
             problems.append(
                 f"Duplicate channel id {ch.id} ('{seen_names[key].name}' and "
@@ -643,6 +659,10 @@ def _parse_strategy_profiles(yml: dict) -> dict[str, dict]:
         # only added when it is actually present.
         if profile.get("min_sl_pct") is not None:
             entry["min_sl_pct"] = float(profile["min_sl_pct"])
+        # Optional per-strategy reward:risk floor, same "absent means inherit the global
+        # risk.min_rr" convention. Read by validator._min_rr_for().
+        if profile.get("min_rr") is not None:
+            entry["min_rr"] = float(profile["min_rr"])
         # Optional per-strategy price band, same "absent means inherit the global value"
         # convention as min_sl_pct above. A scanner-selected universe (BreakingTrade) has no
         # natural price band of its own the way a fixed-universe strategy's execution-cost

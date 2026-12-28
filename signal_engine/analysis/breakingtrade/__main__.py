@@ -444,6 +444,17 @@ def _fetch_and_report(
         except Exception as exc:
             print(f"  entry watch failed: {type(exc).__name__}: {exc}")
 
+        # BREAKINGTRADE-TAIL: the first B-E TPO tail per stock, entered as its TPO closes.
+        # Runs on every stored poll, not only when a scan has new hits (see tail_watch.py).
+        try:
+            from signal_engine.analysis.breakingtrade import tail_watch
+
+            queued = tail_watch.emit(mp_snapshot.frame, captured_at, _ist_now())
+            if queued:
+                print(f"  tail_watch queued {queued} tail entr{'y' if queued == 1 else 'ies'}")
+        except Exception as exc:
+            print(f"  tail watch failed: {type(exc).__name__}: {exc}")
+
     for result in results:
         if result.matches.empty:
             continue

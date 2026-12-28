@@ -50,6 +50,9 @@ CHANNELS = (
     TelegramChannel(name="intraday-breakingtrade-ri-analyze", id=-3, enabled=True),
     TelegramChannel(name="intraday-breakingtrade-ri-live", id=-4, enabled=False),
     TelegramChannel(name="intraday-breakingtrade-watchlist-analyze", id=-5, enabled=False),
+    # BREAKINGTRADE-TAIL: outbox-only, no Telegram id.
+    TelegramChannel(name="intraday-breakingtrade-tail-analyze", id=None, enabled=True),
+    TelegramChannel(name="intraday-breakingtrade-tail-live", id=None, enabled=False),
 )
 
 
@@ -217,19 +220,50 @@ async def test_both_profiles_are_delivered_to_the_engine_with_their_own_strategy
     assert env.sent == []
 
 
+@pytest.mark.asyncio
+async def test_a_tail_entry_and_its_tp_exit_reach_the_engine_with_no_chat_id(env):
+    """BREAKINGTRADE-TAIL's channel entries have no Telegram id: the drain's gates (name,
+    enabled, phase) still pass, and the entry and its 100% TP1 exit are both handed over."""
+    a = _queue_entry("BREAKINGTRADE-TAIL", "trade_signal_tail", symbol="SBIN")
+    b = _queue_exit("TP1", 100.0, strategy="BREAKINGTRADE-TAIL", kind="trade_signal_tail",
+                    symbol="SBIN")
+    assert _row(a)["engine_channel"] == "intraday-breakingtrade-tail-analyze"
+    assert _row(b)["engine_channel"] == "intraday-breakingtrade-tail-analyze"
+    handle = Recorder()
+    assert await OutboxDrain(handle).drain_once() == 2
+    parsed = [parse(normalize(t)) for t, _ in handle.calls]
+    assert [p.strategy for p in parsed] == ["BREAKINGTRADE-TAIL", "BREAKINGTRADE-TAIL"]
+    assert {_status(a), _status(b)} == {"consumed"}
+    assert env.sent == []
+
+
+@pytest.mark.asyncio
+async def test_a_tail_entry_in_live_phase_is_refused_by_the_disabled_live_entry(env):
+    env.phase = "live"
+    a = _queue_entry("BREAKINGTRADE-TAIL", "trade_signal_tail", symbol="SBIN")
+    handle = Recorder()
+    await OutboxDrain(handle).drain_once()
+    assert handle.calls == [] and _status(a) == "declined"
+
+
 def test_each_message_maps_to_its_own_strategy_profile():
     """BREAKINGTRADE and BREAKINGTRADE-RI each resolve to their own strategy_profiles entry."""
     from signal_engine import strategies
 
-    for strategy in ("BREAKINGTRADE", "BREAKINGTRADE-RI"):
+    for strategy in ("BREAKINGTRADE", "BREAKINGTRADE-RI", "BREAKINGTRADE-TAIL"):
         text = alerts.build_trade_signal_message(_plan(), strategy, "Runaway")
         signal = parse(normalize(f"[PAPER] {text}"))
         assert signal.strategy == strategy
         assert signal.strategy in real_settings.strategy_profiles
     assert strategies.BREAKINGTRADE == "BREAKINGTRADE"
     assert strategies.BREAKINGTRADE_RI == "BREAKINGTRADE-RI"
+    assert strategies.BREAKINGTRADE_TAIL == "BREAKINGTRADE-TAIL"
     assert (
         real_settings.strategy_profiles["BREAKINGTRADE"]
+        is not real_settings.strategy_profiles["BREAKINGTRADE-RI"]
+    )
+    assert (
+        real_settings.strategy_profiles["BREAKINGTRADE-TAIL"]
         is not real_settings.strategy_profiles["BREAKINGTRADE-RI"]
     )
 
@@ -252,6 +286,7 @@ async def test_no_telegram_or_network_call_is_made_for_any_signal_kind(env, monk
         ("BREAKINGTRADE", "trade_signal"),
         ("BREAKINGTRADE-WATCHLIST", "trade_signal_watchlist"),
         ("BREAKINGTRADE-RI", "trade_signal_ri"),
+        ("BREAKINGTRADE-TAIL", "trade_signal_tail"),
     ):
         _queue_entry(strategy, kind, symbol="TCS")
         tp_watch._send_tp_hit("TCS", "LONG", 2296.1, "TP1", 50.0, strategy, kind)

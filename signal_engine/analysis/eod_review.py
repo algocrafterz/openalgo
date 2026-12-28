@@ -223,7 +223,8 @@ def check_breakingtrade_alert_delivery(day: str) -> str:
     try:
         total, delivered = conn.execute(
             "SELECT COUNT(*), COALESCE(SUM(delivered), 0) FROM alerts WHERE date(created_at) = ? "
-            "AND kind IN ('trade_signal', 'trade_signal_watchlist', 'trade_signal_ri', 'tp_hit')",
+            "AND kind IN ('trade_signal', 'trade_signal_watchlist', 'trade_signal_ri', "
+            "'trade_signal_tail', 'tp_hit')",
             (day,),
         ).fetchone()
     except sqlite3.OperationalError:

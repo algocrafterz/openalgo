@@ -158,6 +158,7 @@ _SCAN_REASON = {
     "Neutral Day Resolution Down": "A choppy, directionless day is finally breaking downward late in the session - often carries to tomorrow's open",
     "Live Print in Formation Up": "Price is actively stacking new highs right now, several ticks running - a breakout forming live, not confirmed yet",
     "Live Print in Formation Down": "Price is actively stacking new lows right now, several ticks running - a breakdown forming live, not confirmed yet",
+    "TPO Tail": "The auction rejected one extreme of a 30-minute TPO hard enough to leave a tail - entered as that TPO closed",
 }
 
 
@@ -219,6 +220,9 @@ _CHANNEL_GROUP_BY_KIND = {
     # BREAKINGTRADE-RI (2026-10-28): the range-integrity version, its own channel like the
     # watchlist outcome before it, so its entries and TP-hit exits never mix with BREAKINGTRADE.
     "trade_signal_ri": "ri",
+    # BREAKINGTRADE-TAIL (2026-12-29): TPO tail entries (tail_watch.py) and their TP exits. Its
+    # channel pair is outbox-only (no Telegram id): the outbox drain gates on name and phase.
+    "trade_signal_tail": "tail",
 }
 _DEFAULT_CHANNEL_GROUP = "intraday"
 
@@ -226,13 +230,16 @@ _DEFAULT_CHANNEL_GROUP = "intraday"
 #: strategy channel and trades (alert_trade_signal for entries, tp_watch._send_tp_hit for the
 #: staged TP exits, which it sends on the entry's kind). Every other kind is a notification and
 #: is recorded only, never posted into a strategy channel.
-_SIGNAL_KINDS = frozenset({"trade_signal", "trade_signal_watchlist", "trade_signal_ri"})
+_SIGNAL_KINDS = frozenset(
+    {"trade_signal", "trade_signal_watchlist", "trade_signal_ri", "trade_signal_tail"}
+)
 
 # config.yaml telegram.channels NAME for each (group, phase) pair.
 _CHANNEL_NAME_BY_GROUP = {
     "intraday": "intraday-breakingtrade",
     "watchlist": "intraday-breakingtrade-watchlist",
     "ri": "intraday-breakingtrade-ri",
+    "tail": "intraday-breakingtrade-tail",
 }
 
 # How long a checked OpenAlgo mode is trusted before re-checking. Long enough that a burst of
@@ -318,7 +325,11 @@ def chat_id_for(kind: str) -> str | None:
     phase = _current_phase()
 
     name = f"{_CHANNEL_NAME_BY_GROUP[group]}-{phase}"
-    return next((str(ch.id) for ch in settings.telegram_channels if ch.name == name), None)
+    # An outbox-only channel (id None) has no chat, so there is nothing to post to.
+    return next(
+        (str(ch.id) for ch in settings.telegram_channels if ch.name == name and ch.id is not None),
+        None,
+    )
 
 
 def watchlist_enabled() -> bool:
@@ -339,6 +350,32 @@ def ri_enabled() -> bool:
     watchlist_enabled(): a disabled or missing channel means no plan, row or message.
     """
     return _group_enabled("ri")
+
+
+def tail_enabled() -> bool:
+    """Whether BREAKINGTRADE-TAIL's channel is enabled for the CURRENT OpenAlgo mode.
+
+    tail_watch.emit() builds and queues tail signals only while this is True, the same gate as
+    ri_enabled(). The channel needs no Telegram id: the outbox drain gates on its name.
+    """
+    return _group_enabled("tail")
+
+
+#: Kinds that decide BREAKINGTRADE-TAIL for a stock for the day: a queued entry or a recorded skip.
+TAIL_DECIDED_KINDS = ("trade_signal_tail", "tail_skip")
+
+
+def tail_decided_today(symbol: str, day: str) -> bool:
+    """True once BREAKINGTRADE-TAIL has queued an entry for `symbol` on `day` (YYYY-MM-DD) or
+    recorded a skip for it. One decision per stock per day, kept in the alerts table so it
+    survives a poller restart."""
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM alerts WHERE symbol = ? AND strategy = 'BREAKINGTRADE-TAIL' "
+            "AND kind IN (?, ?) AND date(created_at) = ? LIMIT 1",
+            (symbol, *TAIL_DECIDED_KINDS, day),
+        ).fetchone()
+    return row is not None
 
 
 def _group_enabled(group: str) -> bool:

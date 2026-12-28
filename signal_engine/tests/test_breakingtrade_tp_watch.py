@@ -499,3 +499,47 @@ class TestFetchLtpFeedFirst:
                 ]
             )
         ]
+
+
+class TestTailSingleLevel:
+    """BREAKINGTRADE-TAIL has one target and exits 100% there; RI and the others keep 3 levels."""
+
+    def _open(self, strategy):
+        from signal_engine.analysis.breakingtrade import flip_watch
+
+        _make_trades_db(
+            flip_watch._TRADES_DB,
+            [(strategy, "LONG", "SBIN", 505.0, 490.0, 520.0, "SUCCESS", "2026-09-07 10:16:04")],
+        )
+
+    def test_tail_tp1_exits_the_whole_position(self, monkeypatch):
+        self._open("BREAKINGTRADE-TAIL")
+        monkeypatch.setattr(eod_summary, "fetch_ltp", lambda symbol, exchange="NSE": 520.5)
+        assert tp_watch.check(datetime(2026, 9, 7, 10, 40)) == 1
+        with alerts._connect() as conn:
+            kind, strategy, message, status, channel = conn.execute(
+                "SELECT kind, strategy, message, engine_status, engine_channel FROM alerts"
+            ).fetchone()
+        assert (kind, strategy, status) == ("tp_hit", "BREAKINGTRADE-TAIL", "pending")
+        assert channel == "intraday-breakingtrade-tail-analyze"
+        assert "TPLevel: TP1" in message and "ExitQtyPct: 100.0" in message
+        signal = parser.parse(message)
+        assert signal.strategy == "BREAKINGTRADE-TAIL"
+
+    def test_no_tp1_5_after_the_tail_tp1(self, monkeypatch):
+        self._open("BREAKINGTRADE-TAIL")
+        monkeypatch.setattr(eod_summary, "fetch_ltp", lambda symbol, exchange="NSE": 540.0)
+        assert tp_watch.check(datetime(2026, 9, 7, 10, 40)) == 1
+        assert tp_watch.check(datetime(2026, 9, 7, 10, 41)) == 0
+
+    def test_ri_still_takes_half_at_tp1(self, monkeypatch):
+        self._open("BREAKINGTRADE-RI")
+        monkeypatch.setattr(eod_summary, "fetch_ltp", lambda symbol, exchange="NSE": 520.5)
+        assert tp_watch.check(datetime(2026, 9, 7, 10, 40)) == 1
+        with alerts._connect() as conn:
+            message = conn.execute("SELECT message FROM alerts").fetchone()[0]
+        assert "ExitQtyPct: 50.0" in message
+
+    def test_next_level_respects_a_single_level_ladder(self):
+        assert tp_watch._next_level(None, ("TP1",)) == "TP1"
+        assert tp_watch._next_level("TP1", ("TP1",)) is None

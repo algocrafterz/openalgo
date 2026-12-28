@@ -701,6 +701,9 @@ _CHANNELS = (
     TelegramChannel(name="intraday-breakingtrade-watchlist-live", id=-1004),
     TelegramChannel(name="intraday-breakingtrade-ri-analyze", id=-1005),
     TelegramChannel(name="intraday-breakingtrade-ri-live", id=-1006),
+    # BREAKINGTRADE-TAIL's pair is outbox-only: no Telegram id at all.
+    TelegramChannel(name="intraday-breakingtrade-tail-analyze", id=None),
+    TelegramChannel(name="intraday-breakingtrade-tail-live", id=None, enabled=False),
 )
 
 
@@ -774,6 +777,8 @@ def _rows():
         ("live", "trade_signal_watchlist", "BREAKINGTRADE-WATCHLIST", "-1004", "[LIVE] "),
         ("analyze", "trade_signal_ri", "BREAKINGTRADE-RI", "-1005", "[PAPER] "),
         ("live", "trade_signal_ri", "BREAKINGTRADE-RI", "-1006", "[LIVE] "),
+        ("analyze", "trade_signal_tail", "BREAKINGTRADE-TAIL", None, "[PAPER] "),
+        ("live", "trade_signal_tail", "BREAKINGTRADE-TAIL", None, "[LIVE] "),
     ],
 )
 def test_alert_trade_signal_posts_nothing_and_queues_for_the_engine(
@@ -797,6 +802,7 @@ def test_alert_trade_signal_posts_nothing_and_queues_for_the_engine(
         "trade_signal": "intraday-breakingtrade",
         "trade_signal_watchlist": "intraday-breakingtrade-watchlist",
         "trade_signal_ri": "intraday-breakingtrade-ri",
+        "trade_signal_tail": "intraday-breakingtrade-tail",
     }[kind]
     assert (row_kind, message, delivered, row_strategy, status) == (
         kind, body, 0, strategy, "pending",
@@ -811,6 +817,7 @@ def test_alert_trade_signal_posts_nothing_and_queues_for_the_engine(
         ("trade_signal", "BREAKINGTRADE", "intraday-breakingtrade-analyze"),
         ("trade_signal_watchlist", "BREAKINGTRADE-WATCHLIST", "intraday-breakingtrade-watchlist-analyze"),
         ("trade_signal_ri", "BREAKINGTRADE-RI", "intraday-breakingtrade-ri-analyze"),
+        ("trade_signal_tail", "BREAKINGTRADE-TAIL", "intraday-breakingtrade-tail-analyze"),
     ],
 )
 def test_send_tp_hit_queues_the_exit_for_the_entrys_channel(transport, kind, strategy, channel):
@@ -893,8 +900,18 @@ def test_chat_id_for_is_none_when_the_channel_is_not_configured(transport, monke
     assert alerts.chat_id_for("trade_signal") is None
 
 
-def test_the_signal_kinds_are_exactly_the_three_trade_signals():
-    assert alerts._SIGNAL_KINDS == {"trade_signal", "trade_signal_watchlist", "trade_signal_ri"}
+def test_the_signal_kinds_are_exactly_the_four_trade_signals():
+    assert alerts._SIGNAL_KINDS == {
+        "trade_signal", "trade_signal_watchlist", "trade_signal_ri", "trade_signal_tail",
+    }
+
+
+@pytest.mark.parametrize("phase", ["analyze", "live"])
+def test_an_outbox_only_channel_has_no_chat_to_post_to(transport, phase):
+    transport.phase = phase
+    assert alerts.chat_id_for("trade_signal_tail") is None
+    assert alerts.send("x", "trade_signal_tail") == (False, None)
+    assert transport.posts == []
 
 
 _REFUSED_KINDS = sorted(
@@ -982,6 +999,36 @@ async def test_start_listener_subscribes_to_the_enabled_channels_only(monkeypatc
     await listener.start_listener(AsyncMock())
     assert seen["chats"] == [-11, -33]
     assert seen["disconnected"] is True
+
+
+@pytest.mark.asyncio
+async def test_start_listener_never_subscribes_an_outbox_only_channel(monkeypatch):
+    from telethon import events
+
+    from signal_engine import listener
+
+    seen: dict = {}
+
+    class FakeClient:
+        def on(self, builder):
+            return lambda handler: handler
+
+        async def disconnect(self):
+            pass
+
+    class FakeBuilder:
+        def __init__(self, chats=None, **kwargs):
+            seen["chats"] = list(chats)
+
+    channels = _channel_set() + (TelegramChannel(name="intraday-breakingtrade-tail-analyze", id=None),)
+    monkeypatch.setattr(events, "NewMessage", FakeBuilder)
+    monkeypatch.setattr(listener, "settings", SimpleNamespace(telegram_channels=channels))
+    monkeypatch.setattr(listener, "_build_client", lambda: FakeClient())
+    monkeypatch.setattr(listener, "_retry_until_exhausted", AsyncMock(return_value=(0, 0)))
+    monkeypatch.setattr(listener.ingest, "register", lambda client: None)
+    monkeypatch.setattr(listener.ingest, "close", lambda: None)
+    await listener.start_listener(AsyncMock())
+    assert seen["chats"] == [-11, -33]
 
 
 @pytest.mark.asyncio

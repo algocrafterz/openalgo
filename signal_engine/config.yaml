@@ -51,7 +51,17 @@ telegram:
   # strategy can paper trade while another trades live. In live mode only `-live` channels act.
   # Capital is read once per day and cached: after a deposit or withdrawal, restart the engine
   # so sizing and the loss limits use the new balance.
+  # ── STRATEGY SWITCH TABLE (BREAKINGTRADE-TAIL) ───────────────────────────────────────────
+  #   OFF         intraday-breakingtrade-tail-analyze false, intraday-breakingtrade-tail-live false.
+  #   FULL PAPER  -tail-analyze true, -tail-live false; put OpenAlgo's analyzer toggle in ANALYZE
+  #               mode; restart the signal engine and the BreakingTrade poller.
+  #   FULL LIVE   -tail-live true, -tail-analyze false; OpenAlgo in LIVE mode; restart both.
+  # The tail pair is OUTBOX-ONLY: no `id`, because tail signals never touch Telegram. The poller
+  # writes them to the alerts outbox and the engine's drain gates on the entry's name, `enabled`
+  # and -analyze/-live suffix; the listener subscribes to nothing for an entry without an id.
   # 2026-12-26 state: FULL LIVE for BREAKINGTRADE-RI only; every other channel false.
+  # 2026-12-29 state: FULL PAPER for BREAKINGTRADE-TAIL only (OpenAlgo in ANALYZE); RI live
+  # switched off (intraday-breakingtrade-ri-live false); every other channel false.
   #
   channels:
     - name: "smidestn"           # test channel
@@ -182,7 +192,18 @@ telegram:
 
     - name: "intraday-breakingtrade-ri-live"
       id: -1004467829402
+      enabled: false
+
+    # BREAKINGTRADE-TAIL (2026-12-29): the first Buy/Sell Tail on TPO letter B-E per stock,
+    # entered MIS at market as that TPO closes (analysis/breakingtrade/tail_watch.py).
+    # alerts.tail_enabled() reads this flag: false stops the poller queuing tail signals at all.
+    # OUTBOX-ONLY: deliberately no `id` (see the TAIL switch table above). Same two-gate rule:
+    # the -live entry stays false until promoted.
+    - name: "intraday-breakingtrade-tail-analyze"
       enabled: true
+
+    - name: "intraday-breakingtrade-tail-live"
+      enabled: false
 
   # Channels the engine only RECORDS (signal_engine/ingest.py): every message is stored in
   # data/breakingtrade_channel.db and nothing else happens to it - no signal, no order, no repost.
@@ -268,7 +289,12 @@ sizing:
   # either way (see the note above) - live capital always comes from the broker funds API,
   # and since 2026-09-10 (later same day) every live strategy POOLS into the same shared
   # day-start figure instead of each getting its own copy - see mode_profiles.live's note.
-  sandbox_capital: 100000
+  #
+  # 2026-12-29: 100000 -> 25000 for the BREAKINGTRADE-TAIL paper run, so paper sizing (1% risk
+  # = Rs 250 per trade) matches the small real account it would later run on. Applies to every
+  # ANALYZE strategy; only tail is enabled. Change it only before the open: the day-start capital
+  # is cached per strategy in risk.db for the rest of the day.
+  sandbox_capital: 25000
 
   # [tune] Cache capital at first signal of the day; use same value for all trades.
   # Ensures equal risk per trade regardless of intra-day capital fluctuations from open positions.
@@ -458,6 +484,12 @@ blacklist:
     soft_multiplier: 0.5
 
   BREAKINGTRADE-RI:
+    # Same scanner, same daily-changing universe as BREAKINGTRADE above - same reasoning.
+    hard: []
+    soft: []
+    soft_multiplier: 0.5
+
+  BREAKINGTRADE-TAIL:
     # Same scanner, same daily-changing universe as BREAKINGTRADE above - same reasoning.
     hard: []
     soft: []
@@ -1165,5 +1197,15 @@ strategy_profiles:
     min_sl_pct: 0.01
     min_entry_price: 150
     max_entry_price: 5000
+  BREAKINGTRADE-TAIL:
+    product: MIS
+    # tp_levels absent - tp_watch sends one TP1 exit for 100% of the position (no runner).
+    # 2026-12-29 owner rules: stops under 0.25% and entries outside Rs 250-10000 are declined
+    # (both modes). min_rr 0.5 overrides the global risk.min_rr 0.75 for this strategy only
+    # (validator._min_rr_for); a starting value, to be tuned after the first runs.
+    min_sl_pct: 0.0025
+    min_entry_price: 250
+    max_entry_price: 10000
+    min_rr: 0.5
   # RSI-TP-MR profile removed 2026-10-29: the strategy is not running and has no engine channel.
   # Left in, it was listed as an MIS strategy and the 14:55 squareoff sent cancel/close requests for it.
