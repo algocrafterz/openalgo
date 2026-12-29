@@ -3,7 +3,8 @@
 Lists, at /logs/not-traded, the signals of one day that did NOT become a successful trade,
 in Sandbox and in Live alike (no mode filter; each row carries its trades.db trade_mode): the ones the engine declined before sending an order (status DECLINED) and the orders
 that failed (TIMEOUT, REJECTED, ERROR). Read-only over signal_engine/data/trades.db, opened
-with SQLite's read-only mode. The engine is the only writer of that file. Session-authed,
+with SQLite's read-only mode. The engine writes that file; the breakingtrade poller adds the
+BREAKINGTRADE-TAIL pre-trade skips there too (stage "tail_watch", same DECLINED row). Session-authed,
 UI-only.
 
 Genuine duplicates are grouped (see group_rows); everything else stays one row per signal.
@@ -202,6 +203,63 @@ _RULES: tuple[tuple[str, str | None, str, str], ...] = (
         "Today's entries could not be read, so this entry was skipped",
     ),
     (r"trade_policy", None, CAT_POLICY, "Entry rules did not allow this entry"),
+    # BREAKINGTRADE-TAIL pre-trade skips, written by the breakingtrade poller (tail_watch.py) as
+    # "[tail_watch] TPO <letter> <buy|sell> tail: <reason>".
+    (
+        r"tail_watch",
+        r"TPO ([A-Z]) \w+ tail: late: seen (\d+) min",
+        CAT_LATE,
+        "TPO {0} tail seen {1} minutes after its period closed",
+    ),
+    (
+        r"tail_watch",
+        r"TPO ([A-Z]) \w+ tail: expired",
+        CAT_LATE,
+        "TPO {0} tail could not be checked before the 12:00 entry cutoff",
+    ),
+    (
+        r"tail_watch",
+        r"TPO ([A-Z]) \w+ tail: (?:price|entry) ([\d.]+) outside the band",
+        CAT_POLICY,
+        "TPO {0} tail: price {1} outside the strategy's price band",
+    ),
+    (
+        r"tail_watch",
+        r"TPO ([A-Z]) \w+ tail: multi-letter tail (\[[^\]]*\])",
+        CAT_POLICY,
+        "Tail spans more than one TPO period {1}",
+    ),
+    (
+        r"tail_watch",
+        r"TPO ([A-Z]) \w+ tail: buy and sell tail",
+        CAT_POLICY,
+        "Buy and sell tail on the same TPO period ({0})",
+    ),
+    (
+        r"tail_watch",
+        r"TPO ([A-Z]) \w+ tail: stop distance ([\d.]+%) below minimum ([\d.]+%)",
+        CAT_STOP,
+        "TPO {0} tail: stop too close to the entry ({1}, minimum {2})",
+    ),
+    (
+        r"tail_watch",
+        r"TPO ([A-Z]) \w+ tail: zero risk",
+        CAT_STOP,
+        "TPO {0} tail: the TPO close sits on the stop",
+    ),
+    (
+        r"tail_watch",
+        r"TPO ([A-Z]) \w+ tail: no live quote",
+        CAT_POLICY,
+        "TPO {0} tail: no live price to check the entry against",
+    ),
+    (
+        r"tail_watch",
+        r"TPO ([A-Z]) \w+ tail: price ([\d.]+) already past (SL|TP1)",
+        CAT_LATE,
+        "TPO {0} tail: price {1} had already passed the {2}",
+    ),
+    (r"tail_watch", None, CAT_POLICY, "Tail entry rules did not allow this entry"),
     (
         r"unconfirmed_order",
         None,

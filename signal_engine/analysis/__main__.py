@@ -356,7 +356,8 @@ def report_declined(declined: list, show_all: bool = False) -> None:
         print()
         for r in declined:
             print(f"  {r['_ts']:%Y-%m-%d %H:%M}  {r['symbol']:12} {r['direction']:5} "
-                  f"entry={r['entry']:<10.2f} {r.get('message') or ''}")
+                  f"entry={'-' if r['entry'] is None else format(r['entry'], '.2f'):<10} "
+                  f"{r.get('message') or ''}")
 
 
 def main() -> None:

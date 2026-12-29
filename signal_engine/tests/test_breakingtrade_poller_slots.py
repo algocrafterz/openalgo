@@ -445,3 +445,73 @@ class TestTailProgress:
         assert poller._tail_still_pending(frame, "C", "2026-10-14") is False
         assert poller._tail_still_pending(frame, "D", "2026-10-14") is True
         assert poller._tail_still_pending(None, "C", "2026-10-14") is False
+
+
+class TestTailWatchRepeatedCalls:
+    """Burst polls call tail_watch.emit every minute with mostly the same table."""
+
+    @pytest.fixture
+    def market(self, monkeypatch, tmp_path):
+        import signal_engine.config as se_config
+        from signal_engine.analysis.breakingtrade import eod_summary, store
+        from signal_engine.config import TelegramChannel
+        from signal_engine.config import settings as real_settings
+
+        monkeypatch.setattr(store, "_DB_PATH", str(tmp_path / "breakingtrade.db"))
+        monkeypatch.setattr(alerts, "send", lambda *a, **k: (_ for _ in ()).throw(AssertionError))
+        monkeypatch.setattr(alerts, "_current_phase", lambda: "analyze")
+        monkeypatch.setattr(
+            se_config,
+            "settings",
+            SimpleNamespace(
+                telegram_channels=(
+                    TelegramChannel(
+                        name="intraday-breakingtrade-tail-analyze", id=None, enabled=True
+                    ),
+                ),
+                strategy_profiles={
+                    "BREAKINGTRADE-TAIL": dict(real_settings.strategy_profiles["BREAKINGTRADE-TAIL"])
+                },
+            ),
+        )
+        feed = {"bars": {}, "calls": 0}
+
+        def fetch_bars(symbol, day, exchange="NSE"):
+            feed["calls"] += 1
+            if symbol not in feed["bars"]:
+                raise RuntimeError("Connection refused")
+            return feed["bars"][symbol]
+
+        monkeypatch.setattr("signal_engine.analysis.breakingtrade.validate.fetch_bars", fetch_bars)
+        monkeypatch.setattr(eod_summary, "fetch_ltp", lambda s, exchange="NSE": 506.0)
+        monkeypatch.setattr(
+            "signal_engine.analysis.breakingtrade.tail_watch.record_not_traded",
+            lambda *a, **k: False,
+        )
+        return feed
+
+    def test_bars_down_then_up_queues_once_inside_the_burst(self, market):
+        from signal_engine.analysis.breakingtrade import tail_watch, trigger
+        from signal_engine.timeutils import IST
+
+        day = datetime.now(IST).replace(tzinfo=None, hour=0, minute=0, second=0, microsecond=0)
+        start = datetime.combine(day.date(), trigger.TPO_WINDOWS["B"][0])
+        rows = [(500, 490, 495), (505, 494, 500), (510, 498, 506), (508, 500, 504),
+                (507, 501, 503), (506, 502, 505)]
+        bars = pd.DataFrame(
+            [{"timestamp": pd.Timestamp(start + timedelta(minutes=5 * i)), "open": c,
+              "high": h, "low": lo, "close": c, "volume": 1000}
+             for i, (h, lo, c) in enumerate(rows)]
+        )
+        frame = pd.DataFrame({"symbol": ["TCS"], "price": [505.0], "tail_tpo": ["buy:B"]})
+        queued = []
+        for minute in (16, 17, 18, 19, 20, 21):
+            now = day.replace(hour=10, minute=minute, second=10)
+            if minute == 18:
+                market["bars"]["TCS"] = bars  # OpenAlgo history comes back at 10:18
+            queued.append(tail_watch.emit(frame, day.replace(hour=10, minute=16), now))
+        assert queued == [0, 0, 1, 0, 0, 0]
+        assert market["calls"] == 3  # 10:16, 10:17 deferred; 10:18 decided; then no more
+        today = day.strftime("%Y-%m-%d")
+        assert alerts.tail_decided_today("TCS", today)
+        assert poller._tail_still_pending(frame, "B", today) is False

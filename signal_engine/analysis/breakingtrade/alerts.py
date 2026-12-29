@@ -378,6 +378,36 @@ def tail_decided_today(symbol: str, day: str) -> bool:
     return row is not None
 
 
+#: A closed tail that could not be decided yet (vendor stamp or 5-minute bars not past the TPO
+#: close). Not a decision: it consumes nothing. Kept so a deferral that never got decided before
+#: the entry cutoff can still be shown as not traded, also after a poller restart.
+TAIL_DEFERRED_KIND = "tail_deferred"
+
+
+def tail_deferral_today(symbol: str, day: str) -> str | None:
+    """The message of `symbol`'s BREAKINGTRADE-TAIL deferral row on `day`, or None."""
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT message FROM alerts WHERE symbol = ? AND strategy = 'BREAKINGTRADE-TAIL' "
+            "AND kind = ? AND date(created_at) = ? ORDER BY rowid LIMIT 1",
+            (symbol, TAIL_DEFERRED_KIND, day),
+        ).fetchone()
+    return row[0] if row else None
+
+
+def tail_deferred_undecided(day: str) -> list:
+    """[(symbol, message)] of `day`'s BREAKINGTRADE-TAIL deferrals that were never decided."""
+    with _connect() as conn:
+        return conn.execute(
+            "SELECT d.symbol, min(d.message) FROM alerts d "
+            "WHERE d.strategy = 'BREAKINGTRADE-TAIL' AND d.kind = ? AND date(d.created_at) = ? "
+            "AND NOT EXISTS (SELECT 1 FROM alerts x WHERE x.symbol = d.symbol "
+            "AND x.strategy = 'BREAKINGTRADE-TAIL' AND x.kind IN (?, ?) "
+            "AND date(x.created_at) = ?) GROUP BY d.symbol ORDER BY d.symbol",
+            (TAIL_DEFERRED_KIND, day, *TAIL_DECIDED_KINDS, day),
+        ).fetchall()
+
+
 def _group_enabled(group: str) -> bool:
     from signal_engine.config import settings
 

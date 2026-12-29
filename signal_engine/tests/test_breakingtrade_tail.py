@@ -122,6 +122,11 @@ def _rows():
         ).fetchall()
 
 
+def _decisions():
+    """_rows() without the 'tail_deferred' notes: a deferral consumes nothing."""
+    return [r for r in _rows() if r[0] != alerts.TAIL_DEFERRED_KIND]
+
+
 # --------------------------------------------------------------------------------------------
 
 
@@ -220,7 +225,8 @@ class TestEligibility:
         market["bars"]["TCS"] = _bars("B", B_ROWS)
         frame = _frame([("TCS", 500.0, "Buy Tail [B]  buyingTail {B}")])
         assert tail_watch.emit(frame, at(10, 14), at(10, 15, 30)) == 0
-        assert _rows() == []
+        assert _decisions() == []
+        assert [r[0] for r in _rows()] == ["tail_deferred"]
 
 
 class TestTpoOhlc:
@@ -340,11 +346,11 @@ class TestLateWindow:
         # Regular poll: vendor stamp still 3 min before the TPO close -> deferred, not consumed.
         stale = at(*close) - timedelta(minutes=3)
         assert tail_watch.emit(frame, stale, at(*first_poll)) == 0
-        assert _rows() == []
+        assert _decisions() == []
         # Retry mark (+5 min): vendor stamp now past the close, still inside TAIL_MAX_DELAY_MIN.
         fresh = at(*close) + timedelta(minutes=1)
         assert tail_watch.emit(frame, fresh, at(*retry_poll)) == 1
-        assert _rows()[0][0] == "trade_signal_tail" and _rows()[0][4] == f"TPO Tail"
+        assert _decisions()[0][0] == "trade_signal_tail" and _decisions()[0][4] == "TPO Tail"
 
     def test_a_tail_first_visible_at_the_retry_mark_is_accepted(self, market):
         assert self._emit(market, "C", at(10, 50), captured=at(10, 46)) == 1
@@ -369,7 +375,7 @@ class TestLateWindow:
         market["bars"]["TCS"] = _bars("B", B_ROWS[:5])
         frame = _frame([("TCS", 505.0, "Buy Tail [B]  buyingTail {B}")])
         assert tail_watch.emit(frame, at(10, 16), at(10, 16)) == 0
-        assert _rows() == []
+        assert _decisions() == []
         market["bars"]["TCS"] = _bars("B", B_ROWS)
         assert tail_watch.emit(frame, at(10, 20), at(10, 20)) == 1
 

@@ -25,12 +25,19 @@ a queued 'trade_signal_tail' row or a 'tail_skip' row for the symbol today. It s
 restart. A tail that is not yet closed, or whose bars are not complete yet, is deferred and
 consumes nothing.
 
+NOT TRADED PAGE. Every skip is also written to signal_engine/data/trades.db as a DECLINED row
+(db.save_declined, stage "tail_watch", strategy BREAKINGTRADE-TAIL, once per stock and day), the
+same row the engine writes for its own refusals, so /logs/not-traded lists it. A closed tail that
+is deferred (vendor stamp or bars not past the close) leaves one 'tail_deferred' alerts row; if it
+is still undecided at the 12:00 cutoff it is skipped as expired. Neither changes what is traded.
+
 NO TELEGRAM. The signal is an outbox row (alerts.record) that the engine's drain trades after
 checking the intraday-breakingtrade-tail-<phase> channel entry, which has no Telegram id.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 
@@ -108,8 +115,20 @@ def _in_band(price, profile: dict) -> bool:
     return (lo <= 0 or price >= lo) and (hi <= 0 or price <= hi)
 
 
-def _skip(symbol: str, pick: TailPick, reason: str) -> None:
-    """Record the day's decision for a stock that is not traded. Recorded only, never sent."""
+def _skip(
+    symbol: str,
+    pick: TailPick,
+    reason: str,
+    now: datetime | None = None,
+    entry=None,
+    sl=None,
+    tp=None,
+) -> None:
+    """Record the day's decision for a stock that is not traded. Recorded only, never sent.
+
+    Also written to trades.db as a DECLINED row (record_not_traded), which is what the Not
+    Traded page (/logs/not-traded) lists for every strategy.
+    """
     text = f"{STRATEGY} SKIP {symbol} {pick.side} tail TPO {pick.letter}: {reason}"
     print(f"  tail: {text}")
     alerts.record(
@@ -121,6 +140,151 @@ def _skip(symbol: str, pick: TailPick, reason: str) -> None:
         strategy=STRATEGY,
         deliver=False,
     )
+    record_not_traded(symbol, pick.side, pick.letter, reason, now, entry, sl, tp, raw=text)
+
+
+#: Stage written on the trades.db DECLINED row of a poller-side skip ("[tail_watch] ...").
+NOT_TRADED_STAGE = "tail_watch"
+
+
+def _price(value) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number == number else None  # NaN -> None
+
+
+def _trade_mode() -> str:
+    """"analyze" or "live" for the DECLINED row: the same phase the tail channel is chosen by."""
+    try:
+        return alerts._current_phase()
+    except Exception:  # noqa: BLE001 - bookkeeping only; db.save_declined stamps its default
+        return ""
+
+
+def record_not_traded(
+    symbol: str,
+    side: str,
+    letter: str,
+    reason: str,
+    when: datetime | None = None,
+    entry=None,
+    sl=None,
+    tp=None,
+    raw: str = "",
+    trade_mode: str | None = None,
+) -> bool:
+    """Write one not-traded BREAKINGTRADE-TAIL decision to trades.db as a DECLINED row.
+
+    The same row db.save_declined() writes for every engine refusal, with the message
+    "[tail_watch] TPO <letter> <side> tail: <reason>", so the Not Traded page lists it next to
+    the other strategies. Written once per symbol and day (the strategy decides a stock once a
+    day), so a repeated poll or a re-run backfill adds nothing. Returns True when a row was
+    written. Never raises: it is bookkeeping and must not stop the poll.
+    """
+    try:
+        from signal_engine import db
+        from signal_engine.models import Direction, Signal
+        from signal_engine.timeutils import IST
+
+        when = when or datetime.now(IST).replace(tzinfo=None)
+        if db.has_declined(STRATEGY, symbol, when.strftime("%Y-%m-%d"), NOT_TRADED_STAGE):
+            return False
+        # model_construct: a skip may have no plan, so the stop and target can be unknown
+        # (NULL, shown as "-"); Signal itself requires numbers there.
+        signal = Signal.model_construct(
+            strategy=STRATEGY,
+            direction=Direction.LONG if side == "buy" else Direction.SHORT,
+            symbol=symbol,
+            entry=_price(entry),
+            sl=_price(sl),
+            tp=_price(tp),
+            exchange="NSE",
+            product="MIS",
+            time=when.strftime("%H:%M"),
+            sig_id=None,
+            context={"source": "tail_watch", "tpo": letter, "tail_side": side},
+            raw_message=raw,
+            received_at=when,
+        )
+        db.save_declined(
+            signal,
+            NOT_TRADED_STAGE,
+            f"TPO {letter} {side} tail: {reason}",
+            trade_mode=trade_mode or _trade_mode(),
+        )
+        return True
+    except Exception as exc:  # noqa: BLE001
+        print(f"  tail: not-traded row for {symbol} not written: {type(exc).__name__}: {exc}")
+        return False
+
+
+def _defer(symbol: str, pick: TailPick, why: str, day: str) -> None:
+    """Note a closed tail that cannot be decided on this poll. Consumes nothing.
+
+    One tail_deferred alerts row per stock and day (never sent), so a deferral that is still
+    undecided at the entry cutoff can be recorded as not traded (expire_deferred), also after a
+    poller restart.
+    """
+    print(f"  tail: {symbol} TPO {pick.letter} deferred, {why}")
+    try:
+        if alerts.tail_deferral_today(symbol, day) is not None:
+            return
+        alerts.record(
+            alerts.TAIL_DEFERRED_KIND,
+            f"{STRATEGY} DEFER {symbol} {pick.side} tail TPO {pick.letter}: {why[:160]}",
+            symbol=symbol,
+            direction="up" if pick.side == "buy" else "down",
+            scan=f"{SCAN_NAME} {pick.letter}",
+            strategy=STRATEGY,
+            deliver=False,
+        )
+    except Exception as exc:  # noqa: BLE001 - bookkeeping only
+        print(f"  tail: deferral of {symbol} not recorded: {type(exc).__name__}: {exc}")
+
+
+_DEFER_TEXT = re.compile(r"DEFER \S+ (buy|sell) tail TPO ([A-Z]): (.*)$", re.S)
+
+
+def _deferred_why(symbol: str, day: str) -> str | None:
+    try:
+        message = alerts.tail_deferral_today(symbol, day)
+    except Exception:  # noqa: BLE001
+        return None
+    found = _DEFER_TEXT.search(message or "")
+    return found.group(3).strip() if found else None
+
+
+def expire_deferred(now: datetime, prices: dict | None = None) -> int:
+    """Skip every tail deferred today that was never decided, once the entry cutoff has passed.
+
+    Changes no trading: no entry is queued at or after ENTRY_CUTOFF anyway. It only turns a
+    silent expiry into a tail_skip row and a Not Traded row. Returns how many were recorded.
+    """
+    day = now.strftime("%Y-%m-%d")
+    done = 0
+    for symbol, message in alerts.tail_deferred_undecided(day):
+        found = _DEFER_TEXT.search(message or "")
+        if not found:
+            continue
+        side, letter, why = found.group(1), found.group(2), found.group(3).strip()
+        pick = TailPick(side, letter, (letter,))
+        reason = (
+            f"expired: deferred ({why}) and not decided before the "
+            f"{ENTRY_CUTOFF:%H:%M} entry cutoff"
+        )
+        _skip(symbol, pick, reason, now, entry=(prices or {}).get(symbol))
+        done += 1
+    return done
+
+
+def _frame_prices(frame) -> dict:
+    """{symbol: price} from a market-profile frame, or {}."""
+    try:
+        return {str(s): _price(p) for s, p in zip(frame["symbol"], frame["price"], strict=False)}
+    except Exception:  # noqa: BLE001 - no frame or no price column
+        return {}
 
 
 def emit(frame, captured_at: datetime, now: datetime) -> int:
@@ -129,9 +293,15 @@ def emit(frame, captured_at: datetime, now: datetime) -> int:
     `frame` is the market-profile snapshot (needs symbol, price, tail_tpo), `captured_at` the
     vendor's timestamp for it, `now` the IST wall clock. Returns how many entries were queued.
     """
+    if now.time() >= ENTRY_CUTOFF:
+        # No entry any more. A tail deferred earlier and never decided is recorded as expired
+        # (not traded); nothing else happens after the cutoff.
+        if alerts.tail_enabled():
+            expire_deferred(now, _frame_prices(frame))
+        return 0
     if frame is None or "tail_tpo" not in getattr(frame, "columns", []):
         return 0
-    if not FIRST_DECISION <= now.time() < ENTRY_CUTOFF:
+    if not FIRST_DECISION <= now.time():
         return 0
     if not alerts.tail_enabled():
         return 0
@@ -147,30 +317,40 @@ def emit(frame, captured_at: datetime, now: datetime) -> int:
         if pick is None:
             continue
         end = tpo_end(pick.letter, now)
-        if now < end or captured_at < end:
+        if now < end:
             continue  # still forming: not consumed, looked at again after the close
         symbol = str(symbol)
         if alerts.tail_decided_today(symbol, day):
             continue
+        if captured_at < end:
+            # Closed by the wall clock, but the vendor's data predates the close: not consumed,
+            # looked at again on the next poll.
+            _defer(symbol, pick, "vendor data not yet past the TPO close", day)
+            continue
+        quote = _price(price)
         if pick.skip_reason:
-            _skip(symbol, pick, pick.skip_reason)
+            _skip(symbol, pick, pick.skip_reason, now, entry=quote)
             continue
         if now - end > timedelta(minutes=TAIL_MAX_DELAY_MIN):
             late = (now - end).total_seconds() / 60
-            _skip(symbol, pick, f"late: seen {late:.0f} min after the TPO close")
+            why = _deferred_why(symbol, day)
+            reason = f"late: seen {late:.0f} min after the TPO close"
+            if why:
+                reason += f" (deferred earlier: {why})"
+            _skip(symbol, pick, reason, now, entry=quote)
             continue
-        if price is not None and price == price and not _in_band(float(price), profile):
-            _skip(symbol, pick, f"price {float(price):g} outside the band")
+        if quote is not None and not _in_band(quote, profile):
+            _skip(symbol, pick, f"price {quote:g} outside the band", now, entry=quote)
             continue
 
         try:
             bars = validate.fetch_bars(symbol, now)
         except Exception as exc:  # noqa: BLE001 - no bars yet: defer, do not consume
-            print(f"  tail: {symbol} TPO {pick.letter} deferred, bars unavailable: {exc}")
+            _defer(symbol, pick, f"bars unavailable: {exc}", day)
             continue
         ohlc = trigger.tpo_ohlc(bars, pick.letter)
         if ohlc is None:
-            print(f"  tail: {symbol} TPO {pick.letter} deferred, TPO bars not complete yet")
+            _defer(symbol, pick, "TPO bars not complete yet", day)
             continue
 
         ltp = eod_summary.fetch_ltp(symbol)
@@ -178,10 +358,15 @@ def emit(frame, captured_at: datetime, now: datetime) -> int:
             symbol, pick.side, pick.letter, ohlc, ltp, now, profile["min_sl_pct"]
         )
         if plan is None:
-            _skip(symbol, pick, reason)
+            stop = ohlc.low if pick.side == "buy" else ohlc.high
+            target = ohlc.close + (ohlc.close - stop)
+            _skip(symbol, pick, reason, now, entry=ohlc.close, sl=stop, tp=target)
             continue
         if not _in_band(plan.entry, profile):
-            _skip(symbol, pick, f"entry {plan.entry:g} outside the band")
+            _skip(
+                symbol, pick, f"entry {plan.entry:g} outside the band", now,
+                entry=plan.entry, sl=plan.stop, tp=plan.targets[0],
+            )
             continue
         if alerts.alert_trade_signal(plan, strategy=STRATEGY, scan_name=SCAN_NAME, kind=KIND):
             sent += 1
@@ -191,3 +376,39 @@ def emit(frame, captured_at: datetime, now: datetime) -> int:
                 f"TP {plan.targets[0]} ltp {ltp}"
             )
     return sent
+
+
+_SKIP_TEXT = re.compile(r"SKIP (\S+) (buy|sell) tail TPO ([A-Z]): (.*)$", re.S)
+_SKIP_PRICE = re.compile(r"^(?:price|entry) ([\d.]+) outside the band")
+
+
+def backfill_not_traded(day: str, trade_mode: str, write: bool = False) -> list:
+    """Copy `day`'s tail_skip alerts rows into trades.db as Not Traded rows (one-off backfill).
+
+    For skips recorded before record_not_traded existed. Dry run unless `write`; idempotent
+    either way (record_not_traded writes a stock once per day). `trade_mode` ("analyze" or
+    "live") is stamped on every row, because the alerts row does not store it. Returns
+    [(created_at, symbol, side, letter, reason, written)].
+    """
+    with alerts._connect() as conn:
+        rows = conn.execute(
+            "SELECT created_at, message FROM alerts WHERE strategy = ? AND kind = ? "
+            "AND date(created_at) = ? ORDER BY rowid",
+            (STRATEGY, SKIP_KIND, day),
+        ).fetchall()
+    out = []
+    for created_at, message in rows:
+        found = _SKIP_TEXT.search(message or "")
+        if not found:
+            continue
+        symbol, side, letter, reason = (g.strip() for g in found.groups())
+        price = _SKIP_PRICE.search(reason)
+        written = False
+        if write:
+            written = record_not_traded(
+                symbol, side, letter, reason, datetime.fromisoformat(created_at),
+                entry=float(price.group(1)) if price else None, raw=message,
+                trade_mode=trade_mode,
+            )
+        out.append((created_at, symbol, side, letter, reason, written))
+    return out

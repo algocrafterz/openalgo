@@ -223,7 +223,9 @@ def set_trade_mode(mode: str) -> None:
     _TRADE_MODE = (mode or UNKNOWN_TRADE_MODE).strip().lower() or UNKNOWN_TRADE_MODE
 
 
-def save_declined(signal: Signal, stage: str, reason: str) -> None:
+def save_declined(
+    signal: Signal, stage: str, reason: str, trade_mode: str | None = None
+) -> None:
     """Persist a signal the engine declined before any order was sent.
 
     Every early return in main._handle_entry -- blacklist, T2T, exposure limits, price filter,
@@ -235,10 +237,15 @@ def save_declined(signal: Signal, stage: str, reason: str) -> None:
     Writes the signal's prices, context and sig_id, so the outcome can be scored after the
     fact against the same chart data as a taken trade. Never raises: this is bookkeeping and
     must not be able to break signal handling.
+
+    trade_mode: the mode to stamp on the row instead of this process's set_trade_mode() value.
+    Only for a writer outside the engine process that knows the mode itself (the
+    BREAKINGTRADE-TAIL poller's pre-trade skips, analysis/breakingtrade/tail_watch.py).
     """
     try:
         conn = _get_connection()
         now = datetime.now(IST).replace(tzinfo=None).isoformat()  # naive IST - see models.py TradeResult.timestamp
+        mode = (trade_mode or "").strip().lower() or _TRADE_MODE
         conn.execute(
             _INSERT,
             (
@@ -259,12 +266,29 @@ def save_declined(signal: Signal, stage: str, reason: str) -> None:
                 json.dumps(signal.context or {}),
                 None,
                 signal.sig_id,
-                _TRADE_MODE,
+                mode,
             ),
         )
         conn.commit()
     except Exception as e:
         logger.error(f"Failed to save declined signal for {signal.symbol}: {e}")
+
+
+def has_declined(strategy: str, symbol: str, day: str, stage: str) -> bool:
+    """True when a DECLINED row of `strategy` for `symbol`, received on `day` (YYYY-MM-DD),
+    with message stage `[stage]` already exists. Lets a writer that may see the same decision
+    on several polls (or a re-run backfill) write it once. Raises on a database error."""
+    prefix = f"[{stage}]"
+    row = (
+        _get_connection()
+        .execute(
+            "SELECT 1 FROM trades WHERE status = ? AND strategy = ? AND symbol = ? "
+            "AND substr(received_at, 1, 10) = ? AND substr(message, 1, ?) = ? LIMIT 1",
+            (DECLINED_STATUS, strategy, symbol, day, len(prefix), prefix),
+        )
+        .fetchone()
+    )
+    return row is not None
 
 
 def save(signal: Signal, order: Order, result: TradeResult) -> int | None:
