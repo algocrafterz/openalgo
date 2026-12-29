@@ -120,7 +120,7 @@ def _exit_qty_pct_of_remaining(split: tuple, level_index: int) -> float:
 
 def _last_level_hit(symbol: str, since: str, strategy: str) -> str | None:
     """Highest TP level already fired for this position's current entry - read from our own
-    delivery record (alerts table), not trades.db, since trades.db has no dedicated tp_level
+    delivery record (outbox table), not trades.db, since trades.db has no dedicated tp_level
     column to query against.
 
     Filtered by `strategy` too, not just `symbol`: BREAKINGTRADE and BREAKINGTRADE-WATCHLIST
@@ -145,7 +145,7 @@ def _last_level_hit(symbol: str, since: str, strategy: str) -> str | None:
     with alerts._connect() as conn:
         marks = ",".join("?" for _ in ingest_outbox.LEVEL_SENT_STATUSES)
         rows = conn.execute(
-            f"SELECT scan FROM alerts WHERE kind = 'tp_hit' AND symbol = ? AND strategy = ? "
+            f"SELECT scan FROM outbox WHERE kind = 'tp_hit' AND symbol = ? AND strategy = ? "
             f"AND {alerts.SINCE_CLAUSE} AND (delivered = 1 OR engine_status IN ({marks}))",
             (symbol, strategy, since, *ingest_outbox.LEVEL_SENT_STATUSES),
         ).fetchall()

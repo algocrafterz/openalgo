@@ -3,7 +3,7 @@
 WHAT THIS ANSWERS, DAILY
 
     Was OpenAlgo actually in ANALYZE mode?   - if not, the week traded real money
-    What did the scanner signal?             - from the alerts table
+    What did the scanner signal?             - from the outbox table
     What did signal_engine do with it?       - from trades.db
     How did those trades end?                - fill prices and status
 
@@ -81,7 +81,7 @@ def signals_on(day: date) -> pd.DataFrame:
     """What the scanner emitted - its claims, not its results."""
     with sqlite3.connect(store._DB_PATH) as conn:
         return pd.read_sql_query(
-            "SELECT created_at, symbol, direction, scan, delivered FROM alerts "
+            "SELECT created_at, symbol, direction, scan, delivered FROM outbox "
             "WHERE kind = 'trade_signal' AND created_at LIKE ? ORDER BY created_at",
             conn,
             params=(f"{day:%Y-%m-%d}%",),

@@ -30,7 +30,7 @@ def store(tmp_path, monkeypatch):
 
     monkeypatch.setattr(_store, "_DB_PATH", str(tmp_path / "bt.db"))
     with alerts._connect() as conn:
-        conn.execute("""CREATE TABLE IF NOT EXISTS alerts (
+        conn.execute("""CREATE TABLE IF NOT EXISTS outbox (
             created_at TEXT, kind TEXT, symbol TEXT, direction TEXT, scan TEXT,
             message TEXT, delivered INTEGER, message_id INTEGER, strategy TEXT)""")
     return alerts
@@ -39,7 +39,7 @@ def store(tmp_path, monkeypatch):
 def _record(alerts, created_at, level, delivered=1, symbol="AXISBANK", strategy="BREAKINGTRADE"):
     with alerts._connect() as conn:
         conn.execute(
-            "INSERT INTO alerts (created_at, kind, symbol, direction, scan, message, delivered, "
+            "INSERT INTO outbox (created_at, kind, symbol, direction, scan, message, delivered, "
             "strategy) VALUES (?, 'tp_hit', ?, 'LONG', ?, '', ?, ?)",
             (created_at, symbol, level, delivered, strategy),
         )

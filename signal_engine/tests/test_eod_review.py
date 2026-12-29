@@ -134,11 +134,11 @@ class TestBreakingtradeAlertDelivery:
     def _seed(self, rows):
         conn = sqlite3.connect(store._DB_PATH)
         conn.executescript(
-            "CREATE TABLE alerts (created_at TEXT, kind TEXT, symbol TEXT, direction TEXT, "
+            "CREATE TABLE outbox (created_at TEXT, kind TEXT, symbol TEXT, direction TEXT, "
             "scan TEXT, message TEXT, delivered INTEGER)"
         )
         conn.executemany(
-            "INSERT INTO alerts (created_at, kind, symbol, direction, scan, message, delivered) "
+            "INSERT INTO outbox (created_at, kind, symbol, direction, scan, message, delivered) "
             "VALUES (?, 'trade_signal', 'X', 'LONG', 'scan', 'msg', ?)",
             rows,
         )
@@ -160,7 +160,7 @@ class TestBreakingtradeAlertDelivery:
         self._seed([("2026-09-18 10:00:00", 1)])
         conn = sqlite3.connect(store._DB_PATH)
         conn.execute(
-            "INSERT INTO alerts (created_at, kind, symbol, direction, scan, message, delivered) "
+            "INSERT INTO outbox (created_at, kind, symbol, direction, scan, message, delivered) "
             "VALUES ('2026-09-18 11:00:00', 'critical', 'X', 'LONG', 'scan', 'msg', 0)"
         )
         conn.commit()

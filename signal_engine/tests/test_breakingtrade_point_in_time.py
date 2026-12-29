@@ -189,7 +189,7 @@ def db(tmp_path, monkeypatch):
 def _stored(db_path, kind):
     with sqlite3.connect(db_path) as conn:
         rows = conn.execute(
-            "SELECT symbol, sector, price, change_pct, delivery_pct, payload FROM snapshots "
+            "SELECT symbol, sector, price, change_pct, delivery_pct, payload FROM poll_data "
             "WHERE kind = ? ORDER BY symbol",
             (kind,),
         ).fetchall()

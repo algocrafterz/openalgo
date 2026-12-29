@@ -84,7 +84,7 @@ def alert_db(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "_DB_PATH", str(tmp_path / "bt.db"))
     with alerts._connect() as conn:
         conn.execute(
-            """CREATE TABLE IF NOT EXISTS alerts (
+            """CREATE TABLE IF NOT EXISTS outbox (
             created_at TEXT, kind TEXT, symbol TEXT, direction TEXT, scan TEXT,
             message TEXT, delivered INTEGER, message_id INTEGER, strategy TEXT)"""
         )
@@ -96,22 +96,9 @@ class TestAlertDedupDay:
         monkeypatch.setattr(alerts, "datetime", _utc_host(MORNING_UTC))
         alerts.record("health", "msg", deliver=False)
         with alerts._connect() as conn:
-            (created_at,) = conn.execute("SELECT created_at FROM alerts").fetchone()
+            (created_at,) = conn.execute("SELECT created_at FROM outbox").fetchone()
         assert created_at == "2026-10-14 10:30:00"
 
-    def test_once_per_day_gate_finds_a_row_written_by_default_clock(self, alert_db, monkeypatch):
-        """UTC says 14 Oct, IST says 15 Oct. The gate is keyed by the IST trading day."""
-        monkeypatch.setattr(alerts, "datetime", _utc_host(MIDNIGHT_SPLIT_UTC))
-        alerts.record("btst", "msg", symbol="AAA", deliver=False)
-        assert alerts._btst_names_sent_today("2026-10-15") == {"AAA"}
-        assert alerts._btst_names_sent_today("2026-10-14") is None
-
-    def test_a_caller_supplied_time_is_still_honoured(self, alert_db, monkeypatch):
-        monkeypatch.setattr(alerts, "datetime", _utc_host(MIDNIGHT_SPLIT_UTC))
-        alerts.record(
-            "btst", "msg", symbol="AAA", deliver=False, when=datetime(2026, 9, 11, 14, 50)
-        )
-        assert alerts._btst_names_sent_today("2026-09-11") == {"AAA"}
 
 
 class TestWatchlistDisplayedRunTime:

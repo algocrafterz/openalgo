@@ -1,6 +1,6 @@
 """The vendor's day-type label is "Double Dist"; every comparison must use it.
 
-scans.py, scorer.py, btst.py, emerging.py and trigger.py compared day_type with "Double
+scans.py, scorer.py, emerging.py and trigger.py compared day_type with "Double
 Distribution", but the extractor stores the vendor's label, which is "Double Dist" (the only form
 in breakingtrade.db, 25 rows since December). Value Migration could never match and a Double
 Dist day never got the Trend scoring or the runner split. One helper,
@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from signal_engine.analysis.breakingtrade import btst, emerging, extractor, scans, scorer, trigger
+from signal_engine.analysis.breakingtrade import emerging, extractor, scans, scorer, trigger
 
 
 def _vendor_frame(day_type_cell: str) -> pd.DataFrame:
@@ -63,9 +63,7 @@ def test_scorer_treats_double_dist_as_a_trend_day():
     assert scorer._DAY_TYPE_TREND_POTENTIAL[extractor.DOUBLE_DIST] == 3
 
 
-def test_btst_and_emerging_count_double_dist_as_directional():
-    row = {"day_type": "Double Dist", "day_type_dir": "up", "tpo_pos": None}
-    assert btst._closed_strong(row)
+def test_emerging_counts_double_dist_as_directional():
     assert "Double Dist" in emerging.DIRECTIONAL_DAY_TYPES
     fresh = sorted(emerging.FRESH_UP)[0]
     picked = {"day_type": "Double Dist", "day_type_dir": "up", "tpo_pos": fresh}

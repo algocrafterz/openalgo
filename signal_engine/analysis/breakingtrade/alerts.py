@@ -7,7 +7,7 @@ signal_engine/ingest_outbox.py, reads the row and trades it through the same han
 Telethon listener uses, after the same two gates (the strategy channel's `enabled` flag and the
 analyze/live phase). Telegram refused the bot post in November 2026 ("chat not found"), and a signal
 that depends on a chat the bot cannot reach never trades. Every other kind (watchlist transitions,
-BTST list, structure flips, EOD scorecards, poller health, start/stop) is recorded only. Outgoing
+structure flips, EOD scorecards, poller health, start/stop) is recorded only. Outgoing
 Telegram notifications were removed in November 2026; critical data problems are logged and recorded
 only (see critical.py).
 
@@ -72,7 +72,7 @@ from datetime import datetime
 import httpx
 from dotenv import dotenv_values
 
-from signal_engine import ingest_outbox
+from signal_engine import breakingtrade_tables, ingest_outbox
 from signal_engine.analysis.breakingtrade import review, store
 from signal_engine.timeutils import IST
 
@@ -81,7 +81,7 @@ _ENV_PATH = os.path.join(_SIGNAL_ENGINE_DIR, ".env")
 _TELEGRAM_API = "https://api.telegram.org/bot{token}/sendMessage"
 
 _SCHEMA = """
-CREATE TABLE IF NOT EXISTS alerts (
+CREATE TABLE IF NOT EXISTS outbox (
     created_at  TEXT NOT NULL,
     kind        TEXT NOT NULL,
     symbol      TEXT,
@@ -90,8 +90,8 @@ CREATE TABLE IF NOT EXISTS alerts (
     message     TEXT NOT NULL,
     delivered   INTEGER NOT NULL DEFAULT 0
 );
-CREATE INDEX IF NOT EXISTS idx_alerts_created ON alerts (created_at);
-CREATE INDEX IF NOT EXISTS idx_alerts_symbol ON alerts (symbol, created_at);
+CREATE INDEX IF NOT EXISTS idx_outbox_created ON outbox (created_at);
+CREATE INDEX IF NOT EXISTS idx_outbox_symbol ON outbox (symbol, created_at);
 """
 
 # Columns added after the table shipped. SQLite has no "ADD COLUMN IF NOT EXISTS", so the
@@ -107,7 +107,7 @@ _ADDED_COLUMNS = (
     # tp_watch.py's _last_level_hit() query (kind='tp_hit' AND symbol=?) can't tell which
     # strategy's staged-TP progress a row belongs to, so the two positions' TP1/TP1.5/TP2
     # state would collide. Nullable: existing rows and any alert kind that isn't per-strategy
-    # (health, btst, ...) simply leave it unset.
+    # (health, ...) simply leave it unset.
     ("strategy", "TEXT"),
     # 2026-10-28: tracking fields on trade_signal rows, so paper results can be split by them
     # (shadow.py). range_integrity is TradePlan.range_integrity as 0/1; entry_vs_ib is the
@@ -118,10 +118,10 @@ _ADDED_COLUMNS = (
 
 
 def _add_missing_columns(conn: sqlite3.Connection) -> None:
-    existing = {row[1] for row in conn.execute("PRAGMA table_info(alerts)")}
+    existing = {row[1] for row in conn.execute("PRAGMA table_info(outbox)")}
     for name, coltype in _ADDED_COLUMNS:
         if name not in existing:
-            conn.execute(f"ALTER TABLE alerts ADD COLUMN {name} {coltype}")
+            conn.execute(f"ALTER TABLE outbox ADD COLUMN {name} {coltype}")
 
 
 # Long vendor scan names are unreadable in a phone notification. A trader needs to know which
@@ -176,6 +176,8 @@ _warned_missing_config: set = set()
 
 def _connect() -> sqlite3.Connection:
     conn = sqlite3.connect(store._DB_PATH, timeout=10)
+    # Before the schema script, so an empty outbox is never created beside the old alerts table.
+    breakingtrade_tables.migrate(conn)
     conn.executescript(_SCHEMA)
     _add_missing_columns(conn)
     # The engine outbox columns, index and cutover marker (see signal_engine/ingest_outbox.py).
@@ -367,11 +369,11 @@ TAIL_DECIDED_KINDS = ("trade_signal_tail", "tail_skip")
 
 def tail_decided_today(symbol: str, day: str) -> bool:
     """True once BREAKINGTRADE-TAIL has queued an entry for `symbol` on `day` (YYYY-MM-DD) or
-    recorded a skip for it. One decision per stock per day, kept in the alerts table so it
+    recorded a skip for it. One decision per stock per day, kept in the outbox table so it
     survives a poller restart."""
     with _connect() as conn:
         row = conn.execute(
-            "SELECT 1 FROM alerts WHERE symbol = ? AND strategy = 'BREAKINGTRADE-TAIL' "
+            "SELECT 1 FROM outbox WHERE symbol = ? AND strategy = 'BREAKINGTRADE-TAIL' "
             "AND kind IN (?, ?) AND date(created_at) = ? LIMIT 1",
             (symbol, *TAIL_DECIDED_KINDS, day),
         ).fetchone()
@@ -388,7 +390,7 @@ def tail_deferral_today(symbol: str, day: str) -> str | None:
     """The message of `symbol`'s BREAKINGTRADE-TAIL deferral row on `day`, or None."""
     with _connect() as conn:
         row = conn.execute(
-            "SELECT message FROM alerts WHERE symbol = ? AND strategy = 'BREAKINGTRADE-TAIL' "
+            "SELECT message FROM outbox WHERE symbol = ? AND strategy = 'BREAKINGTRADE-TAIL' "
             "AND kind = ? AND date(created_at) = ? ORDER BY rowid LIMIT 1",
             (symbol, TAIL_DEFERRED_KIND, day),
         ).fetchone()
@@ -399,9 +401,9 @@ def tail_deferred_undecided(day: str) -> list:
     """[(symbol, message)] of `day`'s BREAKINGTRADE-TAIL deferrals that were never decided."""
     with _connect() as conn:
         return conn.execute(
-            "SELECT d.symbol, min(d.message) FROM alerts d "
+            "SELECT d.symbol, min(d.message) FROM outbox d "
             "WHERE d.strategy = 'BREAKINGTRADE-TAIL' AND d.kind = ? AND date(d.created_at) = ? "
-            "AND NOT EXISTS (SELECT 1 FROM alerts x WHERE x.symbol = d.symbol "
+            "AND NOT EXISTS (SELECT 1 FROM outbox x WHERE x.symbol = d.symbol "
             "AND x.strategy = 'BREAKINGTRADE-TAIL' AND x.kind IN (?, ?) "
             "AND date(x.created_at) = ?) GROUP BY d.symbol ORDER BY d.symbol",
             (TAIL_DEFERRED_KIND, day, *TAIL_DECIDED_KINDS, day),
@@ -526,7 +528,7 @@ def record(
     Delivery is separable from recording because ONE message often covers MANY symbols. The
     message is sent once; a row is written per symbol so the alert can be scored per name
     later. Recording per symbol AND delivering per symbol would send the same text once per
-    row - the BTST list did exactly that and fired six identical messages.
+    row - that fired six identical messages once.
 
     message_id is Telegram's id for the message this row belongs to - passed straight through
     when the caller already sent the message itself (the multi-symbol callers below), or filled
@@ -540,12 +542,9 @@ def record(
     pending row was written, False for a duplicate of a signal already queued this minute.
 
     when: the LOGICAL time this alert is for (defaults to wall-clock now). Callers whose
-    dedup check keys off a caller-supplied timestamp - alert_btst()'s captured_at, the scan
-    time rather than the moment record() happens to run - must pass it here too, or the
-    written created_at silently disagrees with the date the dedup query filters on. 2026-09-17:
-    _btst_names_sent_today() filtered by date(captured_at), but every row was always stamped
-    with real datetime.now(), so on any day those two disagreed the "one message per day" gate
-    never found the earlier row and sent a duplicate every run.
+    dedup check keys off a caller-supplied timestamp - the scan time rather than the moment
+    record() happens to run - must pass it here too, or the written created_at silently
+    disagrees with the date the dedup query filters on.
     """
     route_kind = engine_kind or (kind if kind in _SIGNAL_KINDS else None)
     if route_kind is None and deliver:
@@ -570,7 +569,7 @@ def record(
         delivered = False
     with _connect() as conn:
         cur = conn.execute(
-            "INSERT OR IGNORE INTO alerts (created_at, kind, symbol, direction, scan, message, "
+            "INSERT OR IGNORE INTO outbox (created_at, kind, symbol, direction, scan, message, "
             "delivered, message_id, strategy, range_integrity, entry_vs_ib, "
             "engine_status, engine_channel, engine_dedupe_key, engine_sig_id) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -621,7 +620,7 @@ def find_last_alert(symbol: str, kind: str, before: datetime = None) -> dict | N
     alert about it - a structure flip, say - can link straight back rather than making the
     reader search the channel by eye.
     """
-    query = "SELECT created_at, scan, message, message_id FROM alerts WHERE symbol = ? AND kind = ?"
+    query = "SELECT created_at, scan, message, message_id FROM outbox WHERE symbol = ? AND kind = ?"
     params = [symbol, kind]
     if before is not None:
         query += " AND created_at <= ?"
@@ -686,9 +685,8 @@ def alert_transitions(new_by_scan: dict, captured_at: datetime, snapshot=None) -
             count += 1
 
     width = max((len(r[1]) for r in rows), default=8)
-    # Header shape matches alert_btst()'s below: "LABEL timestamp | N noun | context" - same
-    # three pipe-delimited sections in the same order in both channels, so a trader scanning
-    # either one always finds "how many" in the same place before reading further.
+    # Header shape: "LABEL timestamp | N noun | context" - three pipe-delimited sections, so a
+    # trader scanning the notices always finds "how many" in the same place before reading further.
     lines = [
         f"BREAKINGTRADE WATCHLIST {captured_at:%H:%M} | {count} new | no action, not a trade signal"
     ]
@@ -709,77 +707,6 @@ def alert_transitions(new_by_scan: dict, captured_at: datetime, snapshot=None) -
                 deliver=False,
             )
     return count
-
-
-def _btst_names_sent_today(day: str) -> set | None:
-    """The symbol set of the last BTST watchlist sent today, or None if none was."""
-    with _connect() as conn:
-        rows = conn.execute(
-            "SELECT symbol FROM alerts WHERE kind = 'btst' AND date(created_at) = ? "
-            "AND created_at = (SELECT MAX(created_at) FROM alerts WHERE kind = 'btst' "
-            "AND date(created_at) = ?)",
-            (day, day),
-        ).fetchall()
-    return {r[0] for r in rows} if rows else None
-
-
-def alert_btst(watchlist, captured_at: datetime) -> int:
-    """The closing-hour carry list, with its execution deadline stated in the message.
-
-    ONE MESSAGE PER DAY unless the selection actually changes. The closing scan runs at 14:50
-    and again at 15:10, and each run used to send its own copy - so the channel showed the
-    same list twice, with most names repeated. The paper book now keeps only the FIRST
-    recommendation of the day (one position per stock, enforced by paper.py's unique index),
-    so the second copy is noise. A later run whose SELECTION genuinely differs IS worth
-    seeing, and is marked REVISED so it is not mistaken for the original call.
-    """
-    if watchlist is None or watchlist.empty:
-        record(
-            "btst_empty",
-            f"BTST {captured_at:%d-%b} | no candidates today",
-            deliver=False,
-            when=captured_at,
-        )
-        return 0
-
-    names = {str(r.symbol) for r in watchlist.itertuples()}
-    already = _btst_names_sent_today(f"{captured_at:%Y-%m-%d}")
-    if already is not None and already == names:
-        return 0
-    revised = " (REVISED)" if already is not None else ""
-
-    width = max(len(str(r.symbol)) for r in watchlist.itertuples())
-    # Header shape matches alert_transitions() above: "LABEL timestamp | N noun | context".
-    lines = [f"BTST {captured_at:%d-%b}{revised} | {len(watchlist)} names | BUY CNC before 15:15"]
-    for row in watchlist.itertuples():
-        delivery = (
-            f"del{row.delivery_pct * 100:.0f}" if row.delivery_pct == row.delivery_pct else "del-"
-        )
-        trend = "  TREND" if row.day_type == "Trend" else ""
-        lines.append(
-            f"{row.symbol:<{width}} {row.price:>9,.1f} {row.change_pct:>+6.1f}% {delivery}{trend}"
-        )
-    # State the EXIT RULE rather than an SL/TP. The measured result was a close-to-close hold
-    # with no stop; printing a stop and target here would imply a precision the test never had,
-    # and would quietly change the distribution the numbers came from. The disaster stop is
-    # risk control against an overnight gap, not a strategy parameter - deliberately wide
-    # enough that it should almost never trigger.
-    lines.append("Exit: sell next session (~15:10). Disaster GTT stop -4%. Long only.")
-    lines.append("Size for a gap, not a stop. No edge established - paper first.")
-    message = "\n".join(lines)
-
-    # Recorded only, one row per name: the BTST list is not posted (see _SIGNAL_KINDS).
-    for row in watchlist.itertuples():
-        record(
-            "btst",
-            message,
-            symbol=row.symbol,
-            direction="up",
-            scan="BTST",
-            deliver=False,
-            when=captured_at,
-        )
-    return len(watchlist)
 
 
 def alert_trade_signal(
@@ -916,7 +843,7 @@ def history(since: datetime = None):
     """Stored alerts, for scoring what was claimed against what happened."""
     import pandas as pd
 
-    query = "SELECT created_at, kind, symbol, direction, scan, delivered FROM alerts"
+    query = "SELECT created_at, kind, symbol, direction, scan, delivered FROM outbox"
     params = []
     if since:
         query += " WHERE created_at >= ?"

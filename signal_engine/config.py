@@ -177,9 +177,6 @@ class Settings:
 
     # Telegram channels (from yaml)
     telegram_channels: tuple[TelegramChannel, ...]
-    #: Capital the BTST strategy is allocated, split equally across the day's names.
-    #: Reporting only - see config.yaml's `btst:` block.
-    btst_capital: float
 
     # Position sizing (from yaml)
     sizing_mode: str
@@ -710,13 +707,6 @@ def _secret_fields(env: dict) -> dict:
     }
 
 
-def _btst_fields(yml: dict) -> dict:
-    """Optional `btst:` block. Absent means the documented default, not an error - this is a
-    reporting knob, and a missing one must not stop the engine starting."""
-    block = yml.get("btst") or {}
-    return {"btst_capital": float(block.get("capital", 100000))}
-
-
 def _telegram_fields(telegram: dict) -> dict:
     """Signal channels to listen on, and the channels that are only recorded.
 
@@ -1007,7 +997,6 @@ def _build_settings() -> Settings:
     return Settings(
         **_secret_fields(env),
         **_telegram_fields(telegram),
-        **_btst_fields(yml),
         **_sizing_fields(sizing, mode),
         **_risk_fields(risk),
         **_tracking_fields(tracking),

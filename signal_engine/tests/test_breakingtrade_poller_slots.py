@@ -407,7 +407,7 @@ class TestTailBurstPoll:
         assert saves == [] and stored is None and "already stored" in note
         assert env.emitted == [_at(10, 45), _at(10, 45)]  # tail_watch still retries deferrals
         with env.store._connect() as conn:
-            assert conn.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0] == 1
+            assert conn.execute("SELECT COUNT(*) FROM poll_data").fetchone()[0] == 1
 
     def test_signed_out_session_skips_quietly(self, env):
         session = _ApiOnlySession(None, note="session signed out")

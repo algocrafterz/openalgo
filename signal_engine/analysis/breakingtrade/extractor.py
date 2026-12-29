@@ -379,7 +379,7 @@ def _as_fraction(series: pd.Series) -> pd.Series:
 
     Del% arrives as 0.544 from the .xlsx export but as the string "54.4%" from the live grid,
     which plain to_numeric turns into NaN - silently emptying the column and, downstream,
-    silently emptying the BTST list. The fraction is the canonical form because that is what
+    silently emptying the column's consumers. The fraction is the canonical form because that is what
     DELIVERY_GENUINE (0.70) and the row-shape rules compare against.
     """
     cleaned = (

@@ -129,7 +129,7 @@ def _state(path: str | None) -> str | None:
     def work(conn):
         have = ingest_outbox._columns(conn)
         if not have:
-            return "outbox not migrated yet (no alerts table), so no unresolved orders"
+            return "outbox not migrated yet (no outbox table), so no unresolved orders"
         if "engine_status" not in have:
             return "outbox not migrated yet (no engine_status column), so no unresolved orders"
         return None

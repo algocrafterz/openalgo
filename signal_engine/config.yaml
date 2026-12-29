@@ -57,7 +57,7 @@ telegram:
   #               mode; restart the signal engine and the BreakingTrade poller.
   #   FULL LIVE   -tail-live true, -tail-analyze false; OpenAlgo in LIVE mode; restart both.
   # The tail pair is OUTBOX-ONLY: no `id`, because tail signals never touch Telegram. The poller
-  # writes them to the alerts outbox and the engine's drain gates on the entry's name, `enabled`
+  # writes them to the outbox table and the engine's drain gates on the entry's name, `enabled`
   # and -analyze/-live suffix; the listener subscribes to nothing for an entry without an id.
   # 2026-12-26 state: FULL LIVE for BREAKINGTRADE-RI only; every other channel false.
   # 2026-12-29 state: FULL PAPER for BREAKINGTRADE-TAIL only (OpenAlgo in ANALYZE); RI live
@@ -520,22 +520,6 @@ blacklist:
     soft: []
     soft_multiplier: 0.5
 
-
-# ── BTST ─────────────────────────────────────────────────
-# [tune] BTST is a MANUAL daily call - the engine never sizes or places it - so its EOD
-# report has no position size of its own to work from. This is the capital the STRATEGY is
-# allocated, split equally across whatever names the scan produced that day (one position per
-# stock, which paper.py's unique index now enforces).
-#
-# One pot for the strategy, NOT an amount per stock: ten names means smaller positions, not
-# more money at work. A per-stock figure made the deployed total grow with the size of the
-# watchlist, which is not how the account behaves.
-#
-# It changes REPORTING only. Nothing about which stocks are selected, and nothing the engine
-# trades, depends on it. Rs 1,00,000 matches the sizing pool the intraday strategies use,
-# which keeps the two comparable.
-btst:
-  capital: 100000
 
 # ── Time Exit ────────────────────────────────────────────
 # [tune] Close all open positions before broker auto square-off. Flattrade squares off MIS at

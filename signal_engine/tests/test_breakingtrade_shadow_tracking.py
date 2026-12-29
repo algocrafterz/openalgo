@@ -62,7 +62,7 @@ class TestAlertRecordsTheTrackingFields:
     def _row(self):
         with alerts._connect() as conn:
             return conn.execute(
-                "SELECT scan, strategy, range_integrity, entry_vs_ib, message FROM alerts"
+                "SELECT scan, strategy, range_integrity, entry_vs_ib, message FROM outbox"
             ).fetchone()
 
     def test_scan_strategy_and_flag_are_recorded(self):

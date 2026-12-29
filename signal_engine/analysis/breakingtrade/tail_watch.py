@@ -20,7 +20,7 @@ THE RULES (owner, 2026-12-29)
   Filters  Price band and minimum stop distance from strategy_profiles.BREAKINGTRADE-TAIL. The
            engine applies both again, with the rest of its gates.
 
-STATE. The one-decision-per-stock rule lives in the alerts table (alerts.tail_decided_today):
+STATE. The one-decision-per-stock rule lives in the outbox table (alerts.tail_decided_today):
 a queued 'trade_signal_tail' row or a 'tail_skip' row for the symbol today. It survives a poller
 restart. A tail that is not yet closed, or whose bars are not complete yet, is deferred and
 consumes nothing.
@@ -28,7 +28,7 @@ consumes nothing.
 NOT TRADED PAGE. Every skip is also written to signal_engine/data/trades.db as a DECLINED row
 (db.save_declined, stage "tail_watch", strategy BREAKINGTRADE-TAIL, once per stock and day), the
 same row the engine writes for its own refusals, so /logs/not-traded lists it. A closed tail that
-is deferred (vendor stamp or bars not past the close) leaves one 'tail_deferred' alerts row; if it
+is deferred (vendor stamp or bars not past the close) leaves one 'tail_deferred' outbox row; if it
 is still undecided at the 12:00 cutoff it is skipped as expired. Neither changes what is traded.
 
 NO TELEGRAM. The signal is an outbox row (alerts.record) that the engine's drain trades after
@@ -223,7 +223,7 @@ def record_not_traded(
 def _defer(symbol: str, pick: TailPick, why: str, day: str) -> None:
     """Note a closed tail that cannot be decided on this poll. Consumes nothing.
 
-    One tail_deferred alerts row per stock and day (never sent), so a deferral that is still
+    One tail_deferred outbox row per stock and day (never sent), so a deferral that is still
     undecided at the entry cutoff can be recorded as not traded (expire_deferred), also after a
     poller restart.
     """
@@ -383,16 +383,16 @@ _SKIP_PRICE = re.compile(r"^(?:price|entry) ([\d.]+) outside the band")
 
 
 def backfill_not_traded(day: str, trade_mode: str, write: bool = False) -> list:
-    """Copy `day`'s tail_skip alerts rows into trades.db as Not Traded rows (one-off backfill).
+    """Copy `day`'s tail_skip outbox rows into trades.db as Not Traded rows (one-off backfill).
 
     For skips recorded before record_not_traded existed. Dry run unless `write`; idempotent
     either way (record_not_traded writes a stock once per day). `trade_mode` ("analyze" or
-    "live") is stamped on every row, because the alerts row does not store it. Returns
+    "live") is stamped on every row, because the outbox row does not store it. Returns
     [(created_at, symbol, side, letter, reason, written)].
     """
     with alerts._connect() as conn:
         rows = conn.execute(
-            "SELECT created_at, message FROM alerts WHERE strategy = ? AND kind = ? "
+            "SELECT created_at, message FROM outbox WHERE strategy = ? AND kind = ? "
             "AND date(created_at) = ? ORDER BY rowid",
             (STRATEGY, SKIP_KIND, day),
         ).fetchall()

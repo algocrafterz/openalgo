@@ -121,7 +121,7 @@ class TestCheck:
         assert emitted == 1
         with alerts._connect() as conn:
             row = conn.execute(
-                "SELECT symbol, message FROM alerts WHERE kind = 'trade_signal'"
+                "SELECT symbol, message FROM outbox WHERE kind = 'trade_signal'"
             ).fetchone()
         assert row[0] == "TCS"
         assert "BREAKINGTRADE" in row[1]

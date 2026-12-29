@@ -169,7 +169,7 @@ class TestCheck:
         assert sent == 1
         with alerts._connect() as conn:
             message = conn.execute(
-                "SELECT message FROM alerts WHERE kind = 'tp_hit'"
+                "SELECT message FROM outbox WHERE kind = 'tp_hit'"
             ).fetchone()[0]
         assert "BREAKINGTRADE EXIT" in message
         assert "TPLevel: TP1" in message
@@ -201,7 +201,7 @@ class TestCheck:
             # rowid, not created_at - record() truncates to the second, and both check() calls
             # in this test can land in the same second, tying on created_at.
             message = conn.execute(
-                "SELECT message FROM alerts WHERE kind = 'tp_hit' ORDER BY rowid DESC LIMIT 1"
+                "SELECT message FROM outbox WHERE kind = 'tp_hit' ORDER BY rowid DESC LIMIT 1"
             ).fetchone()[0]
         assert "TPLevel: TP1.5" in message
         assert "ExitQtyPct: 60.0" in message
@@ -229,12 +229,12 @@ class TestCheck:
         monkeypatch.setattr(eod_summary, "fetch_ltp", lambda symbol, exchange="NSE": tp1)
         assert tp_watch.check(datetime(2026, 9, 7, 10, 25)) == 1
         with alerts._connect() as conn:
-            conn.execute("UPDATE alerts SET engine_status = ? WHERE kind = 'tp_hit'", (status,))
+            conn.execute("UPDATE outbox SET engine_status = ? WHERE kind = 'tp_hit'", (status,))
 
         assert tp_watch.check(datetime(2026, 9, 7, 10, 30)) == 1
         with alerts._connect() as conn:
             rows = conn.execute(
-                "SELECT engine_status FROM alerts WHERE kind = 'tp_hit' ORDER BY rowid"
+                "SELECT engine_status FROM outbox WHERE kind = 'tp_hit' ORDER BY rowid"
             ).fetchall()
         assert rows == [(status,), ("pending",)]
 
@@ -246,7 +246,7 @@ class TestCheck:
         monkeypatch.setattr(eod_summary, "fetch_ltp", lambda symbol, exchange="NSE": tp1)
         assert tp_watch.check(datetime(2026, 9, 7, 10, 25)) == 1
         with alerts._connect() as conn:
-            conn.execute("UPDATE alerts SET engine_status = ? WHERE kind = 'tp_hit'", (status,))
+            conn.execute("UPDATE outbox SET engine_status = ? WHERE kind = 'tp_hit'", (status,))
 
         assert tp_watch.check(datetime(2026, 9, 7, 10, 30)) == 0
 
@@ -285,7 +285,7 @@ class TestBothStrategiesWatched:
         assert sent == 1
         with alerts._connect() as conn:
             kind, strategy, message = conn.execute(
-                "SELECT kind, strategy, message FROM alerts WHERE kind = 'tp_hit'"
+                "SELECT kind, strategy, message FROM outbox WHERE kind = 'tp_hit'"
             ).fetchone()
         assert strategy == "BREAKINGTRADE-WATCHLIST"
         assert "BREAKINGTRADE-WATCHLIST EXIT" in message
@@ -302,7 +302,7 @@ class TestBothStrategiesWatched:
         assert sent == 2
         with alerts._connect() as conn:
             rows = conn.execute(
-                "SELECT strategy, scan FROM alerts WHERE kind = 'tp_hit' ORDER BY strategy"
+                "SELECT strategy, scan FROM outbox WHERE kind = 'tp_hit' ORDER BY strategy"
             ).fetchall()
         assert rows == [("BREAKINGTRADE", "TP1"), ("BREAKINGTRADE-WATCHLIST", "TP1")]
 
@@ -321,7 +321,7 @@ class TestBothStrategiesWatched:
 
         with alerts._connect() as conn:
             rows = conn.execute(
-                "SELECT engine_channel, engine_status FROM alerts WHERE kind = 'tp_hit'"
+                "SELECT engine_channel, engine_status FROM outbox WHERE kind = 'tp_hit'"
             ).fetchall()
         assert rows == [("intraday-breakingtrade-watchlist-analyze", "pending")]
 
@@ -485,7 +485,7 @@ class TestFetchLtpFeedFirst:
 
         assert hits == [0, 1, 0]
         with alerts._connect() as conn:
-            sent = [r[0] for r in conn.execute("SELECT message FROM alerts WHERE kind = 'tp_hit'")]
+            sent = [r[0] for r in conn.execute("SELECT message FROM outbox WHERE kind = 'tp_hit'")]
         assert sent == [
             "\n".join(
                 [
@@ -518,7 +518,7 @@ class TestTailSingleLevel:
         assert tp_watch.check(datetime(2026, 9, 7, 10, 40)) == 1
         with alerts._connect() as conn:
             kind, strategy, message, status, channel = conn.execute(
-                "SELECT kind, strategy, message, engine_status, engine_channel FROM alerts"
+                "SELECT kind, strategy, message, engine_status, engine_channel FROM outbox"
             ).fetchone()
         assert (kind, strategy, status) == ("tp_hit", "BREAKINGTRADE-TAIL", "pending")
         assert channel == "intraday-breakingtrade-tail-analyze"
@@ -537,7 +537,7 @@ class TestTailSingleLevel:
         monkeypatch.setattr(eod_summary, "fetch_ltp", lambda symbol, exchange="NSE": 520.5)
         assert tp_watch.check(datetime(2026, 9, 7, 10, 40)) == 1
         with alerts._connect() as conn:
-            message = conn.execute("SELECT message FROM alerts").fetchone()[0]
+            message = conn.execute("SELECT message FROM outbox").fetchone()[0]
         assert "ExitQtyPct: 50.0" in message
 
     def test_next_level_respects_a_single_level_ladder(self):

@@ -3,7 +3,7 @@
 Logs are rotated and retained (logger_setup.py); these two were not, and they are the ones
 that actually grow:
 
-  breakingtrade.db          26 MB and climbing - one `snapshots` row per symbol per poll,
+  breakingtrade.db          26 MB and climbing - one `poll_data` row per symbol per poll,
                             roughly 200 symbols x ~40 polls a day, every trading day since
                             inception. Deleting rows alone does not shrink the file (SQLite
                             keeps freed pages), so a VACUUM follows.
@@ -13,7 +13,7 @@ that actually grow:
                             Cookies / Local Storage / Login Data, which is why the profile is
                             persistent in the first place, so those are never touched.
 
-Retention is deliberately long. `snapshots` is the evidence base for "are these scans worth
+Retention is deliberately long. `poll_data` is the evidence base for "are these scans worth
 trading at all" (see store.py's module docstring) - the point of keeping it is a sample that
 spans regimes, so this trims what is beyond useful analysis rather than what is beyond
 convenient.
@@ -26,11 +26,12 @@ import shutil
 import sqlite3
 from datetime import date, timedelta
 
+from signal_engine import breakingtrade_tables
 from signal_engine.analysis.breakingtrade import fetcher, store
 
 #: Snapshot/scan-hit history kept, in days. A full quarter plus a margin: long enough that a
 #: regime comparison is still possible offline, short enough that the file does not grow
-#: without limit. Trade-outcome tables (btst_candidates, alerts) are NOT pruned - they are the
+#: without limit. Trade-outcome tables (outbox) are NOT pruned - they are the
 #: scored record, they are small, and losing them loses the experiment.
 DEFAULT_RETENTION_DAYS = 120
 
@@ -50,7 +51,7 @@ _CACHE_SUBDIRS = (
 
 #: Tables pruned by captured_at. Keyed here rather than discovered so adding a table is a
 #: deliberate decision about whether its history is evidence or noise.
-_PRUNABLE = ("snapshots", "scan_hits")
+_PRUNABLE = ("poll_data", "scan_hits")
 
 
 def prune_database(
@@ -69,6 +70,7 @@ def prune_database(
     deleted = {}
     conn = sqlite3.connect(path, timeout=30)
     try:
+        breakingtrade_tables.migrate(conn)
         existing = {
             row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
         }

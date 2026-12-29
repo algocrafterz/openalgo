@@ -3,11 +3,11 @@
 The BreakingTrade poller is a separate process. It used to post each trade signal and each TP exit
 into a Telegram channel so the engine's Telethon listener could read it back. Telegram now refuses
 the bot post, and a signal that never reaches the engine is a signal that never trades. The poller
-now writes the signal into the `alerts` table of data/breakingtrade.db (engine_status = 'pending')
+now writes the signal into the `outbox` table (named `alerts` before 2026-12) of data/breakingtrade.db (engine_status = 'pending')
 and this module, running inside the engine, drains those rows into main.handle_message, the same
 entry point the listener uses. No network service is added and no Pine path changes.
 
-ROW LIFECYCLE (alerts.engine_status)
+ROW LIFECYCLE (outbox.engine_status)
 
     pending -> claimed -> consumed     handed to the engine pipeline (delivered is set to 1)
                        -> declined     a gate refused it (channel disabled, phase mismatch)
@@ -102,7 +102,7 @@ from urllib.request import pathname2url
 
 from loguru import logger
 
-from signal_engine import freshness
+from signal_engine import breakingtrade_tables, freshness
 from signal_engine.timeutils import IST
 
 #: Set by a test to replace the real engine settings. Left unset in production: _cfg() imports
@@ -151,11 +151,11 @@ OUTBOX_COLUMNS = (
 )
 
 _INDEX_SQL = (
-    "CREATE UNIQUE INDEX IF NOT EXISTS idx_alerts_engine_dedupe "
-    "ON alerts (engine_dedupe_key) WHERE engine_dedupe_key IS NOT NULL "
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_outbox_engine_dedupe "
+    "ON outbox (engine_dedupe_key) WHERE engine_dedupe_key IS NOT NULL "
     "AND engine_status IN ('pending', 'claimed', 'consumed', 'unconfirmed')",
-    "CREATE INDEX IF NOT EXISTS idx_alerts_engine_open "
-    "ON alerts (engine_status) WHERE engine_status IN ('pending', 'claimed')",
+    "CREATE INDEX IF NOT EXISTS idx_outbox_engine_open "
+    "ON outbox (engine_status) WHERE engine_status IN ('pending', 'claimed')",
 )
 _META_SQL = "CREATE TABLE IF NOT EXISTS outbox_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
 
@@ -233,7 +233,7 @@ def owner_alive(owner: str | None) -> bool:
 
 
 def now_ist_text(now: datetime | None = None) -> str:
-    """Naive IST text in the same shape alerts.created_at uses."""
+    """Naive IST text in the same shape outbox.created_at uses."""
     stamp = now.astimezone(IST) if now is not None and now.tzinfo else now
     stamp = stamp or datetime.now(IST)
     return stamp.replace(tzinfo=None, microsecond=0).isoformat(sep=" ")
@@ -267,8 +267,29 @@ def sig_id_for(key: str) -> str:
 TRACKED_MARKER = " | tracked_position="
 
 
+#: The signal table. Named `alerts` until the 2026-12 rename (see breakingtrade_tables.py).
+SIGNAL_TABLE = "outbox"
+
+
+def _read_table(conn: sqlite3.Connection) -> str:
+    """The table a read should use: `outbox`, or the legacy `alerts` on a file not yet renamed.
+
+    Only read-only connections can still see the legacy name (a write connection renames it in
+    _open), and the unconfirmed-order check must not report "none" just because the rename has
+    not run yet.
+    """
+    have = {
+        r[0]
+        for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (?, 'alerts')",
+            (SIGNAL_TABLE,),
+        )
+    }
+    return "alerts" if "alerts" in have and SIGNAL_TABLE not in have else SIGNAL_TABLE
+
+
 def _columns(conn: sqlite3.Connection) -> set[str]:
-    return {row[1] for row in conn.execute("PRAGMA table_info(alerts)")}
+    return {row[1] for row in conn.execute(f"PRAGMA table_info({_read_table(conn)})")}
 
 
 def add_missing_columns(conn: sqlite3.Connection) -> list[str]:
@@ -279,7 +300,7 @@ def add_missing_columns(conn: sqlite3.Connection) -> list[str]:
         if name in existing:
             continue
         try:
-            conn.execute(f"ALTER TABLE alerts ADD COLUMN {name} {coltype}")
+            conn.execute(f"ALTER TABLE outbox ADD COLUMN {name} {coltype}")
             added.append(name)
         except sqlite3.OperationalError:
             # The other process won the race and added it between our read and our ALTER.
@@ -299,7 +320,7 @@ def expire_historical(conn: sqlite3.Connection) -> int:
         return 0
     marks = ",".join("?" for _ in OUTBOX_KINDS)
     cur = conn.execute(
-        "UPDATE alerts SET engine_status = ?, engine_consumed_at = ?, "
+        "UPDATE outbox SET engine_status = ?, engine_consumed_at = ?, "
         "engine_note = 'before outbox cutover, never dispatched' "
         f"WHERE engine_status IS NULL AND delivered = 0 AND kind IN ({marks}) "
         "AND datetime(created_at) < datetime(?)",
@@ -322,7 +343,7 @@ def _is_current(conn: sqlite3.Connection) -> bool:
         r[0]
         for r in conn.execute(
             "SELECT name FROM sqlite_master WHERE name IN "
-            "('outbox_meta', 'idx_alerts_engine_dedupe', 'idx_alerts_engine_open')"
+            "('outbox_meta', 'idx_outbox_engine_dedupe', 'idx_outbox_engine_open')"
         )
     }
     return len(have) == 3 and get_cutover(conn) is not None
@@ -363,13 +384,13 @@ def schema_status(conn: sqlite3.Connection) -> dict:
     marks = ",".join("?" for _ in OUTBOX_KINDS)
     if "engine_status" in existing:
         undelivered = conn.execute(
-            "SELECT COUNT(*) FROM alerts WHERE engine_status IS NULL AND delivered = 0 "
+            "SELECT COUNT(*) FROM outbox WHERE engine_status IS NULL AND delivered = 0 "
             f"AND kind IN ({marks})",
             tuple(sorted(OUTBOX_KINDS)),
         ).fetchone()[0]
     else:
         undelivered = conn.execute(
-            f"SELECT COUNT(*) FROM alerts WHERE delivered = 0 AND kind IN ({marks})",
+            f"SELECT COUNT(*) FROM outbox WHERE delivered = 0 AND kind IN ({marks})",
             tuple(sorted(OUTBOX_KINDS)),
         ).fetchone()[0]
     return {"missing_columns": missing, "cutover_at": cutover, "rows_to_expire": undelivered}
@@ -386,6 +407,13 @@ def _open(path: str | None = None, read_only: bool = False) -> sqlite3.Connectio
         )
     else:
         conn = sqlite3.connect(target, timeout=_BUSY_SECONDS)
+        try:
+            # Rename snapshots/alerts before anything reads or writes the new names. One read of
+            # sqlite_master when there is nothing to do.
+            breakingtrade_tables.migrate(conn)
+        except BaseException:
+            conn.close()
+            raise
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -413,14 +441,16 @@ def signal_table_missing(path: str | None = None) -> str | None:
     target = path or DB_PATH
     if not os.path.exists(target):
         return "the database file does not exist"
+    # The legacy name counts as present: prepare() opens a write connection, which renames it.
     found = _retrying(
         lambda conn: conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'alerts'"
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name IN (?, ?)",
+            (SIGNAL_TABLE, "alerts"),
         ).fetchone(),
         target,
         read_only=True,
     )
-    return None if found else "the alerts table does not exist"
+    return None if found else f"the {SIGNAL_TABLE} table does not exist"
 
 
 def prepare(path: str | None = None) -> dict:
@@ -432,7 +462,7 @@ def fetch_pending(path: str | None = None, limit: int = 20) -> list[dict]:
     def work(conn):
         rows = conn.execute(
             "SELECT rowid AS id, created_at, kind, symbol, strategy, message, engine_channel, "
-            "engine_sig_id, engine_attempts, engine_claimed_at FROM alerts "
+            "engine_sig_id, engine_attempts, engine_claimed_at FROM outbox "
             "WHERE engine_status = 'pending' ORDER BY created_at, rowid LIMIT ?",
             (limit,),
         ).fetchall()
@@ -445,7 +475,7 @@ def fetch_claimed(path: str | None = None) -> list[dict]:
     def work(conn):
         rows = conn.execute(
             "SELECT rowid AS id, created_at, kind, symbol, strategy, message, engine_channel, "
-            "engine_sig_id, engine_attempts, engine_claimed_at, engine_owner FROM alerts "
+            "engine_sig_id, engine_attempts, engine_claimed_at, engine_owner FROM outbox "
             "WHERE engine_status = 'claimed' ORDER BY created_at, rowid"
         ).fetchall()
         return [dict(r) for r in rows]
@@ -467,7 +497,7 @@ def claim(
 
     def work(conn):
         cur = conn.execute(
-            "UPDATE alerts SET engine_status = 'claimed', "
+            "UPDATE outbox SET engine_status = 'claimed', "
             "engine_claimed_at = COALESCE(engine_claimed_at, ?), "
             "engine_attempts = COALESCE(engine_attempts, 0) + 1, engine_owner = ? "
             "WHERE rowid = ? AND engine_status = 'pending'",
@@ -485,7 +515,7 @@ def finish(
 
     def work(conn):
         cur = conn.execute(
-            "UPDATE alerts SET engine_status = ?, engine_consumed_at = ?, engine_note = ?, "
+            "UPDATE outbox SET engine_status = ?, engine_consumed_at = ?, engine_note = ?, "
             "delivered = CASE WHEN ? = 'consumed' THEN 1 ELSE delivered END "
             "WHERE rowid = ? AND engine_status = 'claimed'",
             (status, now_ist_text(now), note[:300], status, row_id),
@@ -500,7 +530,7 @@ def release(row_id: int, note: str = "", path: str | None = None) -> bool:
 
     def work(conn):
         cur = conn.execute(
-            "UPDATE alerts SET engine_status = 'pending', engine_note = ? "
+            "UPDATE outbox SET engine_status = 'pending', engine_note = ? "
             "WHERE rowid = ? AND engine_status = 'claimed'",
             (note[:300], row_id),
         )
@@ -528,7 +558,7 @@ def fetch_unconfirmed(path: str | None = None) -> list[dict] | None:
         rows = conn.execute(
             "SELECT rowid AS id, created_at, kind, symbol, strategy, message, engine_sig_id, "
             "engine_attempts, engine_claimed_at, engine_consumed_at, engine_note "
-            "FROM alerts WHERE engine_status = 'unconfirmed'"
+            f"FROM {_read_table(conn)} WHERE engine_status = 'unconfirmed'"
             + (" AND engine_resolved_at IS NULL" if resolved else "")
             + " ORDER BY created_at, rowid"
         ).fetchall()
@@ -570,7 +600,7 @@ def resolve_unconfirmed(
             )
             return False
         sql = (
-            "UPDATE alerts SET engine_resolved_at = ?, engine_resolved_note = ? "
+            "UPDATE outbox SET engine_resolved_at = ?, engine_resolved_note = ? "
             "WHERE rowid = ? AND engine_status = 'unconfirmed' AND engine_resolved_at IS NULL"
         )
         args: tuple = (now_ist_text(now), note[:300], row_id)
@@ -625,7 +655,7 @@ def adopt_unowned(now: datetime | None = None, path: str | None = None) -> dict:
         if cutover is None:
             return []
         return conn.execute(
-            "SELECT rowid AS id, created_at, kind, symbol, strategy, direction, scan FROM alerts "
+            "SELECT rowid AS id, created_at, kind, symbol, strategy, direction, scan FROM outbox "
             f"WHERE engine_status IS NULL AND delivered = 0 AND kind IN ({marks}) "
             "AND datetime(created_at) >= datetime(?)",
             (*sorted(OUTBOX_KINDS), cutover),
@@ -650,7 +680,7 @@ def adopt_unowned(now: datetime | None = None, path: str | None = None) -> dict:
                 continue
             if row["kind"] != "tp_hit" and age > ADOPT_ENTRY_MAX_SECONDS:
                 conn.execute(
-                    "UPDATE alerts SET engine_status = ?, engine_consumed_at = ?, engine_note = ? "
+                    "UPDATE outbox SET engine_status = ?, engine_consumed_at = ?, engine_note = ? "
                     "WHERE rowid = ? AND engine_status IS NULL",
                     (EXPIRED, now_ist_text(stamp), f"old poller entry, {age:.0f}s old", row["id"]),
                 )
@@ -674,7 +704,7 @@ def adopt_unowned(now: datetime | None = None, path: str | None = None) -> dict:
             sig = sig_id_for(key) if row["kind"] in SIGNAL_KINDS else None
             try:
                 conn.execute(
-                    "UPDATE alerts SET engine_status = 'pending', engine_channel = ?, "
+                    "UPDATE outbox SET engine_status = 'pending', engine_channel = ?, "
                     "engine_dedupe_key = ?, engine_sig_id = ?, engine_note = 'adopted from old poller' "
                     "WHERE rowid = ? AND engine_status IS NULL",
                     (channels[route], key, sig, row["id"]),
@@ -682,7 +712,7 @@ def adopt_unowned(now: datetime | None = None, path: str | None = None) -> dict:
                 counts["adopted"] += 1
             except sqlite3.IntegrityError:
                 conn.execute(
-                    "UPDATE alerts SET engine_status = ?, engine_consumed_at = ?, engine_note = ? "
+                    "UPDATE outbox SET engine_status = ?, engine_consumed_at = ?, engine_note = ? "
                     "WHERE rowid = ? AND engine_status IS NULL",
                     (EXPIRED, now_ist_text(stamp), "duplicate of a queued signal", row["id"]),
                 )
@@ -707,7 +737,7 @@ def _fail_unreadable_row(conn: sqlite3.Connection, row, stamp: datetime | None =
             "has an unreadable time stamp. The position may still be open."
         )
     conn.execute(
-        "UPDATE alerts SET engine_status = ?, engine_consumed_at = ?, engine_note = ? "
+        "UPDATE outbox SET engine_status = ?, engine_consumed_at = ?, engine_note = ? "
         "WHERE rowid = ? AND engine_status IS NULL",
         (FAILED, now_ist_text(stamp), "unreadable created_at, never dispatched", row["id"]),
     )

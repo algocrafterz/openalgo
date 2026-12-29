@@ -45,7 +45,7 @@ def _add(
 ):
     with closing(sqlite3.connect(path)) as conn:
         cur = conn.execute(
-            "INSERT INTO alerts (created_at, kind, symbol, strategy, message, delivered, scan, "
+            "INSERT INTO outbox (created_at, kind, symbol, strategy, message, delivered, scan, "
             "engine_status, engine_sig_id, engine_attempts, engine_claimed_at, engine_note) "
             "VALUES (?, 'tp_hit', ?, ?, ?, 0, ?, ?, ?, 1, ?, ?)",
             (
@@ -142,7 +142,7 @@ def test_a_resolved_row_is_excluded_and_keeps_its_status(db_path):
     assert [r["id"] for r in found] == [b]
     with closing(sqlite3.connect(db_path)) as conn:
         status, at, note = conn.execute(
-            "SELECT engine_status, engine_resolved_at, engine_resolved_note FROM alerts "
+            "SELECT engine_status, engine_resolved_at, engine_resolved_note FROM outbox "
             "WHERE rowid = ?",
             (a,),
         ).fetchone()
@@ -194,7 +194,7 @@ def test_the_check_reads_without_writing(db_path):
         closing(ingest_outbox._open(db_path, read_only=True)) as conn,
         pytest.raises(sqlite3.OperationalError),
     ):
-        conn.execute("UPDATE alerts SET engine_status = 'pending'")
+        conn.execute("UPDATE outbox SET engine_status = 'pending'")
 
 
 def test_a_database_from_before_the_resolved_columns_still_lists_its_rows(tmp_path, monkeypatch):
@@ -204,8 +204,8 @@ def test_a_database_from_before_the_resolved_columns_still_lists_its_rows(tmp_pa
         conn.executescript(alerts._SCHEMA)
         alerts._add_missing_columns(conn)
         ingest_outbox.ensure_schema(conn, now=datetime.now(UTC) - timedelta(days=2))
-        conn.execute("ALTER TABLE alerts DROP COLUMN engine_resolved_note")
-        conn.execute("ALTER TABLE alerts DROP COLUMN engine_resolved_at")
+        conn.execute("ALTER TABLE outbox DROP COLUMN engine_resolved_note")
+        conn.execute("ALTER TABLE outbox DROP COLUMN engine_resolved_at")
         conn.commit()
     _add(path)
     before = _digest(path)
@@ -242,11 +242,11 @@ def test_nothing_to_read_is_ok_but_says_which_case(tmp_path, monkeypatch):
     sqlite3.connect(empty).close()
     result, _ = exits.check(empty)
     assert result.status == ops_model.OK and "not migrated yet" in result.evidence
-    assert "no alerts table" in result.evidence
+    assert "no outbox table" in result.evidence
 
     old = str(tmp_path / "old.db")
     with closing(sqlite3.connect(old)) as conn:
-        conn.execute("CREATE TABLE alerts (id INTEGER PRIMARY KEY, symbol TEXT)")
+        conn.execute("CREATE TABLE outbox (id INTEGER PRIMARY KEY, symbol TEXT)")
         conn.commit()
     result, _ = exits.check(old)
     assert result.status == ops_model.OK and "no engine_status column" in result.evidence
@@ -384,8 +384,8 @@ def test_the_migration_adds_the_resolved_columns_idempotently(tmp_path, capsys):
         conn.executescript(alerts._SCHEMA)
         alerts._add_missing_columns(conn)
         ingest_outbox.ensure_schema(conn, now=datetime.now(UTC) - timedelta(days=2))
-        conn.execute("ALTER TABLE alerts DROP COLUMN engine_resolved_note")
-        conn.execute("ALTER TABLE alerts DROP COLUMN engine_resolved_at")
+        conn.execute("ALTER TABLE outbox DROP COLUMN engine_resolved_note")
+        conn.execute("ALTER TABLE outbox DROP COLUMN engine_resolved_at")
         conn.commit()
     assert migration.run(path, status_only=True) == 0
     assert "engine_resolved_at" in capsys.readouterr().out
@@ -404,7 +404,7 @@ def test_the_migration_adds_the_resolved_columns_idempotently(tmp_path, capsys):
 def _row(path, rid):
     with closing(sqlite3.connect(path)) as conn:
         return conn.execute(
-            "SELECT engine_status, engine_resolved_at FROM alerts WHERE rowid = ?", (rid,)
+            "SELECT engine_status, engine_resolved_at FROM outbox WHERE rowid = ?", (rid,)
         ).fetchone()
 
 
@@ -426,7 +426,7 @@ def test_a_row_that_turns_unconfirmed_after_the_read_is_not_resolved_under_a_wro
     def stale_read(path=None):
         shown = real(path)
         with closing(sqlite3.connect(db_path)) as conn:  # the row flips after the read
-            conn.execute("UPDATE alerts SET engine_status = 'unconfirmed'")
+            conn.execute("UPDATE outbox SET engine_status = 'unconfirmed'")
             conn.commit()
         return [{"id": rid, "symbol": "INFY"}] + (shown or [])
 
@@ -448,7 +448,7 @@ def test_the_instruction_quotes_the_symbol_for_a_shell(db_path):
 def test_a_row_with_no_symbol_says_so_and_is_resolvable_with_the_symbol_checked(db_path):
     rid = _add(db_path, symbol="TCS")
     with closing(sqlite3.connect(db_path)) as conn:
-        conn.execute("UPDATE alerts SET symbol = NULL WHERE rowid = ?", (rid,))
+        conn.execute("UPDATE outbox SET symbol = NULL WHERE rowid = ?", (rid,))
         conn.commit()
     text = exits.instruction(exits.rows()[0])
     assert "no recorded symbol" in text and "--symbol -" not in text
@@ -476,7 +476,7 @@ def test_resolve_leaves_an_unmigrated_database_unchanged(tmp_path, capsys):
         conn.commit()
     before = _digest(old)
     cols = lambda: [  # noqa: E731
-        r[1] for r in closing(sqlite3.connect(old)).__enter__().execute("PRAGMA table_info(alerts)")
+        r[1] for r in closing(sqlite3.connect(old)).__enter__().execute("PRAGMA table_info(outbox)")
     ]
     columns_before = cols()
     code = ingest_outbox.main(
@@ -508,7 +508,7 @@ ENTRY_NOTE = (
 def _add_entry(path, *, symbol="TCS", strategy="BREAKINGTRADE", status="unconfirmed"):
     with closing(sqlite3.connect(path)) as conn:
         cur = conn.execute(
-            "INSERT INTO alerts (created_at, kind, symbol, strategy, message, delivered, scan, "
+            "INSERT INTO outbox (created_at, kind, symbol, strategy, message, delivered, scan, "
             "engine_status, engine_sig_id, engine_attempts, engine_claimed_at, engine_note) "
             "VALUES ('2026-12-01 10:30:00', 'trade_signal', ?, ?, ?, 0, 'Runaway', ?, ?, 1, "
             "'2026-12-01 10:30:02', ?)",
@@ -596,7 +596,7 @@ def test_an_operator_can_resolve_an_unconfirmed_entry_and_it_leaves_the_list(db_
     _, found = exits.check()
     assert found == []
     with closing(sqlite3.connect(db_path)) as conn:
-        status = conn.execute("SELECT engine_status FROM alerts WHERE rowid = ?", (rid,)).fetchone()
+        status = conn.execute("SELECT engine_status FROM outbox WHERE rowid = ?", (rid,)).fetchone()
     assert status[0] == "unconfirmed"  # still never resent
 
 
@@ -606,7 +606,7 @@ def test_an_operator_can_resolve_an_unconfirmed_entry_and_it_leaves_the_list(db_
 def _null_symbol_row(db_path):
     rid = _add(db_path, symbol="TCS")
     with closing(sqlite3.connect(db_path)) as conn:
-        conn.execute("UPDATE alerts SET symbol = NULL WHERE rowid = ?", (rid,))
+        conn.execute("UPDATE outbox SET symbol = NULL WHERE rowid = ?", (rid,))
         conn.commit()
     return rid
 
@@ -649,7 +649,7 @@ def test_resolve_never_adds_columns_to_an_unmigrated_database(tmp_path):
 
     def cols():
         with closing(sqlite3.connect(old)) as conn:
-            return [r[1] for r in conn.execute("PRAGMA table_info(alerts)")]
+            return [r[1] for r in conn.execute("PRAGMA table_info(outbox)")]
 
     before, digest = cols(), _digest(old)
     assert ingest_outbox.resolve_unconfirmed(1, "x", path=str(old), symbol="TCS") is False

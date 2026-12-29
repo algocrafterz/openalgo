@@ -75,7 +75,7 @@ def _ist_now():
 #                the 12:16 poll is the last regular one (it reads the vendor table of about
 #                12:13, F period not closed). The 12:31 and 12:46 marks, the 10:31 mark (a
 #                duplicate of 10:30: 94% identical rows) and, earlier the same day, the 14:50
-#                BTST/scorecard poll were removed. Nothing after 12:16 reads scanner data:
+#                scorecard poll were removed. Nothing after 12:16 reads scanner data:
 #                tp_watch prices from OpenAlgo, and flip_watch/entry_watch run only on polls.
 #                Consequence: the vendor's afternoon scans (Poor High Magnet, Neutral Day
 #                Resolution, the 12:16-14:00 part of Value Migration) never see a fresh table.
@@ -190,27 +190,6 @@ def _print_scans(market_profile, volume, captured_at) -> None:
         )
 
 
-def _print_btst(market_profile, volume, captured_at) -> None:
-    from signal_engine.analysis.breakingtrade import btst
-
-    if volume is None:
-        print("ERROR: --btst needs a volume snapshot (Del% and the K/L/M sessions).")
-        return
-
-    if not btst.is_snapshot_late_enough(captured_at):
-        print(
-            f"WARNING: snapshot is from {captured_at} - the closing ramp reads the K/L/M "
-            f"sessions (14:15 onward), so anything before {btst.EARLIEST_USEFUL_TIME} is "
-            "incomplete. Treat the list below as provisional."
-        )
-
-    watchlist = btst.candidates(market_profile, volume)
-    print(f"=== BTST / carry candidates for the next session ({len(watchlist)}) ===")
-    print(watchlist.to_string(index=False) if not watchlist.empty else "(none)")
-    print(
-        "\nWatchlist, not a signal. Long only by design (no cash-segment BTST short). "
-        "An overnight position has no stop - size for a gap, not for an intraday stop."
-    )
 
 
 def _print_broad(market_profile, volume, top_n, min_legs) -> None:
@@ -309,11 +288,6 @@ def check_fresh(captured_at, now) -> None:
         )
 
 
-#: The BTST (next-day carry) list is off. It ranks names by delivery %, and breakingtrade.com
-#: stopped providing that figure on 2026-11-06. Set True only once delivery % has a source.
-BTST_ENABLED = False
-
-
 #: From this time the vendor should show value-area classes. An empty tpo_pos column after it is
 #: a problem worth a message (BUG-021, Option B). Before it, an empty column is expected.
 TPO_POS_EXPECTED_BY = time(10, 0)
@@ -338,7 +312,7 @@ def _tpo_pos_watch(market_profile, captured_at) -> None:
 
 
 def _fetch_and_report(
-    store_it: bool, want_volume: bool, debug_dir, btst_mode: bool = False, session=None
+    store_it: bool, want_volume: bool, debug_dir, session=None
 ):
     """One poll: fetch, store, run the scans, and report only what is NEW since last poll.
 
@@ -356,7 +330,7 @@ def _fetch_and_report(
 
     if session is None:
         with fetcher.ScannerSession(debug_dir=debug_dir) as owned:
-            return _fetch_and_report(store_it, want_volume, debug_dir, btst_mode, session=owned)
+            return _fetch_and_report(store_it, want_volume, debug_dir, session=owned)
 
     tail_seen = None
     mp_snapshot = session.fetch("market_profile")
@@ -410,12 +384,7 @@ def _fetch_and_report(
         except Exception as exc:
             print(f"  flip watch failed: {type(exc).__name__}: {exc}")
 
-    if btst_mode:
-        print()
-        _print_btst(mp_snapshot.frame, vol_snapshot.frame if vol_snapshot else None, captured_at)
-        return
-
-    # Every poll alerts only names that ENTERED a scan on this poll. (The 14:50 BTST/EOD-summary
+    # Every poll alerts only names that ENTERED a scan on this poll. (The 14:50 EOD-summary
     # window was removed 2026-12-29.)
     if store_it:
         if new_by_scan:
@@ -464,8 +433,7 @@ def _backfill(args) -> int:
     """Walk the scanner's own day navigation backwards, storing each completed session.
 
     IMPORTANT LIMITATION: the day navigation yields ONE snapshot per day - the state at the
-    CLOSE. That is exactly what the BTST/carry thesis needs (an end-of-day read judged against
-    the next session) and it CANNOT validate the intraday scans, whose whole claim is about
+    CLOSE. That is exactly an end-of-day read, and it CANNOT validate the intraday scans, whose whole claim is about
     the state at 10:30. Those still need live polling to accumulate.
 
     Each scanner is walked once (not re-walked per day) - see ScannerSession.iter_history.
@@ -673,7 +641,7 @@ def _stored_polls(day) -> set:
 
     with sqlite3.connect(store._DB_PATH) as conn:
         rows = conn.execute(
-            "SELECT DISTINCT captured_at FROM snapshots WHERE captured_at LIKE ? AND kind = ?",
+            "SELECT DISTINCT captured_at FROM poll_data WHERE captured_at LIKE ? AND kind = ?",
             (f"{day:%Y-%m-%d}%", "market_profile"),
         ).fetchall()
     return {r[0][11:16] for r in rows}
@@ -720,7 +688,7 @@ def _signals_sent_today() -> int:
     try:
         with sqlite3.connect(store._DB_PATH) as conn:
             return conn.execute(
-                "SELECT COUNT(*) FROM alerts WHERE kind = 'trade_signal' AND created_at LIKE ?",
+                "SELECT COUNT(*) FROM outbox WHERE kind = 'trade_signal' AND created_at LIKE ?",
                 (f"{_ist_now():%Y-%m-%d}%",),
             ).fetchone()[0]
     except Exception:
@@ -1271,11 +1239,6 @@ def main() -> int:
         help="YYYY-MM-DD for --review (default: today, IST)",
     )
     parser.add_argument(
-        "--paper",
-        action="store_true",
-        help="Settle and report the BTST paper-trade ledger",
-    )
-    parser.add_argument(
         "--audit",
         nargs="?",
         const="",
@@ -1299,11 +1262,6 @@ def main() -> int:
         "--emerging",
         action="store_true",
         help="Directional setups that have NOT already made their move (room left)",
-    )
-    parser.add_argument(
-        "--btst",
-        action="store_true",
-        help="Closing-hour accumulation watchlist for the next session (needs a volume snapshot)",
     )
     parser.add_argument(
         "--prune",
@@ -1347,12 +1305,6 @@ def main() -> int:
         review.report(args.day)
         return 0
 
-    if args.paper:
-        from signal_engine.analysis.breakingtrade import paper
-
-        paper.report()
-        return 0
-
     if args.audit is not None:
         return _audit(args)
 
@@ -1368,9 +1320,7 @@ def main() -> int:
     if args.watch:
         return _watch(args)
     if args.fetch:
-        want_volume = (
-            args.volume or args.btst or args.emerging
-        )  # BTST cannot run without Del% and K/L/M
+        want_volume = args.volume or args.emerging
         if args.emerging:
             from signal_engine.analysis.breakingtrade import emerging, fetcher
 
@@ -1383,7 +1333,7 @@ def main() -> int:
             print(f"=== EMERGING: directional structure, move not yet made ({len(picks)}) ===")
             print(picks.to_string(index=False) if not picks.empty else "(none)")
             return 0
-        _fetch_and_report(args.store, want_volume, args.debug_dir, btst_mode=args.btst)
+        _fetch_and_report(args.store, want_volume, args.debug_dir)
         return 0
 
     market_profile, volume, captured_at = _load_snapshots(args)
@@ -1400,10 +1350,6 @@ def main() -> int:
         picks = emerging.candidates(market_profile, volume, captured_at)
         print(f"=== EMERGING: directional structure, move not yet made ({len(picks)}) ===")
         print(picks.to_string(index=False) if not picks.empty else "(none)")
-        return 0
-
-    if args.btst:
-        _print_btst(market_profile, volume, captured_at)
         return 0
 
     _print_scans(market_profile, volume, captured_at)

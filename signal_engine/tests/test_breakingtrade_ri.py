@@ -112,7 +112,7 @@ def _run_emit(monkeypatch, ri_enabled, bars):
     emitted = _emit_trade_signals({"Breakaway Above PDH": ["SBIN"]}, snapshot,
                                   datetime(2026, 10, 27, 9, 57))
     with alerts._connect() as conn:
-        rows = conn.execute("SELECT kind, strategy FROM alerts ORDER BY rowid").fetchall()
+        rows = conn.execute("SELECT kind, strategy FROM outbox ORDER BY rowid").fetchall()
     return emitted, rows
 
 
@@ -154,7 +154,7 @@ class TestRecheck:
         current["bars"] = _bars(IB + [(105, 102, 104), (108, 104, 107)])
         assert entry_watch.check(seen + timedelta(minutes=34)) == 1  # RI now, baseline not again
         with alerts._connect() as conn:
-            kinds = [r[0] for r in conn.execute("SELECT kind FROM alerts ORDER BY rowid")]
+            kinds = [r[0] for r in conn.execute("SELECT kind FROM outbox ORDER BY rowid")]
         assert kinds == ["trade_signal", "trade_signal_ri"]
 
 

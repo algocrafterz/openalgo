@@ -44,10 +44,6 @@ ALLOWED_NAIVE: dict[tuple[str, str], str] = {
         "main",
     ): "Console banner line with the scan time; display only.",
     # --- stored audit stamps: written beside an explicit trade day, never used as a key ---
-    (
-        "signal_engine/analysis/breakingtrade/store.py",
-        "save_btst_candidates",
-    ): "recorded_at audit column; the trade_day key is passed in by the caller.",
     # --- retention and housekeeping: a few hours of skew changes nothing ---
     (
         "signal_engine/analysis/breakingtrade/maintenance.py",

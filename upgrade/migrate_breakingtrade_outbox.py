@@ -2,11 +2,13 @@
 """
 BreakingTrade Engine Outbox Migration for OpenAlgo signal_engine
 
-BreakingTrade trade signals and TP exits now reach the engine through the `alerts` table of
+BreakingTrade trade signals and TP exits now reach the engine through the `outbox` table (named
+`alerts` before the 2026-12 rename, see signal_engine/breakingtrade_tables.py) of
 signal_engine/data/breakingtrade.db instead of a Telegram channel (see
 signal_engine/ingest_outbox.py). This migration:
 
-  1. adds the outbox columns to `alerts` (engine_status, engine_channel, engine_dedupe_key,
+  0. renames snapshots -> poll_data and alerts -> outbox when the file still has the old names,
+  1. adds the outbox columns to `outbox` (engine_status, engine_channel, engine_dedupe_key,
      engine_sig_id, engine_claimed_at, engine_consumed_at, engine_attempts, engine_note, engine_owner, engine_resolved_at,
      engine_resolved_note),
   2. creates the unique dedupe index, the open-row index and the `outbox_meta` table,
@@ -35,22 +37,32 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from signal_engine import ingest_outbox  # noqa: E402
+from signal_engine import breakingtrade_tables, ingest_outbox  # noqa: E402
 
 MIGRATION_NAME = "breakingtrade_outbox"
 MIGRATION_VERSION = "015"
 
 
-def _has_alerts(conn: sqlite3.Connection) -> bool:
+def _has_table(conn: sqlite3.Connection, name: str) -> bool:
     row = conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'alerts'"
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)
     ).fetchone()
     return row is not None
 
 
+def _has_outbox(conn: sqlite3.Connection) -> bool:
+    return _has_table(conn, ingest_outbox.SIGNAL_TABLE)
+
+
 def status(conn: sqlite3.Connection) -> str:
-    if not _has_alerts(conn):
-        return f"{MIGRATION_NAME}: no alerts table yet; nothing to migrate"
+    legacy = [old for old in breakingtrade_tables.LEGACY_NAMES if _has_table(conn, old)]
+    if legacy:
+        return (
+            f"{MIGRATION_NAME}: table rename pending ({', '.join(legacy)}); run without --status "
+            "or start the poller/engine to apply it"
+        )
+    if not _has_outbox(conn):
+        return f"{MIGRATION_NAME}: no outbox table yet; nothing to migrate"
     info = ingest_outbox.schema_status(conn)
     return (
         f"{MIGRATION_NAME}: missing columns: {info['missing_columns'] or 'none'}; "
@@ -68,7 +80,10 @@ def run(db_path: str, status_only: bool = False) -> int:
         if status_only:
             print(status(conn))
             return 0
-        if not _has_alerts(conn):
+        renamed = breakingtrade_tables.migrate(conn)
+        if renamed["renamed"] or renamed["dropped_empty"]:
+            print(f"{MIGRATION_NAME}: table rename {renamed}")
+        if not _has_outbox(conn):
             print(status(conn))
             return 0
         result = ingest_outbox.ensure_schema(conn)

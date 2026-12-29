@@ -1,12 +1,11 @@
-"""EOD Telegram summaries (eod_summary.py): scoring today's watchlist calls and today's
-settled BTST positions against what actually happened, once per day."""
+"""EOD Telegram summaries (eod_summary.py): scoring today's watchlist calls against what actually happened, once per day."""
 
 from datetime import datetime
 
 import pandas as pd
 import pytest
 
-from signal_engine.analysis.breakingtrade import alerts, eod_summary, extractor, paper, store
+from signal_engine.analysis.breakingtrade import alerts, eod_summary, extractor, store
 
 
 @pytest.fixture(autouse=True)
@@ -35,7 +34,7 @@ def _record_watchlist_alert(symbol: str, scan: str, created_at: str):
         deliver=False, delivered=True,
     )
     with alerts._connect() as conn:
-        conn.execute("UPDATE alerts SET created_at = ? WHERE message = ?", (created_at, message))
+        conn.execute("UPDATE outbox SET created_at = ? WHERE message = ?", (created_at, message))
 
 
 class TestIntradaySummary:
@@ -52,7 +51,7 @@ class TestIntradaySummary:
         assert sent is True
         with alerts._connect() as conn:
             message = conn.execute(
-                "SELECT message FROM alerts WHERE kind = 'eod_summary' AND scan = 'INTRADAY'"
+                "SELECT message FROM outbox WHERE kind = 'eod_summary' AND scan = 'INTRADAY'"
             ).fetchone()[0]
         assert "PNBHOUSING" in message
         assert "RIGHT (1)" in message
@@ -70,7 +69,7 @@ class TestIntradaySummary:
 
         with alerts._connect() as conn:
             message = conn.execute(
-                "SELECT message FROM alerts WHERE kind = 'eod_summary' AND scan = 'INTRADAY'"
+                "SELECT message FROM outbox WHERE kind = 'eod_summary' AND scan = 'INTRADAY'"
             ).fetchone()[0]
         assert message.startswith("BT WATCHLIST SCORECARD")
         assert "BT EOD SUMMARY" not in message
@@ -84,7 +83,7 @@ class TestIntradaySummary:
 
         with alerts._connect() as conn:
             message = conn.execute(
-                "SELECT message FROM alerts WHERE kind = 'eod_summary' AND scan = 'INTRADAY'"
+                "SELECT message FROM outbox WHERE kind = 'eod_summary' AND scan = 'INTRADAY'"
             ).fetchone()[0]
         assert "WRONG (1)" in message
         assert "0 right, 1 wrong" in message
@@ -99,7 +98,7 @@ class TestIntradaySummary:
         assert sent is True
         with alerts._connect() as conn:
             message = conn.execute(
-                "SELECT message FROM alerts WHERE kind = 'eod_summary' AND scan = 'INTRADAY'"
+                "SELECT message FROM outbox WHERE kind = 'eod_summary' AND scan = 'INTRADAY'"
             ).fetchone()[0]
         assert "price unavailable" in message
 
@@ -119,7 +118,7 @@ class TestIntradaySummary:
         assert second is False
         with alerts._connect() as conn:
             count = conn.execute(
-                "SELECT COUNT(*) FROM alerts WHERE kind = 'eod_summary' AND scan = 'INTRADAY'"
+                "SELECT COUNT(*) FROM outbox WHERE kind = 'eod_summary' AND scan = 'INTRADAY'"
             ).fetchone()[0]
         assert count == 1
 
@@ -136,52 +135,7 @@ class TestIntradaySummary:
 
         with alerts._connect() as conn:
             message = conn.execute(
-                "SELECT message FROM alerts WHERE kind = 'eod_summary' AND scan = 'INTRADAY'"
+                "SELECT message FROM outbox WHERE kind = 'eod_summary' AND scan = 'INTRADAY'"
             ).fetchone()[0]
         assert "2,283.10" in message  # the 09:20 price, not the 11:00 one
 
-
-class TestBtstSummary:
-    def test_no_settlements_today_sends_nothing(self):
-        assert eod_summary.alert_btst_eod_summary("2026-09-07") is False
-
-    def test_summarizes_settled_positions(self):
-        watchlist = pd.DataFrame([{"symbol": "SWIGGY", "price": 276.1}])
-        paper.record_entries(watchlist, datetime(2026, 9, 4, 14, 50))
-        _store_snapshot("2026-09-07 14:50", "SWIGGY", 279.1)
-        paper.settle_open_trades()
-
-        sent = eod_summary.alert_btst_eod_summary("2026-09-07")
-
-        assert sent is True
-        with alerts._connect() as conn:
-            message = conn.execute(
-                "SELECT message FROM alerts WHERE kind = 'eod_summary' AND scan = 'BTST'"
-            ).fetchone()[0]
-        assert "SWIGGY" in message
-        # 2026-09-11: the headline now answers "did this make or lose money" up front,
-        # instead of leaving the reader to total a column of percentages.
-        assert "1 positions settled | 1 won, 0 lost | 100% hit rate" in message
-        assert "NET  +1.09%" in message
-        # One pot for the strategy, split across the day's names - a single name gets it all.
-        assert "Rs 100,000 strategy capital" in message
-        assert "1 names, Rs 100,000 each" in message
-        assert "WINNERS (1)" in message
-        # Recommended 2026-09-04, settled/evaluated 2026-09-07 - both dates must be explicit so
-        # a reader can never confuse "in this report" with "recommended today".
-        assert "(rec 04-Sep)" in message
-
-    def test_only_sends_once_per_day(self):
-        # See the equivalent note in TestIntradaySummary.test_only_sends_once_per_day: the
-        # dedup check compares against created_at's real wall-clock date.
-        today = datetime.now().strftime("%Y-%m-%d")
-        watchlist = pd.DataFrame([{"symbol": "SWIGGY", "price": 276.1}])
-        paper.record_entries(watchlist, datetime(2020, 1, 1, 14, 50))
-        _store_snapshot(f"{today} 14:50", "SWIGGY", 279.1)
-        paper.settle_open_trades()
-
-        first = eod_summary.alert_btst_eod_summary(today)
-        second = eod_summary.alert_btst_eod_summary(today)
-
-        assert first is True
-        assert second is False

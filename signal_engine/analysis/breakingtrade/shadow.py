@@ -67,7 +67,7 @@ def signal_tags(since: str) -> dict:
     with alerts._connect() as conn:
         rows = conn.execute(
             "SELECT COALESCE(strategy, scan), symbol, date(created_at), range_integrity, scan "
-            "FROM alerts WHERE kind = 'trade_signal' AND date(created_at) >= ? "
+            "FROM outbox WHERE kind = 'trade_signal' AND date(created_at) >= ? "
             "ORDER BY created_at",
             (since,),
         ).fetchall()

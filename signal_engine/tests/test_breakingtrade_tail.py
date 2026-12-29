@@ -118,7 +118,7 @@ def _rows():
     with alerts._connect() as conn:
         return conn.execute(
             "SELECT kind, symbol, strategy, direction, scan, message, engine_status, "
-            "engine_channel FROM alerts ORDER BY rowid"
+            "engine_channel FROM outbox ORDER BY rowid"
         ).fetchall()
 
 
@@ -187,7 +187,7 @@ class TestParseTailLetters:
         import sqlite3
 
         with sqlite3.connect(store._DB_PATH) as conn:
-            payload = json.loads(conn.execute("SELECT payload FROM snapshots").fetchone()[0])
+            payload = json.loads(conn.execute("SELECT payload FROM poll_data").fetchone()[0])
         assert payload["tail_tpo"] == "sell:D"
 
 

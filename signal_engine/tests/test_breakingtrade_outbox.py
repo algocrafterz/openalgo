@@ -146,20 +146,20 @@ def _queue_exit(
 
 def _last_id() -> int:
     with sqlite3.connect(ingest_outbox.DB_PATH) as conn:
-        return conn.execute("SELECT MAX(rowid) FROM alerts").fetchone()[0]
+        return conn.execute("SELECT MAX(rowid) FROM outbox").fetchone()[0]
 
 
 def _set(rid: int, **cols) -> None:
     sets = ", ".join(f"{k} = ?" for k in cols)
     with sqlite3.connect(ingest_outbox.DB_PATH) as conn:
-        conn.execute(f"UPDATE alerts SET {sets} WHERE rowid = ?", (*cols.values(), rid))
+        conn.execute(f"UPDATE outbox SET {sets} WHERE rowid = ?", (*cols.values(), rid))
 
 
 def _row(rid: int) -> dict:
     with sqlite3.connect(ingest_outbox.DB_PATH) as conn:
         conn.row_factory = sqlite3.Row
         return dict(
-            conn.execute("SELECT rowid AS id, * FROM alerts WHERE rowid = ?", (rid,)).fetchone()
+            conn.execute("SELECT rowid AS id, * FROM outbox WHERE rowid = ?", (rid,)).fetchone()
         )
 
 
@@ -559,11 +559,11 @@ async def test_an_enabled_channel_in_its_own_phase_is_dispatched(env):
 # ---------------------------------------------------------------------------------------------
 
 _OLD_SCHEMA = """
-CREATE TABLE alerts (
+CREATE TABLE outbox (
     created_at TEXT NOT NULL, kind TEXT NOT NULL, symbol TEXT, direction TEXT, scan TEXT,
     message TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 0
 );
-CREATE INDEX idx_alerts_created ON alerts (created_at);
+CREATE INDEX idx_outbox_created ON outbox (created_at);
 """
 
 
@@ -592,7 +592,7 @@ def _old_db(path: str) -> dict:
         ("2026-11-20 10:02:00", "health", None, None, None, "poller", 0),
         ("2026-11-20 10:03:00", "intraday_transition", "T", "up", "x", "m", 0),
     ]
-    conn.executemany("INSERT INTO alerts VALUES (?,?,?,?,?,?,?)", rows)
+    conn.executemany("INSERT INTO outbox VALUES (?,?,?,?,?,?,?)", rows)
     conn.commit()
     conn.close()
     return {"undelivered": 67, "delivered": 2, "other": 2}
@@ -613,10 +613,10 @@ async def test_historical_undelivered_rows_are_expired_without_dispatch(tmp_path
         pass
     with sqlite3.connect(path) as conn:
         by = dict(
-            conn.execute("SELECT COALESCE(engine_status, 'none'), COUNT(*) FROM alerts GROUP BY 1")
+            conn.execute("SELECT COALESCE(engine_status, 'none'), COUNT(*) FROM outbox GROUP BY 1")
         )
         note = conn.execute(
-            "SELECT engine_note FROM alerts WHERE engine_status = 'expired'"
+            "SELECT engine_note FROM outbox WHERE engine_status = 'expired'"
         ).fetchone()[0]
     assert by == {"expired": counts["undelivered"], "none": counts["delivered"] + counts["other"]}
     assert "never dispatched" in note
@@ -628,7 +628,7 @@ async def test_historical_undelivered_rows_are_expired_without_dispatch(tmp_path
         pass
     with sqlite3.connect(path) as conn:
         assert (
-            conn.execute("SELECT COUNT(*) FROM alerts WHERE engine_status = 'expired'").fetchone()[
+            conn.execute("SELECT COUNT(*) FROM outbox WHERE engine_status = 'expired'").fetchone()[
                 0
             ]
             == 67
@@ -675,12 +675,12 @@ def _naive_claim(row_id: int, barrier: threading.Barrier) -> bool:
     conn = sqlite3.connect(ingest_outbox.DB_PATH, timeout=5)
     try:
         status = conn.execute(
-            "SELECT engine_status FROM alerts WHERE rowid = ?", (row_id,)
+            "SELECT engine_status FROM outbox WHERE rowid = ?", (row_id,)
         ).fetchone()[0]
         barrier.wait()  # every worker has now read 'pending'
         if status != "pending":
             return False
-        conn.execute("UPDATE alerts SET engine_status = 'claimed' WHERE rowid = ?", (row_id,))
+        conn.execute("UPDATE outbox SET engine_status = 'claimed' WHERE rowid = ?", (row_id,))
         conn.commit()
         return True
     finally:
@@ -733,7 +733,7 @@ def test_the_same_signal_in_the_same_minute_is_queued_once(env):
     first = alerts.record("trade_signal", "m", symbol="X", direction="up", scan="s", strategy="S")
     second = alerts.record("trade_signal", "m", symbol="X", direction="up", scan="s", strategy="S")
     with sqlite3.connect(ingest_outbox.DB_PATH) as conn:
-        n = conn.execute("SELECT COUNT(*) FROM alerts WHERE kind = 'trade_signal'").fetchone()[0]
+        n = conn.execute("SELECT COUNT(*) FROM outbox WHERE kind = 'trade_signal'").fetchone()[0]
     assert first is True and second is False and n == 1
 
 
@@ -1028,12 +1028,12 @@ def test_migration_status_changes_nothing_and_apply_is_idempotent(tmp_path, caps
     assert mig.run(path) == 0
     assert "expired 67 undelivered row(s)" in capsys.readouterr().out
     with sqlite3.connect(path) as conn:
-        cols = {r[1] for r in conn.execute("PRAGMA table_info(alerts)")}
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(outbox)")}
         statuses = dict(
-            conn.execute("SELECT COALESCE(engine_status, 'none'), COUNT(*) FROM alerts GROUP BY 1")
+            conn.execute("SELECT COALESCE(engine_status, 'none'), COUNT(*) FROM outbox GROUP BY 1")
         )
         delivered_untouched = conn.execute(
-            "SELECT COUNT(*) FROM alerts WHERE delivered = 1 AND engine_status IS NULL"
+            "SELECT COUNT(*) FROM outbox WHERE delivered = 1 AND engine_status IS NULL"
         ).fetchone()[0]
     assert {n for n, _ in ingest_outbox.OUTBOX_COLUMNS} <= cols
     assert statuses == {"expired": 67, "none": 4}
@@ -1059,7 +1059,7 @@ def test_migration_and_the_poller_connection_reach_the_same_schema(tmp_path, mon
             return (
                 sorted(
                     r[1]
-                    for r in conn.execute("PRAGMA table_info(alerts)")
+                    for r in conn.execute("PRAGMA table_info(outbox)")
                     if r[1].startswith("engine_")
                 ),
                 sorted(
@@ -1070,7 +1070,7 @@ def test_migration_and_the_poller_connection_reach_the_same_schema(tmp_path, mon
                 ),
                 dict(
                     conn.execute(
-                        "SELECT COALESCE(engine_status, 'none'), COUNT(*) FROM alerts GROUP BY 1"
+                        "SELECT COALESCE(engine_status, 'none'), COUNT(*) FROM outbox GROUP BY 1"
                     )
                 ),
             )
@@ -1353,7 +1353,7 @@ def _old_poller_row(kind, strategy, age, delivered=0, scan="Runaway"):
     )
     with sqlite3.connect(ingest_outbox.DB_PATH) as conn:
         conn.execute(
-            "INSERT INTO alerts (created_at, kind, symbol, direction, scan, message, delivered, "
+            "INSERT INTO outbox (created_at, kind, symbol, direction, scan, message, delivered, "
             "strategy) VALUES (?, ?, 'TCS', 'up', ?, ?, ?, ?)",
             (created, kind, scan, msg, delivered, strategy),
         )
@@ -1405,7 +1405,7 @@ def test_the_migration_adds_the_owner_column_idempotently(tmp_path, capsys):
     assert migration.run(path) == 0
     assert migration.run(path) == 0
     with sqlite3.connect(path) as c:
-        assert "engine_owner" in {r[1] for r in c.execute("PRAGMA table_info(alerts)")}
+        assert "engine_owner" in {r[1] for r in c.execute("PRAGMA table_info(outbox)")}
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1953,7 +1953,7 @@ def _raw_row(created_at, *, status=None, kind="trade_signal", message=None, clai
     text = message or alerts.build_trade_signal_message(_plan(), strategy, "Runaway")
     with sqlite3.connect(ingest_outbox.DB_PATH) as conn:
         conn.execute(
-            "INSERT INTO alerts (created_at, kind, symbol, direction, scan, message, delivered, "
+            "INSERT INTO outbox (created_at, kind, symbol, direction, scan, message, delivered, "
             "strategy, engine_status, engine_channel, engine_claimed_at, engine_attempts) "
             "VALUES (?, ?, 'TCS', 'up', 'Runaway', ?, 0, ?, ?, ?, ?, ?)",
             (
@@ -1983,7 +1983,7 @@ async def test_a_row_with_an_unreadable_time_stamp_does_not_stop_adoption(env, l
     bad = _raw_row(BAD_STAMP)
     good = _old_poller_row("trade_signal", "BREAKINGTRADE", age=5)
     with sqlite3.connect(ingest_outbox.DB_PATH) as conn:
-        conn.execute("UPDATE alerts SET engine_status = NULL WHERE rowid = ?", (bad,))
+        conn.execute("UPDATE outbox SET engine_status = NULL WHERE rowid = ?", (bad,))
     counts = ingest_outbox.adopt_unowned(now=datetime.now(UTC))
     assert counts["failed"] == 1 and counts["adopted"] == 1
     assert _status(bad) == "failed" and _status(good) == "pending"

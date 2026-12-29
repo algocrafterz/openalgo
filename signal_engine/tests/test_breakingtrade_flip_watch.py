@@ -150,7 +150,7 @@ def test_flip_message_links_back_to_the_original_signal(monkeypatch, tmp_path):
     # entry time this test is exercising, so find_last_alert's before-cutoff can see it.
     with alerts._connect() as conn:
         conn.execute(
-            "UPDATE alerts SET created_at = '2026-09-07 09:55:00' WHERE message_id = 555"
+            "UPDATE outbox SET created_at = '2026-09-07 09:55:00' WHERE message_id = 555"
         )
     _make_trades_db(flip_watch._TRADES_DB, _open_long())
     flipped = _snapshot(open_type_dir="down", tail="sell_tail")
@@ -159,7 +159,7 @@ def test_flip_message_links_back_to_the_original_signal(monkeypatch, tmp_path):
 
     with alerts._connect() as conn:
         message = conn.execute(
-            "SELECT message FROM alerts WHERE kind = 'structure_flip'"
+            "SELECT message FROM outbox WHERE kind = 'structure_flip'"
         ).fetchone()[0]
     assert "https://t.me/c/4379472313/555" in message
 
@@ -182,7 +182,7 @@ def test_record_persists_message_id():
         "trade_signal", "text", symbol="TCS", deliver=False, delivered=True, message_id=42
     )
     with alerts._connect() as conn:
-        stored = conn.execute("SELECT message_id FROM alerts WHERE symbol = 'TCS'").fetchone()
+        stored = conn.execute("SELECT message_id FROM outbox WHERE symbol = 'TCS'").fetchone()
     assert stored[0] == 42
 
 
@@ -192,14 +192,14 @@ def test_find_last_alert_respects_the_before_cutoff():
     )
     with alerts._connect() as conn:
         conn.execute(
-            "UPDATE alerts SET created_at = '2026-09-07 09:00:00' WHERE message_id = 1"
+            "UPDATE outbox SET created_at = '2026-09-07 09:00:00' WHERE message_id = 1"
         )
     alerts.record(
         "trade_signal", "new", symbol="TCS", deliver=False, delivered=True, message_id=2,
     )
     with alerts._connect() as conn:
         conn.execute(
-            "UPDATE alerts SET created_at = '2026-09-07 11:00:00' WHERE message_id = 2"
+            "UPDATE outbox SET created_at = '2026-09-07 11:00:00' WHERE message_id = 2"
         )
 
     found = alerts.find_last_alert("TCS", "trade_signal", before=datetime(2026, 9, 7, 10, 0))

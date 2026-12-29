@@ -763,7 +763,7 @@ def _forbidden_http(state):
 def _rows():
     with alerts._connect() as conn:
         return conn.execute(
-            "SELECT kind, symbol, message, delivered, message_id, strategy, scan FROM alerts "
+            "SELECT kind, symbol, message, delivered, message_id, strategy, scan FROM outbox "
             "ORDER BY rowid"
         ).fetchall()
 
@@ -795,7 +795,7 @@ def test_alert_trade_signal_posts_nothing_and_queues_for_the_engine(
         ((row_kind, message, delivered, row_strategy, status, engine_channel, sig_id),) = (
             conn.execute(
                 "SELECT kind, message, delivered, strategy, engine_status, engine_channel, "
-                "engine_sig_id FROM alerts"
+                "engine_sig_id FROM outbox"
             ).fetchall()
         )
     group = {
@@ -827,7 +827,7 @@ def test_send_tp_hit_queues_the_exit_for_the_entrys_channel(transport, kind, str
         ((row_kind, message, delivered, row_strategy, scan, status, engine_channel, sig_id),) = (
             conn.execute(
                 "SELECT kind, message, delivered, strategy, scan, engine_status, engine_channel, "
-                "engine_sig_id FROM alerts"
+                "engine_sig_id FROM outbox"
             ).fetchall()
         )
     assert message == (
@@ -847,7 +847,7 @@ def test_a_failing_telegram_cannot_affect_a_queued_signal(transport):
     tp_watch._send_tp_hit("TCS", "up", 2296.1, "TP1", 50.0, "BREAKINGTRADE", "trade_signal")
     assert transport.posts == []
     with alerts._connect() as conn:
-        assert conn.execute("SELECT engine_status FROM alerts").fetchall() == [
+        assert conn.execute("SELECT engine_status FROM outbox").fetchall() == [
             ("pending",),
             ("pending",),
         ]
@@ -916,7 +916,7 @@ def test_an_outbox_only_channel_has_no_chat_to_post_to(transport, phase):
 
 _REFUSED_KINDS = sorted(
     (set(alerts._CHANNEL_GROUP_BY_KIND) - alerts._SIGNAL_KINDS)
-    | {"btst", "btst_empty", "health", "tp_hit", "eod_summary", "intraday_transition", "unknown"}
+    | {"health", "tp_hit", "eod_summary", "intraday_transition", "unknown"}
 )
 
 
@@ -930,30 +930,15 @@ def test_send_refuses_every_kind_that_is_not_a_trade_signal(transport, kind):
 def test_notification_helpers_record_and_post_nothing(transport):
     from datetime import datetime
 
-    import pandas as pd
-
-    watch = pd.DataFrame(
-        [
-            {
-                "symbol": "SWIGGY",
-                "price": 276.1,
-                "change_pct": 2.53,
-                "delivery_pct": 0.807,
-                "day_type": "Normal Var",
-            }
-        ]
-    )
     when = datetime(2026, 11, 12, 11, 16)
     alerts.alert_transitions({"Volume Scan": ["SBIN"]}, when)
-    alerts.alert_btst(watch, when)
-    alerts.alert_btst(None, when)
     alerts.alert_health("slow poll")
     alerts.alert_started("analyze", True, "09:20-15:15", 3)
     alerts.alert_stopped(10, 2)
     alerts.record("intraday_transition", "x")  # deliver=True still goes through send()
     assert transport.posts == []
     kinds = [r[0] for r in _rows()]
-    assert {"intraday_transition", "btst", "btst_empty", "health"} <= set(kinds)
+    assert {"intraday_transition", "health"} <= set(kinds)
     assert all(r[3] == 0 for r in _rows())
 
 

@@ -136,7 +136,7 @@ def test_transitions_message_explains_the_call_in_plain_english():
     """The whole point: a trader reading 'GapDnRescue' on its own shouldn't have to look it up."""
     alerts.alert_transitions({"Gap-Down Rescue": ["KEI"]}, datetime(2026, 9, 4, 11, 16))
     with alerts._connect() as conn:
-        message = conn.execute("SELECT message FROM alerts LIMIT 1").fetchone()[0]
+        message = conn.execute("SELECT message FROM outbox LIMIT 1").fetchone()[0]
     assert "bought it back" in message
     assert "(GapDnRescue)" in message
 
@@ -172,7 +172,7 @@ def _plan(**overrides):
 def test_trade_signal_includes_the_reason_when_a_scan_name_is_given():
     alerts.alert_trade_signal(_plan(), scan_name="Gap-Down Rescue")
     with alerts._connect() as conn:
-        message = conn.execute("SELECT message FROM alerts LIMIT 1").fetchone()[0]
+        message = conn.execute("SELECT message FROM outbox LIMIT 1").fetchone()[0]
     assert "Reason: Gapped down but buyers stepped in" in message
 
 
@@ -180,7 +180,7 @@ def test_trade_signal_omits_the_reason_line_when_no_scan_name_is_given():
     """No scan (e.g. a manually-tested plan) must not print a bogus reason."""
     alerts.alert_trade_signal(_plan())
     with alerts._connect() as conn:
-        message = conn.execute("SELECT message FROM alerts LIMIT 1").fetchone()[0]
+        message = conn.execute("SELECT message FROM outbox LIMIT 1").fetchone()[0]
     assert "Reason:" not in message
 
 
@@ -201,7 +201,7 @@ def test_trade_signal_shows_r_r_for_a_real_trade_plan():
     )
     alerts.alert_trade_signal(plan)
     with alerts._connect() as conn:
-        message = conn.execute("SELECT message FROM alerts LIMIT 1").fetchone()[0]
+        message = conn.execute("SELECT message FROM outbox LIMIT 1").fetchone()[0]
     assert "R:R: 1:0.99" in message  # (2296.1 - 2283.1) / 13.1 - the TP actually sent
     # The ladder is still reported, under its own label rather than as R:R.
     assert "Runner target (not traded yet): 2309.1 = 1:1.98" in message
@@ -213,7 +213,7 @@ def test_trade_signal_with_a_reason_still_parses_as_a_valid_signal():
 
     alerts.alert_trade_signal(_plan(), scan_name="Gap-Down Rescue")
     with alerts._connect() as conn:
-        message = conn.execute("SELECT message FROM alerts LIMIT 1").fetchone()[0]
+        message = conn.execute("SELECT message FROM outbox LIMIT 1").fetchone()[0]
     signal = parser.parse(message)
     assert signal is not None
     assert signal.symbol == "TCS"
@@ -225,33 +225,6 @@ def test_no_transitions_records_nothing():
     ignore the channel."""
     assert alerts.alert_transitions({}, datetime(2026, 9, 4, 11, 16)) == 0
     assert alerts.history().empty
-
-
-def _watchlist():
-    return pd.DataFrame(
-        [
-            {
-                "symbol": "SWIGGY",
-                "price": 276.1,
-                "change_pct": 2.53,
-                "delivery_pct": 0.807,
-                "day_type": "Normal Var",
-            }
-        ]
-    )
-
-
-def test_btst_alert_records_the_candidate():
-    assert alerts.alert_btst(_watchlist(), datetime(2026, 9, 4, 14, 50)) == 1
-    stored = alerts.history()
-    assert len(stored) == 1
-    assert stored.iloc[0]["scan"] == "BTST"
-
-
-def test_empty_btst_list_is_still_recorded():
-    """A day with no candidates is a data point, not a non-event."""
-    alerts.alert_btst(pd.DataFrame(), datetime(2026, 9, 4, 14, 50))
-    assert alerts.history().iloc[0]["kind"] == "btst_empty"
 
 
 # ---------------------------------------------------------------------------
@@ -424,7 +397,7 @@ def test_watchlist_trade_signal_uses_the_full_unabbreviated_strategy_name():
         _plan(), strategy="BREAKINGTRADE-WATCHLIST", kind="trade_signal_watchlist"
     )
     with alerts._connect() as conn:
-        message, kind = conn.execute("SELECT message, kind FROM alerts LIMIT 1").fetchone()
+        message, kind = conn.execute("SELECT message, kind FROM outbox LIMIT 1").fetchone()
     assert message.startswith("BREAKINGTRADE-WATCHLIST LONG")
     assert kind == "trade_signal_watchlist"
 
@@ -434,25 +407,9 @@ def test_confirmed_trade_signal_still_defaults_to_the_original_strategy_and_kind
     unchanged - the new kind/strategy params are additive, not a breaking rename."""
     alerts.alert_trade_signal(_plan())
     with alerts._connect() as conn:
-        message, kind = conn.execute("SELECT message, kind FROM alerts LIMIT 1").fetchone()
+        message, kind = conn.execute("SELECT message, kind FROM outbox LIMIT 1").fetchone()
     assert message.startswith("BREAKINGTRADE LONG")
     assert kind == "trade_signal"
-
-
-def test_a_btst_notice_never_reaches_a_strategy_channel(monkeypatch):
-    """BTST once had its own channel mapping. It is now recorded only: send() refuses the kind
-    before any lookup, so it can never land in a strategy channel that does exist."""
-    monkeypatch.setattr(alerts, "_env", lambda: {"BREAKINGTRADE_BOT_TOKEN": "123:abc"})
-    monkeypatch.setattr(
-        _se_config,
-        "settings",
-        _fake_settings(channels=[TelegramChannel(name="intraday-breakingtrade-analyze", id=-100)]),
-    )
-    posted = []
-    monkeypatch.setattr(alerts.httpx, "post", lambda *a, **k: posted.append(k) or _FakeResponse())
-    assert _real_send("BTST list", kind="btst") == (False, None)
-    assert _real_send("BTST list", kind="btst_empty") == (False, None)
-    assert posted == []
 
 
 # ---------------------------------------------------------------------------

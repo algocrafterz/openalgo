@@ -16,7 +16,7 @@ WHAT IS CHECKED (three categories, same as the manual review this replaces)
            no broker fill exists that the engine never sent; nothing is still open at EOD;
            and reconcile.py's canary confirms trades.db's P&L agrees with the broker's own.
   SIGNAL - did the trade signals the scanner posts into the strategy channels actually
-           leave? BreakingTrade's own delivered/undelivered count from its alerts table; and
+           leave? BreakingTrade's own delivered/undelivered count from its outbox table; and
            a live (read-only) check that the Telegram session the listener uses is still
            authorized.
   SYSTEM - anything the trading logic itself didn't cause: config sanity, DB reachability,
@@ -207,7 +207,7 @@ def check_execution_integrity(mode: str, day: str) -> str:
 # ── SIGNAL ───────────────────────────────────────────────────────────────────
 
 def check_breakingtrade_alert_delivery(day: str) -> str:
-    """BreakingTrade's own alerts table already records delivered=0/1 per alert (see
+    """BreakingTrade's own outbox table already records delivered=0/1 per alert (see
     alerts.py's send()) - this is the one strategy family where "was it actually sent" has
     a direct answer in the data instead of needing a log grep.
 
@@ -222,13 +222,13 @@ def check_breakingtrade_alert_delivery(day: str) -> str:
     conn = sqlite3.connect(store._DB_PATH)
     try:
         total, delivered = conn.execute(
-            "SELECT COUNT(*), COALESCE(SUM(delivered), 0) FROM alerts WHERE date(created_at) = ? "
+            "SELECT COUNT(*), COALESCE(SUM(delivered), 0) FROM outbox WHERE date(created_at) = ? "
             "AND kind IN ('trade_signal', 'trade_signal_watchlist', 'trade_signal_ri', "
             "'trade_signal_tail', 'tp_hit')",
             (day,),
         ).fetchone()
     except sqlite3.OperationalError:
-        return "OK — no alerts table yet"
+        return "OK — no outbox table yet"
     finally:
         conn.close()
     if total == 0:

@@ -6,7 +6,7 @@ banner, once per issue per day (the first occurrence), and followed by a RECOVER
 when it clears. Plain text only: the banner is capital letters and rules, no icons.
 
 Nothing is sent to Telegram (outgoing notifications were removed in November 2026). Each
-banner is logged at ERROR and recorded as a `health` row in the alerts table, never posted:
+banner is logged at ERROR and recorded as a `health` row in the outbox table, never posted:
 strategy channels carry trade signals only (see alerts._SIGNAL_KINDS).
 """
 

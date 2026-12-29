@@ -252,7 +252,7 @@ def _tpo_cell(value) -> str:
 
 #: Column of the raw frame that carries the point-in-time fields of each row (a dict per row,
 #: see market_profile_point_in_time / volume_point_in_time). The extractor copies its keys into
-#: the normalized frame, and from there they land in snapshots.payload.
+#: the normalized frame, and from there they land in poll_data.payload.
 POINT_IN_TIME_COLUMN = "_point_in_time"
 
 #: failedAuctions[] item key -> stored key (the vendor's names as in the 2026-11-11 fixture).
