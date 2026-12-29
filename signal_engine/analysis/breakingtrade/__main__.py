@@ -71,35 +71,38 @@ def _ist_now():
 #   10:16-13:00  Day Type is now valid. The guide calls the C period (10:15-10:45) the "first
 #                breakout window - decision point"; Breakaway, Live Print and Value Migration
 #                all live here. This is where the confirmed trend entries actually appear.
-#   13:00-15:00  Off. Lunch trap, and the guide warns against chasing a breakout once the
-#                day's range is already spent.
-#   14:50/15:05/15:10  The BTST decision window. Since 2026-08-03 the NSE runs a Closing
-#                Auction Session and continuous trading in F&O stocks ENDS AT 15:15, so a
-#                delivery order has to be placed before then. The K session (14:15-14:45) is
-#                complete at 14:45 and, per the vendor's own reporting, is EVENTUALLY published
-#                for 100% of names - but not immediately: 2026-09-08/09-09 both found K barely
-#                populated (2-4%) at a live 14:50 poll, minutes after the session closed, and L
-#                (14:45-15:15) even sparser that early. A 15:10 mark was added so the vendor has
-#                a full 25 minutes of L-session time to publish before the read is taken, versus
-#                5 minutes at 14:50 - still 5 minutes clear of the 15:15 cutoff. Polling at
-#                15:20 - as this schedule first did - produces a list that can no longer be
-#                traded that day.
+#   13:00 on     Off. Lunch trap, and the guide warns against chasing a breakout once the
+#                day's range is already spent. The 14:50 poll (BTST decision window and intraday
+#                scorecard) was removed 2026-12-29 by the owner: BTST is gone and the scorecard
+#                is dropped; the last regular mark is 12:46. Consequence: the Breakaway window
+#                (12:46-13:00) and Value Migration (13:00-14:00) never see a fresh table.
 # The volume scanner's columns are half-hour buckets plus a cumulative Surge x, so polling it
 # every five minutes re-reads numbers that have not changed. These marks straddle each bucket
-# close, and 15:05/15:10 carry the K/L/M accumulation read the BTST list needs.
+# close (the :05/:10 marks are the 09:20-10:30 grid; none from 13:00).
 VOLUME_FETCH_MINUTES = (5, 10, 16, 46, 50)
 
 POLL_WINDOWS = (
     (time(9, 20), time(10, 30), (0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55)),
     (time(10, 30), time(13, 0), (1, 16, 31, 46)),
-    # Tail-retry marks (BREAKINGTRADE-TAIL, owner 2026-12-29). The vendor stamp lags the poll by
-    # 2-4 min, so the :46 poll after a TPO close (C 10:45, D 11:15, E 11:45) can still carry a
-    # pre-close stamp and tail_watch defers the tail; the next regular poll is 15 min later, past
-    # TAIL_MAX_DELAY_MIN (8). 10:50/11:20/11:50 retry it ~5 min after the close. (:20 and :50 only
-    # within this window; the 11:50 mark is the last one, nothing at 12:20/12:50.)
-    (time(10, 50), time(11, 50), (50, 20)),
-    (time(14, 50), time(15, 10), (50, 5, 10)),
+    # The 10:50/11:20/11:50 tail-retry marks (added 2026-12-29 for BREAKINGTRADE-TAIL only) are
+    # subsumed by the tail burst polls below, which cover close+1..close+6 every minute.
 )
+
+# BREAKINGTRADE-TAIL burst polls (owner 2026-12-29). The vendor stamp lags the wall clock by 2-5
+# minutes, so the first regular poll after a TPO close (B 10:15, C 10:45, D 11:15, E 11:45) often
+# carries a pre-close table, and the next regular poll is past TAIL_MAX_DELAY_MIN (8). So after
+# each B-E close the Market Profile table is fetched every minute from close+1 to close+6, until
+# a table stamped at or after the close has been processed by tail_watch with no tail of that
+# letter left undecided (a deferral, e.g. bars not available yet, keeps the burst going).
+#   - JSON path only (fetch_api_only): no browser, no sign-in, no login-guard call. A signed-out
+#     session skips the burst poll quietly; the regular marks sign in under the guard.
+#   - Market Profile only (no volume scanner) and tail_watch only: no scans, alerts, flip or
+#     entry watch, so every other consumer keeps its regular-mark cadence.
+#   - A burst mark is due only inside its own minute (no catch-up grace): a missed one is dropped,
+#     the next minute's mark is the retry. A regular mark in the same minute (10:20, 10:46,
+#     11:16, 11:46) takes precedence and is not doubled.
+#   - A vendor table already stored (same stamp) is not stored again.
+TAIL_BURST_MINUTES = 6
 
 
 def _load_snapshots(args) -> tuple:
@@ -231,12 +234,11 @@ def _within_poll_hours(now: time) -> bool:
     """True while `now` sits inside a scheduled POLL_WINDOWS window (plus a short trailing
     buffer) - NOT the same thing as "market hours".
 
-    POLL_WINDOWS has a deliberate ~2-hour gap between the 10:30-13:00 window and 14:50-15:10
-    (see its own "13:00-15:00 Off" comment - lunch trap, nothing worth polling for). Silence
-    there is the SCHEDULE working, not a failure. Treating "no poll in the last
-    HEARTBEAT_STALE_MINUTES" as failure regardless of the schedule fired a false "no successful
-    poll" alert every single trading day at ~13:21 (and again at ~14:21, hourly, until the 14:50
-    window resumed) - see 2026-09-06 and 2026-09-07's breakingtrade_poller.log. A watchdog that
+    POLL_WINDOWS ends at 13:00; from then on (the 14:50 mark was removed 2026-12-29) the
+    process may keep running for tp_watch until AUTO_STOP_TIME. Silence there is the SCHEDULE
+    working, not a failure. Treating "no poll in the last HEARTBEAT_STALE_MINUTES" as failure
+    regardless of the schedule fired a false "no successful poll" alert every trading day at
+    ~13:21 (and hourly after that) - see 2026-09-06 and 2026-09-07's poller log. A watchdog that
     cries wolf on a known, intentional gap trains the reader to ignore it exactly on the day it
     is right.
     """
@@ -286,18 +288,6 @@ def check_fresh(captured_at, now) -> None:
 BTST_ENABLED = False
 
 
-def _btst_window_disabled(captured_at) -> None:
-    """The 14:45+ window with BTST off: no carry list, but the intraday summary still goes out."""
-    from signal_engine.analysis.breakingtrade import eod_summary
-
-    try:
-        day = captured_at.strftime("%Y-%m-%d")
-        if eod_summary.alert_intraday_eod_summary(day, captured_at):
-            print("  paper: intraday EOD summary sent")
-    except Exception as exc:
-        print(f"  intraday EOD summary failed: {type(exc).__name__}: {exc}")
-
-
 #: From this time the vendor should show value-area classes. An empty tpo_pos column after it is
 #: a problem worth a message (BUG-021, Option B). Before it, an empty column is expected.
 TPO_POS_EXPECTED_BY = time(10, 0)
@@ -323,15 +313,19 @@ def _tpo_pos_watch(market_profile, captured_at) -> None:
 
 def _fetch_and_report(
     store_it: bool, want_volume: bool, debug_dir, btst_mode: bool = False, session=None
-) -> None:
-    """One poll: fetch, store, run the scans, and report only what is NEW since last poll."""
+):
+    """One poll: fetch, store, run the scans, and report only what is NEW since last poll.
+
+    Returns (vendor captured_at, market-profile frame) when tail_watch ran on this poll, else
+    None; _watch uses it to end a BREAKINGTRADE-TAIL burst early.
+    """
     from signal_engine.analysis.breakingtrade import alerts, fetcher, store
 
     if session is None:
         with fetcher.ScannerSession(debug_dir=debug_dir) as owned:
-            _fetch_and_report(store_it, want_volume, debug_dir, btst_mode, session=owned)
-        return
+            return _fetch_and_report(store_it, want_volume, debug_dir, btst_mode, session=owned)
 
+    tail_seen = None
     mp_snapshot = session.fetch("market_profile")
     vol_snapshot = session.fetch("volume") if want_volume else None
 
@@ -388,51 +382,9 @@ def _fetch_and_report(
         _print_btst(mp_snapshot.frame, vol_snapshot.frame if vol_snapshot else None, captured_at)
         return
 
-    # The BTST decision window (14:50/15:05) alerts the carry list; every other poll alerts only
-    # names that ENTERED a scan on this poll. With BTST_ENABLED off the window still does
-    # nothing new for scans (same as before), it just skips the carry list.
-    btst_window = store_it and vol_snapshot is not None and captured_at.time() >= time(14, 45)
-    if btst_window and not BTST_ENABLED:
-        _btst_window_disabled(captured_at)
-    elif btst_window:
-        from signal_engine.analysis.breakingtrade import btst
-
-        try:
-            from signal_engine.analysis.breakingtrade import paper
-
-            watchlist = btst.candidates(mp_snapshot.frame, vol_snapshot.frame)
-            alerts.alert_btst(watchlist, captured_at)
-            # Paper-trade it rather than risking capital on an unproven list.
-            opened = paper.record_entries(watchlist, captured_at)
-            print(f"  paper: opened {opened} hypothetical positions")
-
-            # Save both reads for later comparison - "live" is what was actually actionable,
-            # "retrospective" is the K+L+M measurement-only read (never tradeable same-day, M
-            # has not traded yet at this poll time either - this captures whatever of it exists
-            # so far; a --backfill re-run the next day, once M has fully settled, overwrites
-            # this with the complete picture). See btst.retrospective_candidates()'s docstring.
-            trade_day = captured_at.strftime("%Y-%m-%d")
-            store.save_btst_candidates(trade_day, "live", watchlist)
-            retrospective = btst.retrospective_candidates(mp_snapshot.frame, vol_snapshot.frame)
-            store.save_btst_candidates(trade_day, "retrospective", retrospective)
-            # Settle anything still open from an earlier day now that this poll's snapshot
-            # gives settle_open_trades() a next-session close to settle against. Only called
-            # from the 14:45+ block (not every poll) so an early-morning read of the new day
-            # never gets locked in as if it were the close.
-            settled = paper.settle_open_trades()
-            if settled:
-                print(f"  paper: settled {settled} previously open position(s)")
-
-            from signal_engine.analysis.breakingtrade import eod_summary
-
-            day = captured_at.strftime("%Y-%m-%d")
-            if eod_summary.alert_btst_eod_summary(day):
-                print("  paper: BTST EOD summary sent")
-            if eod_summary.alert_intraday_eod_summary(day, captured_at):
-                print("  paper: intraday EOD summary sent")
-        except Exception as exc:
-            print(f"  BTST alert failed: {type(exc).__name__}: {exc}")
-    elif store_it and not btst_window:
+    # Every poll alerts only names that ENTERED a scan on this poll. (The 14:50 BTST/EOD-summary
+    # window was removed 2026-12-29.)
+    if store_it:
         if new_by_scan:
             alerts.alert_transitions(new_by_scan, captured_at, mp_snapshot.frame)
             _emit_trade_signals(new_by_scan, mp_snapshot.frame, captured_at)
@@ -456,6 +408,7 @@ def _fetch_and_report(
             from signal_engine.analysis.breakingtrade import tail_watch
 
             queued = tail_watch.emit(mp_snapshot.frame, captured_at, _ist_now())
+            tail_seen = (captured_at, mp_snapshot.frame)
             if queued:
                 print(f"  tail_watch queued {queued} tail entr{'y' if queued == 1 else 'ies'}")
         except Exception as exc:
@@ -471,6 +424,7 @@ def _fetch_and_report(
     if store_it:
         total_new = sum(len(v) for v in new_by_scan.values())
         print(f"  {total_new} NEW (marked *) since the previous stored poll")
+    return tail_seen
 
 
 def _backfill(args) -> int:
@@ -535,10 +489,10 @@ RETRY_GAP_SECONDS = 120
 
 # The process self-terminates at this time rather than idling forever waiting for something
 # external (a cron job, poller.sh stop, a manually-typed Ctrl-C) to notice the day is over.
-# Nothing is ever scheduled this late - POLL_WINDOWS' last mark is 15:10, continuous F&O
+# Nothing is ever scheduled this late - POLL_WINDOWS' last mark is 12:46, continuous F&O
 # trading itself ends at 15:15 - so this is pure safety margin, not a real cutoff. Without it,
 # a forgotten `--watch` process holds a browser session open indefinitely; it would not poll or
-# alert again (nothing matches _due_marks past 15:10), but there is no reason to leave a headless
+# alert again (nothing matches _due_marks past 12:46), but there is no reason to leave a headless
 # Chromium and a login session running unattended overnight when the day's work is done.
 AUTO_STOP_TIME = time(15, 20)
 
@@ -569,6 +523,114 @@ def _due_marks(day) -> list:
             marks.append(cursor)
         cursor += _td(minutes=1)
     return marks
+
+
+def _tail_closes(day) -> list:
+    """[(letter, close datetime)] of the TPO periods BREAKINGTRADE-TAIL trades, in order."""
+    from datetime import datetime as _dt
+
+    from signal_engine.analysis.breakingtrade import tail_watch, trigger
+
+    return [(x, _dt.combine(day, trigger.TPO_WINDOWS[x][1])) for x in tail_watch.TAIL_LETTERS]
+
+
+def _tail_burst_marks(day) -> list:
+    """[(mark, letter)]: close+1..close+TAIL_BURST_MINUTES for each tail close, minus regular
+    marks (a regular poll in that minute already runs tail_watch)."""
+    from datetime import timedelta as _td
+
+    if not is_trading_day(day):
+        return []
+    regular = set(_due_marks(day))
+    return [
+        (close + _td(minutes=m), letter)
+        for letter, close in _tail_closes(day)
+        for m in range(1, TAIL_BURST_MINUTES + 1)
+        if close + _td(minutes=m) not in regular
+    ]
+
+
+def _due_tail_burst(now, done_marks: set, tails_done: set):
+    """The (mark, letter) burst poll due in this minute, or None. No catch-up: a burst mark is
+    due only while `now` is inside its own minute."""
+    for mark, letter in _tail_burst_marks(now.date()):
+        if letter in tails_done or mark in done_marks:
+            continue
+        if 0 <= (now - mark).total_seconds() < 60:
+            return mark, letter
+    return None
+
+
+def _tail_still_pending(frame, letter: str, day: str) -> bool:
+    """True while a stock whose first B-E tail is on `letter` is still undecided today."""
+    from signal_engine.analysis.breakingtrade import alerts, tail_watch
+    from signal_engine.analysis.breakingtrade.extractor import parse_tail_tpo
+
+    if frame is None or "tail_tpo" not in getattr(frame, "columns", []):
+        return False
+    for symbol, tail_tpo in zip(frame["symbol"], frame["tail_tpo"], strict=False):
+        pick = tail_watch.first_tail(parse_tail_tpo(tail_tpo))
+        if pick is not None and pick.letter == letter:
+            if not alerts.tail_decided_today(str(symbol), day):
+                return True
+    return False
+
+
+def _note_tail_progress(seen, tails_done: set, now) -> None:
+    """Stop the burst for every close that `seen` settles.
+
+    `seen` is (vendor captured_at, frame) of a poll whose tail_watch pass completed. A close is
+    settled once such a table is stamped at or after it and no tail of its letter is undecided.
+    """
+    if not seen:
+        return
+    captured_at, frame = seen
+    day = now.strftime("%Y-%m-%d")
+    try:
+        for letter, close in _tail_closes(now.date()):
+            if letter in tails_done or captured_at < close:
+                continue
+            if not _tail_still_pending(frame, letter, day):
+                tails_done.add(letter)
+    except Exception:  # noqa: BLE001 - not settled: the burst simply keeps polling to close+6
+        return
+
+
+def _tail_burst_wanted() -> bool:
+    """Burst polls run only while the BREAKINGTRADE-TAIL channel is enabled."""
+    from signal_engine.analysis.breakingtrade import alerts
+
+    try:
+        return alerts.tail_enabled()
+    except Exception:  # noqa: BLE001 - no config, no burst; the regular marks are untouched
+        return False
+
+
+def _tail_burst_poll(session) -> tuple:
+    """One burst poll: Market Profile over JSON only, stored once, then tail_watch.
+
+    Returns (seen, stored_stamp, note): `seen` is (captured_at, frame) when tail_watch ran,
+    `stored_stamp` the HH:MM stored by this poll or None. Raises StaleSnapshot on an old table.
+    """
+    from signal_engine.analysis.breakingtrade import store, tail_watch
+
+    snapshot = session.fetch_api_only("market_profile")
+    if snapshot is None:
+        return None, None, f"skipped, JSON path not usable ({session.api_note})"
+    captured_at = snapshot.captured_at
+    check_fresh(captured_at, _ist_now())
+    stamp = f"{captured_at:%H:%M}"
+    stored_stamp = None
+    if stamp in _stored_polls(captured_at.date()):
+        note = f"vendor table {stamp} already stored"
+    elif store.is_duplicate_of_last(snapshot):
+        return None, None, "identical to the previous snapshot - not stored (market likely closed)"
+    else:
+        store.save_snapshot(snapshot)
+        stored_stamp = stamp
+        note = f"stored vendor table {stamp}"
+    queued = tail_watch.emit(snapshot.frame, captured_at, _ist_now())
+    return (captured_at, snapshot.frame), stored_stamp, f"{note}, tail_watch queued {queued}"
 
 
 def _stored_polls(day) -> set:
@@ -784,6 +846,14 @@ def _watch(args) -> int:
     logger.info("poller starting; schedule:")
     for start_t, end_t, minutes in POLL_WINDOWS:
         logger.info(f"  {start_t:%H:%M}-{end_t:%H:%M} on {', '.join(f':{m:02d}' for m in minutes)}")
+    logger.info(
+        "  tail burst (JSON only, market profile only, until a post-close table is processed): "
+        + ", ".join(
+            f"{close + timedelta(minutes=1):%H:%M}-"
+            f"{close + timedelta(minutes=TAIL_BURST_MINUTES):%H:%M}"
+            for _letter, close in _tail_closes(_ist_now().date())
+        )
+    )
 
     already_polls = _stored_polls(_ist_now().date())
 
@@ -821,6 +891,11 @@ def _watch(args) -> int:
     attempts_by_mark: dict = {}
     retry_not_before: dict = {}
     api_alerted: set = set()
+    # BREAKINGTRADE-TAIL burst state: letters whose close is settled (no more burst polls for
+    # it), and the vendor stamps stored by burst polls, which never count as a regular mark's
+    # stored poll (a regular mark always runs for the other consumers).
+    tails_done: set = set()
+    burst_stamps: set = set()
     started_at = _ist_now()
     last_keepalive = started_at
     script_version = None
@@ -862,10 +937,47 @@ def _watch(args) -> int:
                     0 <= age <= CATCH_UP_GRACE_MINUTES
                     and mark not in done_marks
                     and retry_not_before.get(mark, now) <= now
-                    and not _mark_stored(mark, _stored_polls(now.date()))
+                    and not _mark_stored(mark, _stored_polls(now.date()) - burst_stamps)
                 ):
                     pending = mark
                     break
+
+            # A tail burst poll runs only when no regular mark is due (one fetch per loop).
+            burst = None
+            if pending is None and args.store:
+                burst = _due_tail_burst(now, done_marks, tails_done)
+                if burst is not None and not _tail_burst_wanted():
+                    done_marks.add(burst[0])
+                    burst = None
+
+            if burst is not None:
+                burst_mark, burst_letter = burst
+                done_marks.add(burst_mark)  # one attempt; the next minute's mark is the retry
+                if session is None:
+                    session = fetcher.ScannerSession(debug_dir=args.debug_dir).__enter__()
+                started = _ist_now()
+                try:
+                    seen, stored_stamp, note = _tail_burst_poll(session)
+                    if stored_stamp:
+                        burst_stamps.add(stored_stamp)
+                    if seen is not None:
+                        last_success = last_keepalive = _ist_now()
+                        _note_tail_progress(seen, tails_done, _ist_now())
+                    settled = (
+                        f"; TPO {burst_letter} settled, no more burst polls for it"
+                        if burst_letter in tails_done
+                        else ""
+                    )
+                    logger.info(
+                        f"tail burst {burst_mark:%H:%M} (TPO {burst_letter}) in "
+                        f"{(_ist_now() - started).total_seconds():.0f}s: {note}{settled}"
+                    )
+                except StaleSnapshot as exc:
+                    logger.warning(f"tail burst {burst_mark:%H:%M} skipped, stale data: {exc}")
+                except Exception as exc:
+                    logger.warning(
+                        f"tail burst {burst_mark:%H:%M} failed: {type(exc).__name__}: {exc}"
+                    )
 
             if pending is not None:
                 if session is None:
@@ -875,10 +987,13 @@ def _watch(args) -> int:
                 want_volume = args.volume and pending.minute in VOLUME_FETCH_MINUTES
                 started = _ist_now()
                 try:
-                    _fetch_and_report(args.store, want_volume, args.debug_dir, session=session)
+                    seen = _fetch_and_report(
+                        args.store, want_volume, args.debug_dir, session=session
+                    )
                     took = (_ist_now() - started).total_seconds()
                     last_success = _ist_now()
                     done_marks.add(pending)
+                    _note_tail_progress(seen, tails_done, _ist_now())
                     logger.info(
                         f"poll {pending:%H:%M} ok in {took:.0f}s (volume={want_volume}, "
                         f"source={session.sources})"
@@ -964,7 +1079,7 @@ def _watch(args) -> int:
                         logger.warning("could not close the browser session cleanly")
                         session = None
 
-            # Keep the vendor session alive between polls (the 13:00-14:50 gap is long enough to
+            # Keep the vendor session alive between polls (the 13:00-15:30 gap is long enough to
             # idle it out) and notice a redeployed page: its script build id changes with every
             # vendor release, which is the earliest warning that the next poll may differ.
             if (
@@ -990,7 +1105,7 @@ def _watch(args) -> int:
                     logger.warning(f"keepalive failed: {type(exc).__name__}: {exc}")
 
             # Heartbeat: silence during a SCHEDULED poll window is the failure mode that cost
-            # 04-Sep - silence during the 13:00-14:50 gap between windows is just the schedule.
+            # 04-Sep - silence during the 13:00 onward gap after the last window is just the schedule.
             # A poller that has never succeeded today is the worst case, not a quiet one: use its
             # own start as the baseline so a day of failures from the first mark still alerts.
             baseline = last_success or started_at

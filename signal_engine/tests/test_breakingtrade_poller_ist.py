@@ -166,9 +166,14 @@ class TestPollWindows:
         assert run.fetches == 0
 
     def test_the_last_mark_of_the_day_is_fetched(self, monkeypatch, host_tz):
-        run = _Scenario(monkeypatch, _ist(15, 10, 30), host_tz)
+        run = _Scenario(monkeypatch, _ist(12, 46, 30), host_tz)
         run.run()
         assert run.fetches == 1
+
+    def test_the_removed_1450_mark_is_not_fetched(self, monkeypatch, host_tz):
+        run = _Scenario(monkeypatch, _ist(14, 50, 30), host_tz)
+        run.run()
+        assert run.fetches == 0
 
     def test_an_off_mark_minute_is_not_fetched(self, monkeypatch, host_tz):
         run = _Scenario(monkeypatch, _ist(12, 55, 0), host_tz)

@@ -10,6 +10,10 @@ Two defects seen in signal_engine/logs/breakingtrade_poller.log:
   the 15:20 auto-stop. Each start sent a STARTED and a stopped Telegram message (44 and 30 health
   messages on those days) and did no work.
 
+BREAKINGTRADE-TAIL burst polls (2026-12-29): after each B-E TPO close the Market Profile table
+is fetched every minute from close+1 to close+6 over the JSON path only (no browser, no sign-in,
+no volume), until a table stamped at or after the close has been processed by tail_watch.
+
 The real `_watch` loop runs against a scripted IST clock with every collaborator stubbed.
 """
 
@@ -17,8 +21,10 @@ from __future__ import annotations
 
 from argparse import Namespace
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pandas as pd
 import pytest
 
 from signal_engine.analysis.breakingtrade import __main__ as poller
@@ -57,13 +63,29 @@ def _own_instance_lock(monkeypatch, tmp_path):
 class _Run:
     """Drives `_watch` over a scripted clock; one loop iteration per clock tick."""
 
-    def __init__(self, monkeypatch, ticks, stored=(), stamp_offset_minutes=1, fail_first=0):
+    def __init__(
+        self,
+        monkeypatch,
+        ticks,
+        stored=(),
+        stamp_offset_minutes=1,
+        fail_first=0,
+        seen_offset_minutes=None,
+        burst_offset_minutes=-3,
+        burst_stores=None,
+        tail_on=True,
+    ):
         self.ticks = list(ticks)
         self.index = 0
         self.stored = set(stored)
         self.stamp_offset = stamp_offset_minutes
         self.fail_first = fail_first
         self.fetches = 0
+        # Regular polls return (stamp, frame) as if tail_watch ran when seen_offset is set.
+        self.seen_offset = seen_offset_minutes
+        self.burst_offset = burst_offset_minutes
+        self.burst_stores = burst_stores
+        self.bursts: list = []
         self.started_alert = MagicMock()
         self.stopped_alert = MagicMock()
         self.mode_check = MagicMock(return_value=("analyze", True))
@@ -74,6 +96,10 @@ class _Run:
         monkeypatch.setattr(poller, "_stored_polls", lambda day: set(self.stored))
         monkeypatch.setattr(poller, "_signals_sent_today", lambda: 0)
         monkeypatch.setattr(poller, "_fetch_and_report", self._fetch)
+        monkeypatch.setattr(poller, "_tail_burst_poll", self._burst)
+        monkeypatch.setattr(poller, "_tail_burst_wanted", lambda: tail_on)
+        # No tail is left undecided unless a test says so.
+        monkeypatch.setattr(poller, "_tail_still_pending", lambda frame, letter, day: False)
         monkeypatch.setattr(poller, "sleep", self._sleep)
         monkeypatch.setattr(review, "trading_mode", self.mode_check)
         monkeypatch.setattr(tp_watch, "check", lambda now: 0)
@@ -90,6 +116,20 @@ class _Run:
         # The vendor stamps the table with its own time, which is not the scheduled mark.
         stamp = self.ticks[self.index] + timedelta(minutes=self.stamp_offset)
         self.stored.add(f"{stamp:%H:%M}")
+        if self.seen_offset is not None:
+            now = self.ticks[self.index]
+            return now.replace(second=0) + timedelta(minutes=self.seen_offset), None
+        return None
+
+    def _burst(self, session):
+        now = self.ticks[self.index]
+        self.bursts.append(f"{now:%H:%M}")
+        stamp = now.replace(second=0) + timedelta(minutes=self.burst_offset)
+        stored = None
+        if self.burst_stores is not None:
+            stored = self.burst_stores
+            self.stored.add(stored)
+        return (stamp, None), stored, "test burst"
 
     def _sleep(self, seconds):
         self.index += 1
@@ -150,31 +190,258 @@ class TestStartAfterTheStopTime:
         run.stopped_alert.assert_called_once()
 
 
-class TestTailRetryMarks:
-    """BREAKINGTRADE-TAIL: marks ~5 min after the C/D/E TPO closes retry a deferred tail."""
+class TestRegularMarks:
+    """The 10:50/11:20/11:50 tail-retry marks are subsumed by the tail burst; the rest stays."""
 
-    def test_extra_marks_exist_and_regular_ones_are_kept(self):
+    def test_retry_window_is_gone_and_the_regular_grid_is_kept(self):
         marks = [f"{m:%H:%M}" for m in poller._due_marks(_at(10, 0).date())]
-        for extra in ("10:50", "11:20", "11:50"):
-            assert extra in marks
-        for regular in ("10:31", "10:46", "11:01", "11:16", "11:31", "11:46", "12:01", "12:46"):
+        for gone in ("10:50", "11:20", "11:50"):
+            assert gone not in marks
+        for regular in ("10:15", "10:20", "10:25", "10:30", "10:31", "10:46", "11:01", "11:16",
+                        "11:31", "11:46", "12:01", "12:46"):
             assert regular in marks
-        # Nothing new at 12:20/12:50 or at 10:20-style marks inside the 10:30+ window.
-        assert "12:20" not in marks and "12:50" not in marks and "13:20" not in marks
+        # 15 marks 09:20-10:30 (every 5), 10 marks 10:31-12:46; no mark at or after 13:00.
+        assert len(marks) == 25
 
-    def test_extra_marks_are_due_only_on_trading_days(self):
-        assert poller.is_due(_at(11, 20).time(), _at(11, 20).date())
-        assert not poller.is_due(_at(11, 20).time(), datetime(2026, 10, 17).date())  # Saturday
+    def test_no_mark_at_or_after_1300(self):
+        marks = [f"{m:%H:%M}" for m in poller._due_marks(_at(10, 0).date())]
+        assert max(marks) == "12:46"
+        assert not [m for m in marks if m >= "13:00"]
+        for gone in ("14:50", "15:05", "15:10"):
+            assert gone not in marks
+        assert len(poller.POLL_WINDOWS) == 2
 
-    @pytest.mark.parametrize("hh,mm", [(10, 50), (11, 20), (11, 50)])
-    def test_each_extra_mark_is_fetched_exactly_once(self, monkeypatch, hh, mm):
-        run = _Run(monkeypatch, _every_20s(_at(hh, mm, 5), 13), stamp_offset_minutes=-3)
+
+#: Burst marks when no close settles early: close+1..close+6, minus the regular marks 10:20,
+#: 10:46, 11:16 and 11:46, which already run tail_watch in that minute.
+EXPECTED_BURST = [
+    "10:16", "10:17", "10:18", "10:19", "10:21",
+    "10:47", "10:48", "10:49", "10:50", "10:51",
+    "11:17", "11:18", "11:19", "11:20", "11:21",
+    "11:47", "11:48", "11:49", "11:50", "11:51",
+]
+
+
+class TestTailBurstSchedule:
+    def test_burst_marks_are_close_plus_one_to_six_without_regular_minutes(self):
+        burst = poller._tail_burst_marks(_at(10, 0).date())
+        assert [f"{m:%H:%M}" for m, _letter in burst] == EXPECTED_BURST
+        letters = [letter for _m, letter in burst]
+        assert letters == ["B"] * 5 + ["C"] * 5 + ["D"] * 5 + ["E"] * 5
+        regular = set(poller._due_marks(_at(10, 0).date()))
+        assert not any(m in regular for m, _letter in burst)
+
+    def test_at_most_six_polls_per_close_including_the_regular_one(self):
+        day = _at(10, 0).date()
+        regular = {f"{m:%H:%M}" for m in poller._due_marks(day)}
+        for letter, close in poller._tail_closes(day):
+            window = {f"{close + timedelta(minutes=m):%H:%M}" for m in range(1, 7)}
+            burst = {f"{m:%H:%M}" for m, x in poller._tail_burst_marks(day) if x == letter}
+            assert burst | (window & regular) == window and len(window) == 6
+
+    def test_no_burst_marks_on_a_weekend(self):
+        assert poller._tail_burst_marks(datetime(2026, 10, 17).date()) == []
+
+    def test_burst_ends_inside_the_tail_late_window(self):
+        from signal_engine.analysis.breakingtrade import tail_watch
+
+        assert poller.TAIL_BURST_MINUTES < tail_watch.TAIL_MAX_DELAY_MIN
+
+
+class TestTailBurstLoop:
+    def test_burst_polls_every_minute_until_a_post_close_table_is_processed(self, monkeypatch):
+        # 10:46 regular poll stamped 10:42 (pre-close); bursts stamped 3 min behind the clock:
+        # 10:47 -> 10:44 (not yet), 10:48 -> 10:45 (>= close 10:45) settles TPO C.
+        ticks = _every_20s(_at(10, 46, 5), 3 * 7)
+        run = _Run(monkeypatch, ticks, stamp_offset_minutes=-4, seen_offset_minutes=-4)
         run.run()
         assert run.fetches == 1
+        assert sorted(set(run.bursts)) == ["10:47", "10:48"]
+        assert len(run.bursts) == 2  # once per minute, never twice in a minute
 
-    def test_the_46_poll_and_the_50_poll_are_both_taken(self, monkeypatch):
-        # A :46 poll stamped 3 min early, then the +4 min :50 poll - two fetches, no double poll.
-        ticks = _every_20s(_at(10, 46, 5), 3) + _every_20s(_at(10, 50, 5), 3)
-        run = _Run(monkeypatch, ticks, stamp_offset_minutes=-3)
+    def test_a_regular_poll_that_settles_the_close_stops_the_burst(self, monkeypatch):
+        # The 10:46 poll already carries a 10:45 table and tail_watch ran on it.
+        ticks = _every_20s(_at(10, 46, 5), 3 * 7)
+        run = _Run(monkeypatch, ticks, stamp_offset_minutes=-1, seen_offset_minutes=-1)
         run.run()
-        assert run.fetches == 2
+        assert run.fetches == 1 and run.bursts == []
+
+    def test_an_undecided_tail_keeps_the_burst_going_to_close_plus_six(self, monkeypatch):
+        ticks = _every_20s(_at(10, 46, 5), 3 * 10)  # to 10:55:45
+        run = _Run(monkeypatch, ticks, stamp_offset_minutes=-1, seen_offset_minutes=-1)
+        monkeypatch.setattr(poller, "_tail_still_pending", lambda frame, letter, day: True)
+        run.run()
+        assert run.bursts == ["10:47", "10:48", "10:49", "10:50", "10:51"]
+        assert run.fetches == 1  # nothing after 10:51 until the 11:01 mark
+
+    def test_b_burst_skips_the_regular_1020_minute(self, monkeypatch):
+        ticks = _every_20s(_at(10, 15, 5), 3 * 8)  # 10:15:05 to 10:22:45
+        # Every table stays stamped 10 min behind the clock, so B never settles: full burst.
+        run = _Run(monkeypatch, ticks, stamp_offset_minutes=-10, seen_offset_minutes=-10,
+                   burst_offset_minutes=-10)
+        run.run()
+        assert run.bursts == ["10:16", "10:17", "10:18", "10:19", "10:21"]
+        assert run.fetches == 2  # 10:15 and 10:20 regular polls, each once
+
+    def test_a_missed_burst_mark_is_dropped_not_fired_late(self, monkeypatch):
+        # Restart at 10:49:30: the 10:47 and 10:48 burst marks are gone. The regular 10:46 mark
+        # is still inside its 4-minute catch-up grace and goes first; the 10:49 burst mark is
+        # still inside its own minute and runs on the next loop.
+        ticks = _every_20s(_at(10, 49, 30), 3 * 4)
+        run = _Run(monkeypatch, ticks, stored={"10:11"}, burst_offset_minutes=-10)
+        run.run()
+        assert run.fetches == 1
+        assert run.bursts == ["10:49", "10:50", "10:51"]
+
+    def test_a_start_after_the_burst_window_fires_nothing(self, monkeypatch):
+        run = _Run(monkeypatch, _every_20s(_at(10, 52, 10), 6), stored={"10:42"})
+        run.run()
+        assert run.bursts == [] and run.fetches == 0
+
+    def test_no_burst_while_the_tail_channel_is_off(self, monkeypatch):
+        ticks = _every_20s(_at(10, 46, 5), 3 * 7)
+        run = _Run(monkeypatch, ticks, stamp_offset_minutes=-4, tail_on=False)
+        run.run()
+        assert run.bursts == [] and run.fetches == 1
+
+    def test_a_burst_stored_stamp_never_satisfies_a_regular_mark(self, monkeypatch):
+        # A burst at 10:19 that stored a table stamped 10:20 must not swallow the 10:20 mark.
+        ticks = _every_20s(_at(10, 19, 5), 6)
+        run = _Run(monkeypatch, ticks, stored={"10:11"}, burst_offset_minutes=-10,
+                   burst_stores="10:20")
+        run.run()
+        assert run.bursts == ["10:19"]
+        assert run.fetches == 1
+
+    def test_a_failed_burst_is_not_retried_inside_its_minute(self, monkeypatch):
+        ticks = _every_20s(_at(10, 47, 0), 3)
+        run = _Run(monkeypatch, ticks, stored={"10:42"})
+
+        def boom(session):
+            run.bursts.append("x")
+            raise RuntimeError("endpoint down")
+
+        monkeypatch.setattr(poller, "_tail_burst_poll", boom)
+        run.run()
+        assert run.bursts == ["x"]
+
+
+class _Snap:
+    def __init__(self, captured_at, frame=None):
+        self.kind = "market_profile"
+        self.captured_at = captured_at
+        self.frame = frame if frame is not None else pd.DataFrame(
+            {"symbol": ["TCS"], "price": [505.0], "tail_tpo": ["buy:C"]}
+        )
+
+
+class _ApiOnlySession:
+    """Only fetch_api_only exists; anything else (browser fetch, volume) fails the test."""
+
+    def __init__(self, snapshot, note=None):
+        self.snapshot = snapshot
+        self.api_note = note
+        self.calls = []
+
+    def fetch_api_only(self, scanner="market_profile"):
+        self.calls.append(scanner)
+        return self.snapshot
+
+    def fetch(self, *args, **kwargs):  # pragma: no cover - must never be reached
+        raise AssertionError("a burst poll must not use the browser-capable fetch")
+
+
+class TestTailBurstPoll:
+    @pytest.fixture
+    def env(self, monkeypatch, tmp_path):
+        from signal_engine.analysis.breakingtrade import store, tail_watch
+
+        monkeypatch.setattr(store, "_DB_PATH", str(tmp_path / "breakingtrade.db"))
+        store._connect().close()  # the live database always has its tables
+        monkeypatch.setattr(poller, "_ist_now", lambda: _at(10, 48, 10))
+        emitted = []
+        monkeypatch.setattr(
+            tail_watch, "emit", lambda frame, captured_at, now: emitted.append(captured_at) or 0
+        )
+        return SimpleNamespace(store=store, emitted=emitted)
+
+    def test_market_profile_only_over_json_and_stored_once(self, env):
+        session = _ApiOnlySession(_Snap(_at(10, 45)))
+        seen, stored, note = poller._tail_burst_poll(session)
+        assert session.calls == ["market_profile"]  # no volume scanner
+        assert stored == "10:45" and seen[0] == _at(10, 45)
+        assert env.emitted == [_at(10, 45)]
+        assert poller._stored_polls(_at(10, 45).date()) == {"10:45"}
+
+    def test_the_same_vendor_table_is_not_stored_twice(self, env, monkeypatch):
+        session = _ApiOnlySession(_Snap(_at(10, 45)))
+        poller._tail_burst_poll(session)
+        saves = []
+        monkeypatch.setattr(env.store, "save_snapshot", lambda snap: saves.append(snap))
+        seen, stored, note = poller._tail_burst_poll(session)
+        assert saves == [] and stored is None and "already stored" in note
+        assert env.emitted == [_at(10, 45), _at(10, 45)]  # tail_watch still retries deferrals
+        with env.store._connect() as conn:
+            assert conn.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0] == 1
+
+    def test_signed_out_session_skips_quietly(self, env):
+        session = _ApiOnlySession(None, note="session signed out")
+        seen, stored, note = poller._tail_burst_poll(session)
+        assert seen is None and stored is None and "session signed out" in note
+        assert env.emitted == []
+
+    def test_a_stale_table_raises_and_is_not_stored(self, env):
+        session = _ApiOnlySession(_Snap(_at(10, 40)))
+        with pytest.raises(poller.StaleSnapshot):
+            poller._tail_burst_poll(session)
+        assert poller._stored_polls(_at(10, 40).date()) == set()
+
+    def test_fetch_api_only_never_opens_a_browser_or_touches_the_login_guard(self, monkeypatch):
+        from signal_engine.analysis.breakingtrade import fetcher as real_fetcher
+        from signal_engine.analysis.breakingtrade import login_guard
+
+        session = real_fetcher.ScannerSession()
+        monkeypatch.setattr(real_fetcher, "saved_jsessionid", lambda: None)
+
+        def forbidden(*a, **k):
+            raise AssertionError("burst poll must not start a browser or a sign-in")
+
+        monkeypatch.setattr(session, "_ensure_browser", forbidden)
+        monkeypatch.setattr(session, "_ensure_signed_in", forbidden)
+        for name in ("reserve_attempt", "refusal", "note_session_drop"):
+            monkeypatch.setattr(login_guard, name, forbidden)
+        assert session.fetch_api_only("market_profile") is None
+        assert session.api_note == "no saved session for today"
+
+
+class TestTailProgress:
+    def test_pre_close_table_does_not_settle(self):
+        done = set()
+        poller._note_tail_progress((_at(10, 44), None), done, _at(10, 47))
+        assert "C" not in done
+
+    def test_post_close_table_settles_its_close_and_earlier_ones(self, monkeypatch):
+        monkeypatch.setattr(poller, "_tail_still_pending", lambda frame, letter, day: False)
+        done = set()
+        poller._note_tail_progress((_at(10, 45), None), done, _at(10, 48))
+        assert done == {"B", "C"}
+
+    def test_an_undecided_tail_of_that_letter_keeps_it_open(self, monkeypatch):
+        monkeypatch.setattr(
+            poller, "_tail_still_pending", lambda frame, letter, day: letter == "C"
+        )
+        done = set()
+        poller._note_tail_progress((_at(10, 46), None), done, _at(10, 48))
+        assert done == {"B"}
+
+    def test_pending_reads_the_first_tail_and_the_decision(self, monkeypatch):
+        decided = set()
+        monkeypatch.setattr(alerts, "tail_decided_today", lambda s, d: s in decided)
+        frame = pd.DataFrame(
+            {"symbol": ["TCS", "INFY"], "tail_tpo": ["buy:A|sell:C", "buy:D"]}
+        )
+        assert poller._tail_still_pending(frame, "C", "2026-10-14") is True
+        decided.add("TCS")
+        assert poller._tail_still_pending(frame, "C", "2026-10-14") is False
+        assert poller._tail_still_pending(frame, "D", "2026-10-14") is True
+        assert poller._tail_still_pending(None, "C", "2026-10-14") is False

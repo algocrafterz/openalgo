@@ -632,6 +632,16 @@ class ScannerSession:
             self.api_note = f"scanner JSON no longer matches the expected shape: {exc}"
             return None
 
+    def fetch_api_only(self, scanner: str = "market_profile") -> Snapshot | None:
+        """The live table from the vendor's JSON, or None. Never opens a browser or signs in.
+
+        For the BREAKINGTRADE-TAIL burst polls: the same live calls as the JSON path of fetch(),
+        but a missing or signed-out session, or an unusable endpoint, returns None (reason in
+        self.api_note) instead of falling back to the browser sign-in. It does not touch the
+        login guard either; the regular marks handle sign-in under it.
+        """
+        return self._fetch_via_api(scanner)
+
     def fetch(
         self, scanner: str = "market_profile", days_back: int = 0, attempts: int = 3
     ) -> Snapshot:

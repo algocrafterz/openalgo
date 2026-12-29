@@ -464,24 +464,26 @@ def test_due_marks_cover_every_scheduled_poll():
     marks = [f"{m:%H:%M}" for m in _due_marks(date(2026, 9, 7))]
     assert "09:20" in marks  # opening stretch
     assert "10:31" in marks  # phased just after a TPO period closes
-    assert "14:50" in marks  # BTST decision, before the 15:15 cutoff
-    assert "15:20" not in marks  # after the cutoff - would be an untradeable list
+    assert "12:46" in marks  # last regular mark
+    assert "14:50" not in marks  # removed 2026-12-29 (BTST and the intraday scorecard are gone)
     assert len(marks) == len(set(marks))
 
 
 def test_due_marks_stop_before_the_cas_cutoff():
-    """Nothing may be scheduled after 15:10: continuous trading in F&O stocks ends at 15:15."""
+    """Nothing is scheduled at or after 13:00 (F&O continuous trading ends 15:15)."""
     latest = max(f"{m:%H:%M}" for m in _due_marks(date(2026, 9, 7)))
-    assert latest <= "15:10"
+    assert latest == "12:46"
 
 
 def test_heartbeat_is_quiet_during_the_scheduled_lunch_gap():
-    """The false alarm this locks in: 13:00-14:50 is documented POLL_WINDOWS silence, not a
+    """The false alarm this locks in: 13:05 onward is documented POLL_WINDOWS silence (no mark after 12:46), not a
     failed poller - the heartbeat must not watch there."""
     from datetime import time as _time
 
     assert _within_poll_hours(_time(13, 30)) is False
     assert _within_poll_hours(_time(14, 21)) is False
+    assert _within_poll_hours(_time(14, 52)) is False  # the 14:50 mark no longer exists
+    assert _within_poll_hours(_time(15, 10)) is False
 
 
 def test_heartbeat_watches_inside_every_scheduled_window():
@@ -489,7 +491,6 @@ def test_heartbeat_watches_inside_every_scheduled_window():
 
     assert _within_poll_hours(_time(9, 30)) is True  # first window
     assert _within_poll_hours(_time(11, 0)) is True  # second window
-    assert _within_poll_hours(_time(15, 0)) is True  # third window
 
 
 def test_heartbeat_buffer_covers_a_failure_right_at_a_windows_close():
