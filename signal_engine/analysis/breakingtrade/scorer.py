@@ -36,13 +36,15 @@ from dataclasses import dataclass
 
 import pandas as pd
 
+from signal_engine.analysis.breakingtrade.extractor import DOUBLE_DIST, canonical_day_type
+
 # (weight, sign) contribution when this feature fires in the "up" direction; sign flips for "down".
 # Only Trend / Double Distribution / Normal Var are trend setups per the cheat sheet - Normal,
 # Neutral Center and Neutral Ext are all explicitly "fade the extremes" days, excluded outright
 # same as Non-Trend rather than merely down-weighted.
 _DAY_TYPE_TREND_POTENTIAL = {
     "Trend": 3,
-    "Double Distribution": 3,
+    DOUBLE_DIST: 3,  # the vendor label "Double Dist" (cheat sheet: Double Distribution)
     "Normal Var": 2,
     "Neutral Ext": None,
     "Neutral Center": None,
@@ -79,6 +81,7 @@ IB_PCT_WIDE = 90.0  # > = normal (range) day per the glossary's own IB% buckets
 
 
 def _is_tradeable_day(day_type: str | None) -> bool:
+    day_type = canonical_day_type(day_type)
     return day_type is not None and _DAY_TYPE_TREND_POTENTIAL.get(day_type) is not None
 
 
@@ -99,7 +102,9 @@ def _score_row(row: pd.Series) -> pd.Series:
 
     contributions = []
 
-    contributions.append(_signed(row.get("day_type_dir"), _DAY_TYPE_TREND_POTENTIAL[day_type]))
+    contributions.append(
+        _signed(row.get("day_type_dir"), _DAY_TYPE_TREND_POTENTIAL[canonical_day_type(day_type)])
+    )
 
     open_type = row.get("open_type")
     if open_type in _OPEN_TYPE_WEIGHT:

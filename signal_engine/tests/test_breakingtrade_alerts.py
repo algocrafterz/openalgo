@@ -463,23 +463,27 @@ def test_a_btst_notice_never_reaches_a_strategy_channel(monkeypatch):
 def test_due_marks_cover_every_scheduled_poll():
     marks = [f"{m:%H:%M}" for m in _due_marks(date(2026, 9, 7))]
     assert "09:20" in marks  # opening stretch
-    assert "10:31" in marks  # phased just after a TPO period closes
-    assert "12:46" in marks  # last regular mark
+    assert "10:46" in marks  # phased just after a TPO period closes
+    assert "12:16" in marks  # last regular mark (morning-only capture)
+    assert "10:31" not in marks  # duplicate of 10:30, removed 2026-12-29
+    assert "12:46" not in marks
     assert "14:50" not in marks  # removed 2026-12-29 (BTST and the intraday scorecard are gone)
     assert len(marks) == len(set(marks))
 
 
 def test_due_marks_stop_before_the_cas_cutoff():
-    """Nothing is scheduled at or after 13:00 (F&O continuous trading ends 15:15)."""
+    """Nothing is scheduled after 12:16 (morning-only capture)."""
     latest = max(f"{m:%H:%M}" for m in _due_marks(date(2026, 9, 7)))
-    assert latest == "12:46"
+    assert latest == "12:16"
 
 
 def test_heartbeat_is_quiet_during_the_scheduled_lunch_gap():
-    """The false alarm this locks in: 13:05 onward is documented POLL_WINDOWS silence (no mark after 12:46), not a
-    failed poller - the heartbeat must not watch there."""
+    """The false alarm this locks in: 12:21 onward is documented POLL_WINDOWS silence (no mark
+    after 12:16), not a failed poller - the heartbeat must not watch there."""
     from datetime import time as _time
 
+    assert _within_poll_hours(_time(12, 22)) is False
+    assert _within_poll_hours(_time(12, 50)) is False
     assert _within_poll_hours(_time(13, 30)) is False
     assert _within_poll_hours(_time(14, 21)) is False
     assert _within_poll_hours(_time(14, 52)) is False  # the 14:50 mark no longer exists
@@ -496,7 +500,7 @@ def test_heartbeat_watches_inside_every_scheduled_window():
 def test_heartbeat_buffer_covers_a_failure_right_at_a_windows_close():
     from datetime import time as _time
 
-    assert _within_poll_hours(_time(13, 2)) is True  # 2 min past the 13:00 window close
+    assert _within_poll_hours(_time(12, 18)) is True  # 2 min past the 12:16 window close
 
 
 def test_auto_stop_is_safely_after_the_last_scheduled_window():

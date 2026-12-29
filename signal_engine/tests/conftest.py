@@ -125,6 +125,15 @@ def _never_touch_the_real_breakingtrade_db(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _never_write_the_real_breakingtrade_raw_archive(tmp_path, monkeypatch):
+    """The poller's JSON path gzips every vendor reply under data/breakingtrade_raw/. A test
+    that reaches it writes into its own tmp dir instead."""
+    monkeypatch.setattr(
+        "signal_engine.analysis.breakingtrade.raw_archive.RAW_DIR", str(tmp_path / "bt_raw")
+    )
+
+
+@pytest.fixture(autouse=True)
 def _time_exit_clock_before_the_hard_deadline(monkeypatch):
     """Pin the wall clock the time exit reads to 14:45 IST.
 

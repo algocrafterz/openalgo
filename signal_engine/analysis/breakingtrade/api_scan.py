@@ -63,6 +63,8 @@ class ApiSession:
             transport=transport,
         )
         self.script_version: str | None = None
+        #: The HTTP body of the last scanner reply, exactly as received (raw_archive.py).
+        self.last_reply: bytes | None = None
 
     def close(self) -> None:
         self._client.close()
@@ -123,6 +125,7 @@ class ApiSession:
             raise ApiError("Scanner endpoint did not return JSON") from exc
         if not isinstance(rows, list):
             raise ApiError("Scanner endpoint returned an unexpected shape")
+        self.last_reply = reply.content
         return rows
 
 
@@ -247,8 +250,116 @@ def _tpo_cell(value) -> str:
     return f"{label}  {raw}" if label != raw else label
 
 
-def build_market_profile_frame(rows: list, sectors: dict | None = None) -> pd.DataFrame:
-    """Rows of the JSON reply as the raw table the page would have drawn."""
+#: Column of the raw frame that carries the point-in-time fields of each row (a dict per row,
+#: see market_profile_point_in_time / volume_point_in_time). The extractor copies its keys into
+#: the normalized frame, and from there they land in snapshots.payload.
+POINT_IN_TIME_COLUMN = "_point_in_time"
+
+#: failedAuctions[] item key -> stored key (the vendor's names as in the 2026-11-11 fixture).
+_FAILED_AUCTION_KEYS = (
+    ("side", "side"),
+    ("ref", "ref"),
+    ("level", "level"),
+    ("breakTime", "break_time"),
+    ("extremeTime", "extreme_time"),
+    ("failTime", "fail_time"),
+    ("minutesOutside", "minutes_outside"),
+    ("extreme", "extreme"),
+    ("stop", "stop"),
+    ("target1", "target1"),
+    ("target2", "target2"),
+    ("rr", "rr"),
+    ("riskPct", "risk_pct"),
+)
+#: Previous-day levels as the vendor names them. Stored on every poll: the two fixture times
+#: (11:18 and 11:44 on 2026-11-11) agree for all 29 shared names, which is too little to prove
+#: they never change intraday, and the bytes are few.
+_PREVIOUS_DAY_KEYS = (
+    ("previousDayHighPrice", "pd_high"),
+    ("previousDayLowPrice", "pd_low"),
+    ("previousDayClosePrice", "pd_close"),
+    ("previousDayVAHPrice", "pd_vah"),
+    ("previousDayVALPrice", "pd_val"),
+    ("previousDayPOCPrice", "pd_poc"),
+)
+_LETTER_RE = re.compile(r"[A-Za-z]")
+
+
+def _marker_letters(value) -> list | None:
+    """Letters inside a trailing {..} marker ('singlePrintUpSide {["C","B"]}' -> ["C", "B"]),
+    [] when the text has no marker, None when there is no text."""
+    if value is None or str(value).strip() in _EMPTY:
+        return None
+    marker = _MARKER_RE.search(str(value))
+    if not marker:
+        return []
+    return [x.upper() for x in _LETTER_RE.findall(marker.group(1))]
+
+
+def _dict_list(value, keys) -> list | None:
+    if not isinstance(value, list):
+        return None
+    return [
+        {stored: item.get(raw) for raw, stored in keys} for item in value if isinstance(item, dict)
+    ]
+
+
+def _poll_text(poll_at) -> str | None:
+    return None if poll_at is None else poll_at.replace(microsecond=0).isoformat(sep=" ")
+
+
+def market_profile_point_in_time(item: dict, poll_at=None) -> dict:
+    """The point-in-time fields of one liveIntradayScannerController row. Absent keys are None.
+
+    tails_raw keeps every completed tail as the vendor sent it (both sides; the tail column
+    keeps only the first match), dev_tails every developing tail.
+    """
+    other = item.get("otherInfo") or {}
+    tpo_raw = other.get("currentTpoPos")
+    tpo_raw = None if tpo_raw is None or str(tpo_raw).strip() in _EMPTY else str(tpo_raw)
+    tpo_letters = _marker_letters(tpo_raw)
+    day_type = item.get("dayType")
+    out = {
+        "raw_time": item.get("time"),
+        "data_age_sec": item.get("dataAgeSec"),
+        "poll_at": _poll_text(poll_at),
+        "tpo_pos_letter": "".join(tpo_letters) if tpo_letters else None,
+        "tpo_pos_raw": tpo_raw,
+        "single_print_letters": _marker_letters(item.get("minusDevelopment")),
+        "dev_tails": _dict_list(
+            item.get("devTails"), (("side", "side"), ("grade", "grade"), ("time", "time"))
+        ),
+        "failed_auctions": _dict_list(item.get("failedAuctions"), _FAILED_AUCTION_KEYS),
+        "tails_raw": list(item["tails"]) if isinstance(item.get("tails"), list) else None,
+        "day_type_early": str(day_type).strip().startswith("~") if day_type is not None else None,
+    }
+    for raw, stored in _PREVIOUS_DAY_KEYS:
+        out[stored] = item.get(raw)
+    return out
+
+
+def volume_point_in_time(item: dict, poll_at=None) -> dict:
+    """The point-in-time fields of one liveVolumeScannerController row. Absent keys are None."""
+    other = item.get("otherInfo") or {}
+    dev = other.get("DevVolumeFactor")
+    surge = other.get("IntradaySurge") or {}
+    return {
+        "raw_time": item.get("time"),
+        "dev_vol": (
+            {key: dev.get(key) for key in ("letter", "elapsed", "total", "factor")}
+            if isinstance(dev, dict)
+            else None
+        ),
+        "surge_today_vol": surge.get("todayVol") if isinstance(surge, dict) else None,
+        "surge_base_vol": surge.get("baseVol") if isinstance(surge, dict) else None,
+    }
+
+
+def build_market_profile_frame(
+    rows: list, sectors: dict | None = None, poll_at=None
+) -> pd.DataFrame:
+    """Rows of the JSON reply as the raw table the page would have drawn, plus the
+    point-in-time fields in POINT_IN_TIME_COLUMN. `poll_at` is our wall clock at the reply."""
     records = []
     for index, item in enumerate(rows):
         if not isinstance(item, dict) or "stockName" not in item:
@@ -272,6 +383,7 @@ def build_market_profile_frame(rows: list, sectors: dict | None = None) -> pd.Da
                 "TPO Pos (Prev)": _tpo_cell(other.get("currentTpoPosFromPreviousDay")),
                 "Price": other.get("currentData"),
                 "Change%": item.get("percentChange"),
+                POINT_IN_TIME_COLUMN: market_profile_point_in_time(item, poll_at),
             }
         )
     return pd.DataFrame.from_records(records)
@@ -281,7 +393,7 @@ def build_market_profile_frame(rows: list, sectors: dict | None = None) -> pd.Da
 VOLUME_SESSIONS = ("O", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M")
 
 
-def build_volume_frame(rows: list, sectors: dict | None = None) -> pd.DataFrame:
+def build_volume_frame(rows: list, sectors: dict | None = None, poll_at=None) -> pd.DataFrame:
     """Rows of the volume JSON as the raw table the page would have drawn.
 
     The vendor's page no longer shows delivery %, so "Del%" is left empty here on purpose: the
@@ -308,6 +420,7 @@ def build_volume_frame(rows: list, sectors: dict | None = None) -> pd.DataFrame:
             "7D Avg (M)": None if average is None else abs(float(average)) / 1.0e6,
             "Del%": None,
             "Latest Time": item.get("time"),
+            POINT_IN_TIME_COLUMN: volume_point_in_time(item, poll_at),
         }
         for letter in VOLUME_SESSIONS:
             value = factors.get(letter)

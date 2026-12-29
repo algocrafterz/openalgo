@@ -168,7 +168,7 @@ class TestOneFetchPerMark:
         assert run.fetches == 1
 
     def test_the_next_mark_is_still_polled(self, monkeypatch):
-        ticks = _every_20s(_at(12, 16, 0), 3) + _every_20s(_at(12, 31, 0), 3)
+        ticks = _every_20s(_at(12, 1, 0), 3) + _every_20s(_at(12, 16, 0), 3)
         run = _Run(monkeypatch, ticks)
         run.run()
         assert run.fetches == 2
@@ -191,25 +191,50 @@ class TestStartAfterTheStopTime:
 
 
 class TestRegularMarks:
-    """The 10:50/11:20/11:50 tail-retry marks are subsumed by the tail burst; the rest stays."""
+    """Morning-only capture (owner 2026-12-29): regular marks end at 12:16; 10:31, 12:31 and
+    12:46 are gone; the 10:50/11:20/11:50 tail-retry marks are subsumed by the tail burst."""
 
-    def test_retry_window_is_gone_and_the_regular_grid_is_kept(self):
+    def test_the_morning_grid_ends_at_1216(self):
         marks = [f"{m:%H:%M}" for m in poller._due_marks(_at(10, 0).date())]
-        for gone in ("10:50", "11:20", "11:50"):
+        for gone in ("10:31", "10:50", "11:20", "11:50", "12:31", "12:46"):
             assert gone not in marks
-        for regular in ("10:15", "10:20", "10:25", "10:30", "10:31", "10:46", "11:01", "11:16",
-                        "11:31", "11:46", "12:01", "12:46"):
-            assert regular in marks
-        # 15 marks 09:20-10:30 (every 5), 10 marks 10:31-12:46; no mark at or after 13:00.
-        assert len(marks) == 25
+        grid = [f"{h:02d}:{m:02d}" for h in (9, 10) for m in range(0, 60, 5)]
+        grid = [t for t in grid if "09:20" <= t <= "10:30"]
+        assert marks == grid + ["10:46", "11:01", "11:16", "11:31", "11:46", "12:01", "12:16"]
+        # 15 marks 09:20-10:30 (every 5), 7 marks 10:46-12:16.
+        assert len(marks) == 22
 
-    def test_no_mark_at_or_after_1300(self):
+    def test_no_mark_after_1216(self):
         marks = [f"{m:%H:%M}" for m in poller._due_marks(_at(10, 0).date())]
-        assert max(marks) == "12:46"
-        assert not [m for m in marks if m >= "13:00"]
+        assert max(marks) == "12:16"
+        assert not [m for m in marks if m > "12:16"]
         for gone in ("14:50", "15:05", "15:10"):
             assert gone not in marks
         assert len(poller.POLL_WINDOWS) == 2
+
+    def test_volume_is_read_after_each_session_closes(self):
+        due = [m for m in poller._due_marks(_at(10, 0).date()) if poller._wants_volume(m)]
+        # O 09:20, A 09:45, B 10:15 closes read about 10 min later; then :16/:46 and 12:16.
+        assert [f"{m:%H:%M}" for m in due] == [
+            "09:30", "09:55", "10:25", "10:46", "11:16", "11:46", "12:16",
+        ]
+
+
+class TestKeepaliveMorningOnly:
+    """No vendor keepalive after the last regular mark: nothing polls after 12:16."""
+
+    def _run(self, monkeypatch, start, minutes):
+        calls = []
+        monkeypatch.setattr(fetcher, "keepalive_session", lambda: calls.append(1) or ("ok", None))
+        run = _Run(monkeypatch, _every_20s(start, minutes * 3))
+        run.run()
+        return calls
+
+    def test_keepalive_still_runs_between_morning_polls(self, monkeypatch):
+        assert len(self._run(monkeypatch, _at(11, 2, 0), 11)) == 1
+
+    def test_no_keepalive_after_the_last_regular_mark(self, monkeypatch):
+        assert self._run(monkeypatch, _at(12, 20, 0), 40) == []
 
 
 #: Burst marks when no close settles early: close+1..close+6, minus the regular marks 10:20,

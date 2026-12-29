@@ -47,6 +47,8 @@ from datetime import datetime, time
 
 import pandas as pd
 
+from signal_engine.analysis.breakingtrade.extractor import DOUBLE_DIST, canonical_day_type
+
 # Initial Balance is the first hour: periods A and B.
 IB_START = time(9, 15)
 IB_END = time(10, 15)
@@ -61,7 +63,7 @@ TARGET_IB_MULTIPLES = (1.0, 1.5, 2.0)
 # Day Type -> how much of the position leaves at TP1 / TP2 / TP3.
 TREND_SPLIT = (0.25, 0.25, 0.50)  # "hold with trailing stop - never fade"
 DEFAULT_SPLIT = (0.50, 0.30, 0.20)  # "trade the breakout, take profit early"
-RUNNER_DAY_TYPES = {"Trend", "Double Distribution"}
+RUNNER_DAY_TYPES = {"Trend", DOUBLE_DIST}
 
 
 @dataclass
@@ -195,7 +197,7 @@ def target_levels(entry: float, ib_range: float, direction: str) -> list:
 
 
 def target_split(day_type: str | None) -> tuple:
-    return TREND_SPLIT if day_type in RUNNER_DAY_TYPES else DEFAULT_SPLIT
+    return TREND_SPLIT if canonical_day_type(day_type) in RUNNER_DAY_TYPES else DEFAULT_SPLIT
 
 
 def plan_trade(
@@ -225,7 +227,7 @@ def plan_trade(
         return None
 
     notes = []
-    if day_type in RUNNER_DAY_TYPES:
+    if canonical_day_type(day_type) in RUNNER_DAY_TYPES:
         notes.append("trend day: most of the position rides the runner, trail rather than book")
     if risk_per_share > 2 * atr:
         notes.append("stop is wider than 2 ATR - the IB is far away, so size will be small")
@@ -310,7 +312,7 @@ def plan_trade_range_integrity(
         return None
 
     notes = ["range integrity: entered only after a close beyond the completed IB"]
-    if day_type in RUNNER_DAY_TYPES:
+    if canonical_day_type(day_type) in RUNNER_DAY_TYPES:
         notes.append("trend day: most of the position rides the runner, trail rather than book")
     if risk_per_share > 2 * atr:
         notes.append("stop is wider than 2 ATR - the IB is far away, so size will be small")
@@ -507,7 +509,7 @@ def plan_trade_watchlist(
         return None
 
     notes = ["watchlist entry - no confirming close, entry is the scan-hit price"]
-    if day_type in RUNNER_DAY_TYPES:
+    if canonical_day_type(day_type) in RUNNER_DAY_TYPES:
         notes.append("trend day: most of the position rides the runner, trail rather than book")
     if risk_per_share > 2 * atr:
         notes.append("stop is wider than 2 ATR - the IB is far away, so size will be small")

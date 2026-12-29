@@ -34,6 +34,7 @@ from datetime import datetime, time
 
 import pandas as pd
 
+from signal_engine.analysis.breakingtrade.extractor import DOUBLE_DIST, canonical_day_type
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -221,7 +222,7 @@ def _value_migration_up(row) -> bool:
     # documented as 'TPO Pos (Prev) Above VA'; above_pdh accepted as proxy - docstring caveat 2
     return (
         row.get("tpo_pos_prev") in ("above_va", "above_pdh")
-        and row.get("day_type") == "Double Distribution"
+        and canonical_day_type(row.get("day_type")) == DOUBLE_DIST
         and row.get("day_type_dir") == "up"
         and row.get("tpo_pos") == "above_va"
     )
@@ -230,7 +231,7 @@ def _value_migration_up(row) -> bool:
 def _value_migration_down(row) -> bool:
     return (
         row.get("tpo_pos_prev") in ("below_va", "below_pdl")
-        and row.get("day_type") == "Double Distribution"
+        and canonical_day_type(row.get("day_type")) == DOUBLE_DIST
         and row.get("day_type_dir") == "down"
         and row.get("tpo_pos") == "below_va"
     )

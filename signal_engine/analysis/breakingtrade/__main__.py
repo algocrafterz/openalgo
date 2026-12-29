@@ -68,25 +68,48 @@ def _ist_now():
 #                flip, so this stretch is for RECORDING: polling every 5 minutes makes
 #                persistence measurable, and a name that holds a scan across several
 #                consecutive polls is worth far more than one that appears once.
-#   10:16-13:00  Day Type is now valid. The guide calls the C period (10:15-10:45) the "first
+#   10:46-12:16  Day Type is now valid. The guide calls the C period (10:15-10:45) the "first
 #                breakout window - decision point"; Breakaway, Live Print and Value Migration
 #                all live here. This is where the confirmed trend entries actually appear.
-#   13:00 on     Off. Lunch trap, and the guide warns against chasing a breakout once the
-#                day's range is already spent. The 14:50 poll (BTST decision window and intraday
-#                scorecard) was removed 2026-12-29 by the owner: BTST is gone and the scorecard
-#                is dropped; the last regular mark is 12:46. Consequence: the Breakaway window
-#                (12:46-13:00) and Value Migration (13:00-14:00) never see a fresh table.
+#   after 12:16  Off. Morning-only capture (owner 2026-12-29): every entry cutoff is 12:00, so
+#                the 12:16 poll is the last regular one (it reads the vendor table of about
+#                12:13, F period not closed). The 12:31 and 12:46 marks, the 10:31 mark (a
+#                duplicate of 10:30: 94% identical rows) and, earlier the same day, the 14:50
+#                BTST/scorecard poll were removed. Nothing after 12:16 reads scanner data:
+#                tp_watch prices from OpenAlgo, and flip_watch/entry_watch run only on polls.
+#                Consequence: the vendor's afternoon scans (Poor High Magnet, Neutral Day
+#                Resolution, the 12:16-14:00 part of Value Migration) never see a fresh table.
 # The volume scanner's columns are half-hour buckets plus a cumulative Surge x, so polling it
-# every five minutes re-reads numbers that have not changed. These marks straddle each bucket
-# close (the :05/:10 marks are the 09:20-10:30 grid; none from 13:00).
-VOLUME_FETCH_MINUTES = (5, 10, 16, 46, 50)
+# every five minutes re-reads numbers that have not changed. It is read about 10 minutes after
+# each early bucket closes (O 09:20 -> 09:30, A 09:45 -> 09:55, B 10:15 -> 10:25; the vendor
+# stamp lags 2-7 minutes) and then on the :16/:46 marks and the last (12:16) poll, 7 reads a
+# day as before; only the three early reads moved (from 09:50, 10:05, 10:10).
+VOLUME_FETCH_TIMES = (
+    time(9, 30),
+    time(9, 55),
+    time(10, 25),
+    time(10, 46),
+    time(11, 16),
+    time(11, 46),
+    time(12, 16),
+)
 
 POLL_WINDOWS = (
     (time(9, 20), time(10, 30), (0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55)),
-    (time(10, 30), time(13, 0), (1, 16, 31, 46)),
+    (time(10, 46), time(12, 16), (1, 16, 31, 46)),
     # The 10:50/11:20/11:50 tail-retry marks (added 2026-12-29 for BREAKINGTRADE-TAIL only) are
     # subsumed by the tail burst polls below, which cover close+1..close+6 every minute.
 )
+
+
+#: The last regular poll of the day; nothing touches the vendor after it.
+LAST_REGULAR_MARK = max(end for _start, end, _minutes in POLL_WINDOWS)
+
+
+def _wants_volume(mark) -> bool:
+    """True when the regular poll at `mark` also reads the volume scanner."""
+    return mark.time().replace(second=0, microsecond=0) in VOLUME_FETCH_TIMES
+
 
 # BREAKINGTRADE-TAIL burst polls (owner 2026-12-29). The vendor stamp lags the wall clock by 2-5
 # minutes, so the first regular poll after a TPO close (B 10:15, C 10:45, D 11:15, E 11:45) often
@@ -205,15 +228,18 @@ def _print_broad(market_profile, volume, top_n, min_legs) -> None:
 
 
 def is_trading_day(day) -> bool:
-    """Mon-Fri only.
+    """Mon-Fri and not an NSE holiday (nse_holidays.py).
 
     Without this the poller happily ran all weekend and stored 32 snapshots of FRIDAY'S closing
     data stamped with Saturday and Sunday timestamps - the vendor keeps serving the last
     session's numbers when the market is shut. That is not merely useless, it is corrupting:
     anything computing a "next session" return would see a fabricated 0% day between Friday and
-    Monday. Exchange holidays are not handled here; the duplicate-data guard below catches those.
+    Monday. The same happened on exchange holidays (2026-09-14, 10-02, 10-20, 11-10, 11-24 hold
+    the previous session's rows), which the duplicate-data guard did not catch.
     """
-    return day.weekday() < 5
+    from signal_engine.analysis.breakingtrade import nse_holidays
+
+    return nse_holidays.is_trading_day(day)
 
 
 def is_due(now: time, day=None) -> bool:
@@ -234,8 +260,8 @@ def _within_poll_hours(now: time) -> bool:
     """True while `now` sits inside a scheduled POLL_WINDOWS window (plus a short trailing
     buffer) - NOT the same thing as "market hours".
 
-    POLL_WINDOWS ends at 13:00; from then on (the 14:50 mark was removed 2026-12-29) the
-    process may keep running for tp_watch until AUTO_STOP_TIME. Silence there is the SCHEDULE
+    POLL_WINDOWS ends at 12:16 (morning-only capture, 2026-12-29); from then on the process
+    keeps running for tp_watch until AUTO_STOP_TIME and the heartbeat stops watching at 12:21. Silence there is the SCHEDULE
     working, not a failure. Treating "no poll in the last HEARTBEAT_STALE_MINUTES" as failure
     regardless of the schedule fired a false "no successful poll" alert every trading day at
     ~13:21 (and hourly after that) - see 2026-09-06 and 2026-09-07's poller log. A watchdog that
@@ -320,6 +346,13 @@ def _fetch_and_report(
     None; _watch uses it to end a BREAKINGTRADE-TAIL burst early.
     """
     from signal_engine.analysis.breakingtrade import alerts, fetcher, store
+
+    if store_it and not is_trading_day(_ist_now().date()):
+        # Before any session is opened: no fetch, so no sign-in, no row and no alert.
+        from signal_engine.analysis.breakingtrade import nse_holidays
+
+        print(f"  not an NSE trading day ({nse_holidays.describe(_ist_now())}) - nothing fetched")
+        return None
 
     if session is None:
         with fetcher.ScannerSession(debug_dir=debug_dir) as owned:
@@ -489,10 +522,10 @@ RETRY_GAP_SECONDS = 120
 
 # The process self-terminates at this time rather than idling forever waiting for something
 # external (a cron job, poller.sh stop, a manually-typed Ctrl-C) to notice the day is over.
-# Nothing is ever scheduled this late - POLL_WINDOWS' last mark is 12:46, continuous F&O
+# Nothing is ever scheduled this late - POLL_WINDOWS' last mark is 12:16, continuous F&O
 # trading itself ends at 15:15 - so this is pure safety margin, not a real cutoff. Without it,
 # a forgotten `--watch` process holds a browser session open indefinitely; it would not poll or
-# alert again (nothing matches _due_marks past 12:46), but there is no reason to leave a headless
+# alert again (nothing matches _due_marks past 12:16), but there is no reason to leave a headless
 # Chromium and a login session running unattended overnight when the day's work is done.
 AUTO_STOP_TIME = time(15, 20)
 
@@ -614,6 +647,8 @@ def _tail_burst_poll(session) -> tuple:
     """
     from signal_engine.analysis.breakingtrade import store, tail_watch
 
+    if not is_trading_day(_ist_now().date()):
+        return None, None, "skipped, not an NSE trading day"
     snapshot = session.fetch_api_only("market_profile")
     if snapshot is None:
         return None, None, f"skipped, JSON path not usable ({session.api_note})"
@@ -805,6 +840,36 @@ _INSTANCE_LOCK_PATH = os.path.join(
 )
 _INSTANCE_LOCK = None
 
+#: How often an idle non-trading-day poller looks at the clock.
+NON_TRADING_IDLE_SECONDS = 60
+
+
+def _idle_non_trading_day(logger, day) -> int:
+    """Do nothing until AUTO_STOP_TIME on a weekend or NSE holiday, holding the instance lock.
+
+    The Windows watchdog runs `poller.sh start` every 5 minutes from 09:15 to 15:15. A process
+    that exited at once would be started again about 72 times that day, each a new interpreter
+    and a log line. Idling keeps one quiet process alive, so every watchdog start answers
+    "already running". Nothing else runs: no poll, no sign-in, no tp_watch, no keepalive, no
+    heartbeat, no snapshot, raw file or alert, no Telegram STARTED/stopped message.
+    """
+    from signal_engine.analysis.breakingtrade import nse_holidays
+
+    logger.info(
+        f"{nse_holidays.describe(day)}: not an NSE trading day - idling until "
+        f"{AUTO_STOP_TIME:%H:%M}; no polls, no sign-in, no alerts"
+    )
+    try:
+        while True:
+            now = _ist_now()
+            if now.date() != day or now.time() >= AUTO_STOP_TIME:
+                logger.info("non-trading day: idle ended, exiting")
+                return 0
+            sleep(NON_TRADING_IDLE_SECONDS)
+    except KeyboardInterrupt:
+        logger.info("poller stopped (non-trading day, nothing was polled)")
+        return 0
+
 
 def _watch(args) -> int:
     """Poll on the documented schedule until interrupted, on ONE browser for the whole day.
@@ -843,9 +908,19 @@ def _watch(args) -> int:
         )
         return 0
 
-    logger.info("poller starting; schedule:")
+    # A weekend or NSE holiday: hold the instance lock and do nothing until the stop time.
+    if not is_trading_day(_ist_now().date()):
+        return _idle_non_trading_day(logger, _ist_now().date())
+
+    logger.info(
+        f"poller starting; schedule (morning only, last regular mark {LAST_REGULAR_MARK:%H:%M}):"
+    )
     for start_t, end_t, minutes in POLL_WINDOWS:
         logger.info(f"  {start_t:%H:%M}-{end_t:%H:%M} on {', '.join(f':{m:02d}' for m in minutes)}")
+    logger.info(
+        f"  {len(_due_marks(_ist_now().date()))} regular marks; volume scanner at "
+        + ", ".join(f"{t:%H:%M}" for t in VOLUME_FETCH_TIMES)
+    )
     logger.info(
         "  tail burst (JSON only, market profile only, until a post-close table is processed): "
         + ", ".join(
@@ -984,7 +1059,7 @@ def _watch(args) -> int:
                     logger.info("opening browser session")
                     session = fetcher.ScannerSession(debug_dir=args.debug_dir).__enter__()
 
-                want_volume = args.volume and pending.minute in VOLUME_FETCH_MINUTES
+                want_volume = args.volume and _wants_volume(pending)
                 started = _ist_now()
                 try:
                     seen = _fetch_and_report(
@@ -1079,11 +1154,12 @@ def _watch(args) -> int:
                         logger.warning("could not close the browser session cleanly")
                         session = None
 
-            # Keep the vendor session alive between polls (the 13:00-15:30 gap is long enough to
-            # idle it out) and notice a redeployed page: its script build id changes with every
-            # vendor release, which is the earliest warning that the next poll may differ.
+            # Keep the vendor session alive between morning polls and notice a redeployed page:
+            # its script build id changes with every vendor release, which is the earliest
+            # warning that the next poll may differ. Not after the last regular mark (12:16):
+            # nothing polls the vendor after it, so a keepalive would be traffic for nothing.
             if (
-                time(9, 15) <= current <= time(15, 30)
+                time(9, 15) <= current <= LAST_REGULAR_MARK
                 and (_ist_now() - last_keepalive).total_seconds() >= KEEPALIVE_SECONDS
             ):
                 last_keepalive = _ist_now()
@@ -1105,7 +1181,7 @@ def _watch(args) -> int:
                     logger.warning(f"keepalive failed: {type(exc).__name__}: {exc}")
 
             # Heartbeat: silence during a SCHEDULED poll window is the failure mode that cost
-            # 04-Sep - silence during the 13:00 onward gap after the last window is just the schedule.
+            # 04-Sep - silence after the last window (12:16, plus the buffer) is just the schedule.
             # A poller that has never succeeded today is the worst case, not a quiet one: use its
             # own start as the baseline so a day of failures from the first mark still alerts.
             baseline = last_success or started_at

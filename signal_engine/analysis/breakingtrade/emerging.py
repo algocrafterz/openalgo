@@ -38,11 +38,12 @@ from __future__ import annotations
 
 import pandas as pd
 
+from signal_engine.analysis.breakingtrade.extractor import DOUBLE_DIST, canonical_day_type
 from signal_engine.analysis.breakingtrade.scans import pace_adjusted_surge, tpo_pos_available
 
 # Directional day types only. Neutral and Normal are the cheat sheet's fade days and Non-Trend
 # is its "don't trade" - none is a statement that one side is winning.
-DIRECTIONAL_DAY_TYPES = {"Trend", "Normal Var", "Double Distribution"}
+DIRECTIONAL_DAY_TYPES = {"Trend", "Normal Var", DOUBLE_DIST}
 
 # Every open type EXCEPT a featureless auction earns a place. Open Drive is the strongest, but
 # Rejection is what the vendor's own Gap-Up Trap and Gap-Down Rescue scans are built on, and a
@@ -107,7 +108,7 @@ def _direction_of(row) -> str | None:
     day = row.get("day_type_dir")
     if day not in ("up", "down"):
         return None
-    if row.get("day_type") not in DIRECTIONAL_DAY_TYPES:
+    if canonical_day_type(row.get("day_type")) not in DIRECTIONAL_DAY_TYPES:
         return None
 
     # Open type may CONTRADICT, but it is not required to be present. The vendor only assigns

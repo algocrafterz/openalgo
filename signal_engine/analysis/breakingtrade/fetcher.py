@@ -35,7 +35,7 @@ import httpx
 import pandas as pd
 from dotenv import dotenv_values
 
-from signal_engine.analysis.breakingtrade import api_scan, login_guard
+from signal_engine.analysis.breakingtrade import api_scan, login_guard, raw_archive
 from signal_engine.analysis.breakingtrade.extractor import (
     MARKET_PROFILE_COLUMNS,
     VOLUME_COLUMNS,
@@ -607,6 +607,8 @@ class ScannerSession:
                 rows = (
                     api.market_profile_rows() if scanner == "market_profile" else api.volume_rows()
                 )
+                body = getattr(api, "last_reply", None)
+                poll_at = _ist_now()
                 sectors = api.symbol_sectors()
                 self.script_version = api.script_version
         except api_scan.ApiSignedOut:
@@ -618,12 +620,16 @@ class ScannerSession:
         if not rows:
             self.api_note = "scanner endpoint returned no rows"
             return None
+        # The raw reply, before any parsing (raw_archive.py). Never on a holiday, never fatal.
+        _path, archive_error = raw_archive.archive(scanner, body, rows, poll_at)
+        if archive_error:
+            print(f"  raw archive not written for {scanner}: {archive_error}")
         build = (
             api_scan.build_market_profile_frame
             if scanner == "market_profile"
             else api_scan.build_volume_frame
         )
-        frame = build(rows, sectors)
+        frame = build(rows, sectors, poll_at=poll_at)
         try:
             captured_at = parse_captured_at(frame) or session_stamp(_ist_now())
             return normalize_table(frame, captured_at=captured_at)

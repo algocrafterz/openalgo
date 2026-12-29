@@ -37,6 +37,7 @@ from datetime import datetime, time
 import pandas as pd
 
 from signal_engine.analysis.breakingtrade import volume_shapes
+from signal_engine.analysis.breakingtrade.extractor import DOUBLE_DIST, canonical_day_type
 from signal_engine.analysis.breakingtrade.scans import (
     DELIVERY_GENUINE,  # noqa: F401  (the vendor's reference bar, quoted in delivery_threshold)
 )
@@ -69,13 +70,13 @@ BULLISH_TPO_POS = {"above_va", "near_day_high", "tpo_ext_high", "near_va_high"}
 # +0.44% (t=+1.85, 7/11 days positive). That t does NOT clear significance, and would not
 # survive correcting for the handful of variants tried - it is reported as corroboration for a
 # rule adopted on the vendor's documented logic, NOT as the reason for adopting it.
-BULLISH_DAY_TYPES = {"Trend", "Normal Var", "Double Distribution"}
+BULLISH_DAY_TYPES = {"Trend", "Normal Var", DOUBLE_DIST}
 FADE_DAY_TYPES = {"Neutral Ext", "Neutral Center", "Normal", "Non-Trend"}
 
 
 def _closed_strong(row) -> bool:
     """Did buyers finish in control? Structure only - no volume, no delivery."""
-    day_type = row.get("day_type")
+    day_type = canonical_day_type(row.get("day_type"))
     if day_type in FADE_DAY_TYPES:
         return False
     if row.get("tpo_pos") in BULLISH_TPO_POS:

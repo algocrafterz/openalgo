@@ -110,6 +110,57 @@ def _iso(moment: datetime) -> str:
     return moment.replace(second=0, microsecond=0).isoformat(sep=" ")
 
 
+#: Stop-storing list (morning-only capture, 2026-12-29). The columns stay in the schema (no
+#: migration) and the in-memory frames keep these fields for the scans; they are just not
+#: written any more:
+#:   delivery_pct      vendor removed it on 2026-11-06; the column is written NULL
+#:   corporate_action  never read from storage
+#:   sector, price, change_pct  payload copies of their own columns
+#:   vol_g .. vol_m    the afternoon volume sessions; the poller stops at 12:16
+_NOT_STORED_COLUMNS = frozenset({"delivery_pct"})
+_NOT_STORED_PAYLOAD_KEYS = frozenset(
+    {"delivery_pct", "corporate_action", "sector", "price", "change_pct"}
+    | {f"vol_{letter}" for letter in "ghijklm"}
+)
+#: Payload keys that change on every poll without the table changing (our clock, the vendor's
+#: age counter): ignored when deciding whether a poll repeats the previous one.
+_VOLATILE_PAYLOAD_KEYS = frozenset({"poll_at", "data_age_sec"})
+
+
+def _missing(value) -> bool:
+    """pd.isna for scalars; a list or dict (the point-in-time keys) is never missing."""
+    if isinstance(value, (list, tuple, dict)):
+        return False
+    try:
+        return bool(pd.isna(value))
+    except (TypeError, ValueError):
+        return False
+
+
+def _row_values(record: dict) -> list:
+    return [
+        None
+        if field in _NOT_STORED_COLUMNS or _missing(record.get(field))
+        else str(record.get(field))
+        for field in _INDEXED_FIELDS
+    ]
+
+
+def _payload(record: dict) -> dict:
+    return {
+        k: (None if _missing(v) else v)
+        for k, v in record.items()
+        if k not in _NOT_STORED_PAYLOAD_KEYS
+    }
+
+
+def _signature(values: list, payload: dict) -> str:
+    """What makes two stored rows the same table: the columns plus the payload without the
+    volatile keys."""
+    stable = {k: v for k, v in payload.items() if k not in _VOLATILE_PAYLOAD_KEYS}
+    return json.dumps([values, stable], sort_keys=True, default=str)
+
+
 def save_snapshot(snapshot) -> int:
     """Append one Snapshot. Re-saving the same (captured_at, kind, symbol) replaces it, so a
     re-run of the same poll is harmless rather than duplicating rows."""
@@ -119,13 +170,8 @@ def save_snapshot(snapshot) -> int:
     stamp = _iso(snapshot.captured_at)
     rows = []
     for record in snapshot.frame.to_dict(orient="records"):
-        values = [
-            None if pd.isna(record.get(field)) else str(record.get(field))
-            for field in _INDEXED_FIELDS
-        ]
-        payload = json.dumps(
-            {k: (None if pd.isna(v) else v) for k, v in record.items()}, default=str
-        )
+        values = _row_values(record)
+        payload = json.dumps(_payload(record), default=str)
         rows.append([stamp, snapshot.kind, record.get("symbol"), *values, payload])
 
     placeholders = ", ".join("?" * (3 + len(_INDEXED_FIELDS) + 1))
@@ -155,18 +201,24 @@ def is_duplicate_of_last(snapshot) -> bool:
         if not row:
             return False
         previous = conn.execute(
-            "SELECT symbol, payload FROM snapshots WHERE kind = ? AND captured_at = ?",
+            f"SELECT symbol, {', '.join(_INDEXED_FIELDS)}, payload FROM snapshots "
+            "WHERE kind = ? AND captured_at = ?",
             (snapshot.kind, row[0]),
         ).fetchall()
 
     if len(previous) != len(snapshot.frame):
         return False
-    stored = dict(previous)
+    stored = {}
+    for symbol, *values, payload in previous:
+        try:
+            stored[symbol] = _signature(list(values), json.loads(payload))
+        except ValueError:
+            return False
     for record in snapshot.frame.to_dict(orient="records"):
-        payload = json.dumps(
-            {k: (None if pd.isna(v) else v) for k, v in record.items()}, default=str
+        fresh = _signature(
+            _row_values(record), json.loads(json.dumps(_payload(record), default=str))
         )
-        if stored.get(record.get("symbol")) != payload:
+        if stored.get(record.get("symbol")) != fresh:
             return False
     return True
 

@@ -296,6 +296,26 @@ def _normalize_tpo_pos(raw) -> tuple:
     return _match_keyword(text, _TPO_POS_KEYWORDS), None
 
 
+#: The vendor's own label for a double-distribution day, as stored in day_type. Older code and
+#: the cheat sheet spell it "Double Distribution"; canonical_day_type() maps that to this.
+DOUBLE_DIST = "Double Dist"
+_DOUBLE_DIST_LONG = "Double Distribution"
+
+
+def canonical_day_type(value):
+    """`value` with the long "Double Distribution" spelling replaced by the stored "Double Dist".
+
+    Every other label, the "~" provisional prefix, and None pass through unchanged, so no other
+    comparison changes meaning.
+    """
+    if not isinstance(value, str):
+        return value
+    text = value.strip()
+    if text.lstrip("~").strip() == _DOUBLE_DIST_LONG:
+        return text[: len(text) - len(text.lstrip("~"))] + DOUBLE_DIST
+    return value
+
+
 def _normalize_day_type(raw) -> tuple:
     """Returns (base_label, direction). e.g. 'Normal Var ↓' -> ('Normal Var', 'down')."""
     if not isinstance(raw, str):
@@ -305,7 +325,7 @@ def _normalize_day_type(raw) -> tuple:
         return None, None
     direction = _direction(text)
     base = text.replace("↑", "").replace("↓", "").strip()
-    return base, direction
+    return canonical_day_type(base), direction
 
 
 def parse_captured_at(frame: pd.DataFrame) -> datetime | None:
@@ -377,6 +397,40 @@ def _as_fraction(series: pd.Series) -> pd.Series:
     return numeric
 
 
+#: Point-in-time keys the JSON path adds per row (api_scan.market_profile_point_in_time and
+#: volume_point_in_time). They travel in one dict column of the raw frame and are copied here as
+#: object columns, so ints stay ints and lists stay lists. The browser path has none of them.
+MARKET_PROFILE_POINT_IN_TIME = (
+    "raw_time",
+    "data_age_sec",
+    "poll_at",
+    "tpo_pos_letter",
+    "tpo_pos_raw",
+    "single_print_letters",
+    "dev_tails",
+    "failed_auctions",
+    "tails_raw",
+    "pd_high",
+    "pd_low",
+    "pd_close",
+    "pd_vah",
+    "pd_val",
+    "pd_poc",
+    "day_type_early",
+)
+VOLUME_POINT_IN_TIME = ("raw_time", "dev_vol", "surge_today_vol", "surge_base_vol")
+_POINT_IN_TIME_COLUMN = "_point_in_time"
+
+
+def _attach_point_in_time(out: pd.DataFrame, frame: pd.DataFrame, keys: tuple) -> pd.DataFrame:
+    if _POINT_IN_TIME_COLUMN not in frame.columns:
+        return out
+    cells = [cell if isinstance(cell, dict) else {} for cell in frame[_POINT_IN_TIME_COLUMN]]
+    for key in keys:
+        out[key] = pd.Series([cell.get(key) for cell in cells], index=out.index, dtype=object)
+    return out
+
+
 def _normalize_market_profile(frame: pd.DataFrame) -> pd.DataFrame:
     change_col = _pick_column(frame, "Change%", "Change %")
     out = frame[["Name", "Sector", "Price", change_col]].copy()
@@ -425,7 +479,7 @@ def _normalize_market_profile(frame: pd.DataFrame) -> pd.DataFrame:
     )
     out["price"] = pd.to_numeric(out["price"], errors="coerce")
     out["change_pct"] = _as_percent(out["change_pct"])
-    return out
+    return _attach_point_in_time(out, frame, MARKET_PROFILE_POINT_IN_TIME)
 
 
 # The volume export carries one column per half-hour session, headed like "9:45-10:15B" or
@@ -467,7 +521,7 @@ def _normalize_volume(frame: pd.DataFrame) -> pd.DataFrame:
         columns={"Sector": "sector", "Price": "price", "Chg%": "change_pct"}
     )
     out["change_pct"] = _as_percent(out["change_pct"])
-    return out
+    return _attach_point_in_time(out, frame, VOLUME_POINT_IN_TIME)
 
 
 _SIGNAL_ENGINE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
