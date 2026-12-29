@@ -326,6 +326,36 @@ class TestLateWindow:
         assert tail_watch.emit(frame, at(11, 1), at(11, 1)) == 0
         assert _rows()[-1][0] == "tail_skip" and "late" in _rows()[-1][5]
 
+    @pytest.mark.parametrize(
+        "letter,close,first_poll,retry_poll",
+        [("C", (10, 45), (10, 46), (10, 50)), ("D", (11, 15), (11, 16), (11, 20)),
+         ("E", (11, 45), (11, 46), (11, 50))],
+    )
+    def test_tail_deferred_at_the_regular_poll_is_taken_at_the_retry_mark(
+        self, market, letter, close, first_poll, retry_poll
+    ):
+        market["bars"]["TCS"] = _bars(letter, B_ROWS)
+        market["ltp"]["TCS"] = 506.0
+        frame = _frame([("TCS", 505.0, f"Buy Tail [{letter}]  buyingTail {{{letter}}}")])
+        # Regular poll: vendor stamp still 3 min before the TPO close -> deferred, not consumed.
+        stale = at(*close) - timedelta(minutes=3)
+        assert tail_watch.emit(frame, stale, at(*first_poll)) == 0
+        assert _rows() == []
+        # Retry mark (+5 min): vendor stamp now past the close, still inside TAIL_MAX_DELAY_MIN.
+        fresh = at(*close) + timedelta(minutes=1)
+        assert tail_watch.emit(frame, fresh, at(*retry_poll)) == 1
+        assert _rows()[0][0] == "trade_signal_tail" and _rows()[0][4] == f"TPO Tail"
+
+    def test_a_tail_first_visible_at_the_retry_mark_is_accepted(self, market):
+        assert self._emit(market, "C", at(10, 50), captured=at(10, 46)) == 1
+        assert self._emit(market, "D", at(11, 20), captured=at(11, 16)) == 0  # TCS already decided
+        assert [r[0] for r in _rows()] == ["trade_signal_tail"]
+
+    def test_the_retry_marks_stay_inside_the_late_window(self):
+        for letter, retry in (("C", (10, 50)), ("D", (11, 20)), ("E", (11, 50))):
+            end = tail_watch.tpo_end(letter, at(0, 0))
+            assert at(*retry) - end <= timedelta(minutes=tail_watch.TAIL_MAX_DELAY_MIN)
+
     def test_nothing_at_or_after_1200(self, market):
         assert self._emit(market, "E", at(12, 0)) == 0
         assert _rows() == []

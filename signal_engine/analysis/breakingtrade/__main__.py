@@ -92,6 +92,12 @@ VOLUME_FETCH_MINUTES = (5, 10, 16, 46, 50)
 POLL_WINDOWS = (
     (time(9, 20), time(10, 30), (0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55)),
     (time(10, 30), time(13, 0), (1, 16, 31, 46)),
+    # Tail-retry marks (BREAKINGTRADE-TAIL, owner 2026-12-29). The vendor stamp lags the poll by
+    # 2-4 min, so the :46 poll after a TPO close (C 10:45, D 11:15, E 11:45) can still carry a
+    # pre-close stamp and tail_watch defers the tail; the next regular poll is 15 min later, past
+    # TAIL_MAX_DELAY_MIN (8). 10:50/11:20/11:50 retry it ~5 min after the close. (:20 and :50 only
+    # within this window; the 11:50 mark is the last one, nothing at 12:20/12:50.)
+    (time(10, 50), time(11, 50), (50, 20)),
     (time(14, 50), time(15, 10), (50, 5, 10)),
 )
 

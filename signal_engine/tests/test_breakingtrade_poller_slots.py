@@ -148,3 +148,33 @@ class TestStartAfterTheStopTime:
         assert run.run() == 0
         run.started_alert.assert_called_once()
         run.stopped_alert.assert_called_once()
+
+
+class TestTailRetryMarks:
+    """BREAKINGTRADE-TAIL: marks ~5 min after the C/D/E TPO closes retry a deferred tail."""
+
+    def test_extra_marks_exist_and_regular_ones_are_kept(self):
+        marks = [f"{m:%H:%M}" for m in poller._due_marks(_at(10, 0).date())]
+        for extra in ("10:50", "11:20", "11:50"):
+            assert extra in marks
+        for regular in ("10:31", "10:46", "11:01", "11:16", "11:31", "11:46", "12:01", "12:46"):
+            assert regular in marks
+        # Nothing new at 12:20/12:50 or at 10:20-style marks inside the 10:30+ window.
+        assert "12:20" not in marks and "12:50" not in marks and "13:20" not in marks
+
+    def test_extra_marks_are_due_only_on_trading_days(self):
+        assert poller.is_due(_at(11, 20).time(), _at(11, 20).date())
+        assert not poller.is_due(_at(11, 20).time(), datetime(2026, 10, 17).date())  # Saturday
+
+    @pytest.mark.parametrize("hh,mm", [(10, 50), (11, 20), (11, 50)])
+    def test_each_extra_mark_is_fetched_exactly_once(self, monkeypatch, hh, mm):
+        run = _Run(monkeypatch, _every_20s(_at(hh, mm, 5), 13), stamp_offset_minutes=-3)
+        run.run()
+        assert run.fetches == 1
+
+    def test_the_46_poll_and_the_50_poll_are_both_taken(self, monkeypatch):
+        # A :46 poll stamped 3 min early, then the +4 min :50 poll - two fetches, no double poll.
+        ticks = _every_20s(_at(10, 46, 5), 3) + _every_20s(_at(10, 50, 5), 3)
+        run = _Run(monkeypatch, ticks, stamp_offset_minutes=-3)
+        run.run()
+        assert run.fetches == 2
