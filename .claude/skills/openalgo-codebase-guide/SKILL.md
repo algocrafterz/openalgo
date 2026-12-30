@@ -57,8 +57,6 @@ Idea -> spec -> adapter -> engine -> run record -> evaluation -> registry -> ver
 | Export and Backtests page | `backtest/export.py`, `frontend/src/` backtest results page |
 | Review of the benchmarking and what is built | `docs/BACKTEST-BENCHMARKING-REVIEW.md` |
 
-For modifying any of this, load skill `smi-signal-engine-backtest` first.
-
 ## Facts worth stating correctly
 
 - Swing and positional trading is long-only (Indian delivery market); intraday may go long

@@ -21,10 +21,9 @@ Hands off to: smi-bug-tracker (record a confirmed DATA defect). Reads from: `db/
 ## 1. Coverage and freshness
 
 ```bash
-PYTHONPATH=. uv run python -m signal_engine.backtest.backfill --status --interval 1m
-PYTHONPATH=. uv run python -m signal_engine.backtest.backfill --status --interval D
-PYTHONPATH=. uv run python -m signal_engine.backtest.backfill --daily --dry-run     # what the 15:35 cron would fetch
-PYTHONPATH=. uv run python -m signal_engine.backtest.dataquality --source historify --interval 1m --symbols <list>
+PYTHONPATH=. uv run python -m signal_engine.history.backfill --status --interval 1m
+PYTHONPATH=. uv run python -m signal_engine.history.backfill --status --interval D
+PYTHONPATH=. uv run python -m signal_engine.history.backfill --daily --dry-run     # what the 15:35 cron would fetch
 ```
 
 Freshness means: the newest stored session of each symbol equals the NSE calendar's previous
@@ -34,7 +33,7 @@ bars). A stale or incomplete symbol is excluded from the runner warm-up for the 
 ## 2. Broker versus Historify comparison
 
 - Historify: `duckdb.connect(str(data.HISTORIFY_DB), read_only=True, config=data._DUCKDB_CONFIG)`
-  from `signal_engine.backtest.data`, table `market_data`. If the app holds the lock, report it;
+  from `signal_engine.history.data`, table `market_data`. If the app holds the lock, report it;
   do not stop the app.
 - Broker: OpenAlgo `/api/v1/history` at `OPENALGO_BASE_URL` with `OPENALGO_API_KEY` from
   `signal_engine/.env`, using the shared httpx client with an explicit timeout. OpenAlgo must be running.
@@ -55,7 +54,7 @@ Known defects. Name a defect when it matches; do not report it as new:
 Data check: <scope>, <interval>, <dates> (as of <HH:MM IST>)
 
 Coverage   <n> symbols, newest session <date>, stale: <list or none>, incomplete: <list or none>
-Quality    dataquality result: <pass/fail by rule>
+Quality    bar sanity from the 1m status above: <ok / issues>
 Broker vs Historify
 | Symbol | Session | Bars B/H | Missing | OHLC diffs | Volume diffs | Note |
 Known defects matched  <list>

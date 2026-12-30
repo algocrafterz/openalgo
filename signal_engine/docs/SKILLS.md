@@ -31,7 +31,6 @@ Daily order of use: in the morning run smi-open-day. After the close, smi-close-
 | smi-strategy-performance-analyst | repo | Trends over several sessions, paper or live: which strategies improve or get worse. Owns the sample-size and frozen rules. Read-only. |
 | smi-paper-strategy-evaluator | repo | Monthly experiment vs control (/smi-paper-strategy-evaluator). Attribution and a record in the IDEA folder. Read-only for trading. |
 | smi-status-report | repo | "Status?", "where are we". Read-only status of a workstream or the project: done, in progress, blocked. |
-| smi-signal-engine-backtest | repo | Before you change or record a backtest. Map from adapter to registry and the rules to keep. |
 
 ### Defects and fixes
 
@@ -90,7 +89,6 @@ Daily order of use: in the morning run smi-open-day. After the close, smi-close-
 | fork-branch-governance | hermes-only | Audit or migrate fork branches against upstream. |
 | anything-else | hermes-only | When you close a session. Audit unfinished work. |
 
-(smi-signal-engine-backtest is also a map skill. It is listed once, under SMI skills, Strategy performance and experiments.)
 
 ## Other
 

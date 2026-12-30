@@ -21,7 +21,7 @@ occurrences. A RED alert that cannot wait until the close is recorded by `/smi-o
 
 Owns: working one tracked issue from evidence to `fixed` or `verified` (Modes, "Working one issue"), the `verify` mode, the Tier-1 auto-fix rules (`references/unattended-autofix.md`).
 Does not own: detection (smi-open-day, smi-close-day), the register and lifecycle rules (smi-bug-tracker), the daily multi-bug sweep (smi-daily-workflow-audit, whose run carries the commit authorisation in step 7), resource-leak or security audits (smi-fd-audit, smi-security-audit).
-Hands off to: `isolated-commit` (shipping), smi-signal-engine-backtest (TUNING-IDEA research). Reads from: smi-bug-tracker entries, `/logs/workflow` reports.
+Hands off to: `isolated-commit` (shipping). Reads from: smi-bug-tracker entries, `/logs/workflow` reports.
 
 ## Modes
 
@@ -65,8 +65,8 @@ Hands off to: `isolated-commit` (shipping), smi-signal-engine-backtest (TUNING-I
      in signal_engine when it is ours; OpenAlgo core needs explicit owner approval and a line in
      `docs/strategy-pnl-fork-modification.md`.
    - **TUNING-IDEA** - never a code change from fewer than 20 sessions, never on a frozen strategy
-     (memory). The route is research: `smi-signal-engine-backtest` and the acceptance criteria, with
-     the trial recorded in `signal_engine/research/`. The outcome is a note on the entry.
+     (memory). The route is paper-trade evidence and the acceptance criteria. The outcome is a note on the
+     entry.
 5. **Prove it.** The targeted tests, and the wider suites the CLAUDE.md risk rules under "Tests"
    require (full suite through `signal_engine/scripts/run_full_tests.sh`, gthread suite); then
    re-run the exact check that found the issue for its recorded day(s) and quote the before and after.
