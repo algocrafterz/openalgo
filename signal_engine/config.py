@@ -69,6 +69,16 @@ def _require_section(yml: dict, section: str) -> dict:
     return value
 
 
+def _outbox_concurrency(api: dict) -> int:
+    """api.outbox_max_concurrent_entries: required, a whole number of at least 1."""
+    value = _require_key(api, "api", "outbox_max_concurrent_entries")
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ConfigError(
+            f"Invalid api.outbox_max_concurrent_entries '{value}'. Must be a whole number >= 1"
+        )
+    return value
+
+
 def _require_key(section_data: dict, section_name: str, key: str):
     """Extract a required key from a config section. Raises on missing."""
     if key not in section_data:
@@ -244,6 +254,8 @@ class Settings:
     api_timeout: float
     #: placeorder only (entries, exits, stops); every other call uses api_timeout. BUG-007.
     order_timeout: float
+    #: BreakingTrade outbox drain: most ENTRY rows in flight at once. Exits are never limited.
+    outbox_max_concurrent_entries: int
     margin_api_retries: int
     entry_timeout_recovery_attempts: (
         int  # polls of the orderbook after an ambiguous entry-order timeout
@@ -1008,6 +1020,7 @@ def _build_settings() -> Settings:
         listener_base_backoff=int(_require_key(listener, "listener", "base_backoff")),
         api_timeout=float(_require_key(api, "api", "timeout")),
         order_timeout=float(api.get("order_timeout", _require_key(api, "api", "timeout"))),
+        outbox_max_concurrent_entries=_outbox_concurrency(api),
         margin_api_retries=int(api.get("margin_retries", 3)),
         entry_timeout_recovery_attempts=int(api.get("entry_timeout_recovery_attempts", 3)),
         entry_timeout_recovery_delay_seconds=float(

@@ -897,7 +897,15 @@ class OutboxDrain:
         poll_seconds: float = POLL_SECONDS,
         exit_max_attempts: int = EXIT_MAX_ATTEMPTS,
         missing_table_seconds: float = MISSING_TABLE_RECHECK_SECONDS,
+        max_concurrent_entries: int | None = None,
     ) -> None:
+        # None means no limit and is for direct use in tests only. start() always passes the
+        # configured api.outbox_max_concurrent_entries.
+        if max_concurrent_entries is not None and max_concurrent_entries < 1:
+            raise ValueError("max_concurrent_entries must be at least 1")
+        self._entry_slots = (
+            asyncio.Semaphore(max_concurrent_entries) if max_concurrent_entries else None
+        )
         self._handle = handle_message
         self._path = db_path
         self._clock = clock or (lambda: datetime.now(UTC))
@@ -918,14 +926,29 @@ class OutboxDrain:
         """Recover claims left by a dead run, then drain until cancelled. Never exits on error."""
         await self._start_up()
         logger.info("BreakingTrade outbox drain started")
-        while True:
-            try:
-                await self.drain_once()
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                logger.exception("BreakingTrade outbox drain pass failed, will retry")
-            await asyncio.sleep(self._poll)
+        # Each pass runs as its own task: a pass whose entries wait for a slot must not hold
+        # back the next poll, or a fresh exit or entry would be fetched only after the whole
+        # batch ended. Claimed rows are not pending, so overlapping passes never share a row.
+        passes: set[asyncio.Task] = set()
+        try:
+            while True:
+                task = asyncio.create_task(self._guarded_pass())
+                passes.add(task)
+                task.add_done_callback(passes.discard)
+                await asyncio.sleep(self._poll)
+        finally:
+            for task in passes:
+                task.cancel()
+            if passes:
+                await asyncio.gather(*passes, return_exceptions=True)
+
+    async def _guarded_pass(self) -> None:
+        try:
+            await self.drain_once()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("BreakingTrade outbox drain pass failed, will retry")
 
     async def _start_up(self) -> None:
         """Run prepare and recover until both succeed. Retries with a bounded backoff, forever.
@@ -989,13 +1012,26 @@ class OutboxDrain:
                 claimed.append(row)
         if claimed:
             # Concurrent, like the listener: a slow entry must not hold a TP exit behind it.
+            # Entries start in outbox order and at most max_concurrent_entries run at once.
             results = await asyncio.gather(
-                *(self._process(r) for r in claimed), return_exceptions=True
+                *(self._process_limited(r) for r in claimed), return_exceptions=True
             )
             for row, result in zip(claimed, results, strict=True):
                 if isinstance(result, BaseException):
                     self._log_process_error(row, result)
         return len(claimed)
+
+    async def _process_limited(self, row: dict) -> None:
+        """Run one row. An entry first waits for a free slot (the semaphore wakes waiters FIFO).
+
+        The server places orders one at a time, so a burst sent all at once queues there and the
+        last order outlasts api.order_timeout. An exit never waits: closing risk comes first.
+        """
+        if self._entry_slots is None or _describe(row.get("message") or "")[0]:
+            await self._process(row)
+            return
+        async with self._entry_slots:
+            await self._process(row)
 
     @staticmethod
     def _log_process_error(row: dict, exc: BaseException) -> None:
@@ -1529,7 +1565,9 @@ class OutboxDrain:
 
 def start(handle_message: Callable) -> asyncio.Task:
     """Start the drain as a task beside the listener. The caller cancels it on shutdown."""
-    drain = OutboxDrain(handle_message)
+    drain = OutboxDrain(
+        handle_message, max_concurrent_entries=_cfg().outbox_max_concurrent_entries
+    )
     task = asyncio.create_task(drain.run(), name="breakingtrade-outbox-drain")
     task.add_done_callback(_log_end)
     return task

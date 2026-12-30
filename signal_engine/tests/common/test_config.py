@@ -60,7 +60,7 @@ class TestRequiredYamlSections:
             "tracking": {"poll_interval": 30},
             "broker": {"exchange": "NSE", "product": "MIS", "order_type": "MARKET"},
             "listener": {"max_retries": 5, "base_backoff": 2},
-            "api": {"timeout": 5.0},
+            "api": {"timeout": 5.0, "outbox_max_concurrent_entries": 3},
         })
         with pytest.raises(ConfigError, match="sizing"):
             _build_settings()
@@ -75,7 +75,7 @@ class TestRequiredYamlSections:
             "tracking": {"poll_interval": 30},
             "broker": {"exchange": "NSE", "product": "MIS", "order_type": "MARKET"},
             "listener": {"max_retries": 5, "base_backoff": 2},
-            "api": {"timeout": 5.0},
+            "api": {"timeout": 5.0, "outbox_max_concurrent_entries": 3},
         })
         with pytest.raises(ConfigError, match="risk"):
             _build_settings()
@@ -95,7 +95,7 @@ class TestRequiredYamlSections:
                      "min_sl_pct": 0.003},
             "tracking": {"poll_interval": 30},
             "listener": {"max_retries": 5, "base_backoff": 2},
-            "api": {"timeout": 5.0},
+            "api": {"timeout": 5.0, "outbox_max_concurrent_entries": 3},
         })
         with pytest.raises(ConfigError, match="broker"):
             _build_settings()
@@ -134,7 +134,7 @@ class TestRequiredYamlKeys:
             "tracking": {"poll_interval": 30},
             "broker": {"exchange": "NSE", "product": "MIS", "order_type": "MARKET", "mis_margin_pct": 0.20},
             "listener": {"max_retries": 5, "base_backoff": 2},
-            "api": {"timeout": 5.0},
+            "api": {"timeout": 5.0, "outbox_max_concurrent_entries": 3},
             "runner": copy.deepcopy(RUNNER_CFG),
             "bracket": {"enabled": True, "sl_order_type": "SL-M", "max_sl_retries": 3, "max_entry_slippage_r": 0.5},
         }
@@ -208,7 +208,7 @@ class TestInvalidSizingMode:
             "tracking": {"poll_interval": 30},
             "broker": {"exchange": "NSE", "product": "MIS", "order_type": "MARKET", "mis_margin_pct": 0.20},
             "listener": {"max_retries": 5, "base_backoff": 2},
-            "api": {"timeout": 5.0},
+            "api": {"timeout": 5.0, "outbox_max_concurrent_entries": 3},
             "runner": copy.deepcopy(RUNNER_CFG),
             "bracket": {"enabled": True, "sl_order_type": "SL-M", "max_sl_retries": 3, "max_entry_slippage_r": 0.5},
         }
@@ -292,7 +292,7 @@ class TestValidConfigLoadsSuccessfully:
             "tracking": {"poll_interval": 30},
             "broker": {"exchange": "NSE", "product": "MIS", "order_type": "MARKET", "mis_margin_pct": 0.20},
             "listener": {"max_retries": 5, "base_backoff": 2},
-            "api": {"timeout": 5.0},
+            "api": {"timeout": 5.0, "outbox_max_concurrent_entries": 3},
             "runner": copy.deepcopy(RUNNER_CFG),
             "bracket": {
                 "enabled": True,
@@ -372,7 +372,7 @@ class TestSectorsYamlLoading:
             "tracking": {"poll_interval": 30},
             "broker": {"exchange": "NSE", "product": "MIS", "order_type": "MARKET", "mis_margin_pct": 0.20},
             "listener": {"max_retries": 5, "base_backoff": 2},
-            "api": {"timeout": 5.0},
+            "api": {"timeout": 5.0, "outbox_max_concurrent_entries": 3},
             "runner": copy.deepcopy(RUNNER_CFG),
             "bracket": {"enabled": True, "sl_order_type": "SL-M", "max_sl_retries": 3, "max_entry_slippage_r": 0.5},
         }
@@ -454,7 +454,7 @@ class TestTieredBlacklistParsing:
             "tracking": {"poll_interval": 30},
             "broker": {"exchange": "NSE", "product": "MIS", "order_type": "MARKET", "mis_margin_pct": 0.20},
             "listener": {"max_retries": 5, "base_backoff": 2},
-            "api": {"timeout": 5.0},
+            "api": {"timeout": 5.0, "outbox_max_concurrent_entries": 3},
             "runner": copy.deepcopy(RUNNER_CFG),
             "bracket": {"enabled": True, "sl_order_type": "SL-M", "max_sl_retries": 3, "max_entry_slippage_r": 0.5},
         }
@@ -559,7 +559,7 @@ class TestNoProgressAbTestDisable:
             "tracking": {"poll_interval": 30},
             "broker": {"exchange": "NSE", "product": "MIS", "order_type": "MARKET", "mis_margin_pct": 0.20},
             "listener": {"max_retries": 5, "base_backoff": 2},
-            "api": {"timeout": 5.0},
+            "api": {"timeout": 5.0, "outbox_max_concurrent_entries": 3},
             "runner": copy.deepcopy(RUNNER_CFG),
             "bracket": {"enabled": True, "sl_order_type": "SL-M", "max_sl_retries": 3, "max_entry_slippage_r": 0.5},
         }

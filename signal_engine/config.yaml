@@ -860,6 +860,12 @@ api:
   # (the source of BUG-001's bookkeeping errors). 20 s covers that burst; a genuine timeout still
   # goes through the order-book reconcile and late-fill watch. BUG-007, 2026-10-31.
   order_timeout: 20.0
+  # [tune] BreakingTrade outbox drain only: the most ENTRY rows sent at once (exits are never
+  # limited). The server runs orders one at a time (PLACE mean 0.74 s, p95 about 3 s in
+  # db/latency.db since 2026-11-01), so N in flight means a latency of about N x service time.
+  # 3 keeps the worst case near 9 s, well under order_timeout, so an 18-entry burst drains
+  # in order without any send timing out. 2026-12-30 10:20: 11 at once reached 26.7 s.
+  outbox_max_concurrent_entries: 3
   margin_retries: 3              # Retries for Margin API on network error (not on app errors)
 
   # [tune] A client-side timeout on the ENTRY order does not mean the broker never
