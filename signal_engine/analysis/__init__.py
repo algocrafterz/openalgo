@@ -1,6 +1,6 @@
 """Post-trade analysis: reconcile what was signalled against what the broker actually did.
 
-`signal_engine/backtest/` answers "would this strategy have worked". This package answers
+A backtest answers "would this strategy have worked". This package answers
 the different and harder question "what did we ACTUALLY get, and where did it leak".
 
 The two are not interchangeable and the gap between them is the whole point. A backtest

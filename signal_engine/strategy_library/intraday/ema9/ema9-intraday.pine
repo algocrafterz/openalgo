@@ -72,7 +72,7 @@
 // ----------------------------------------------------------------------------
 // BACKTEST VERDICT - DO NOT TRADE THIS AUTOMATED
 // ----------------------------------------------------------------------------
-// Tested with signal_engine/backtest: 208 NSE F&O stocks (the whole tradeable
+// Tested with the since-removed signal_engine backtest package: 208 NSE F&O stocks (the whole tradeable
 // intraday universe, read from this instance's own symbol master), 5-minute bars,
 // 59 sessions (2026-06-04 .. 2026-08-26), 10 bps round-trip cost. First 35 sessions
 // chose the settings; the last 24 were used only to check them.
@@ -112,7 +112,7 @@
 //   reference implementation of the video, of the alert contract, and of what a
 //   negative result looks like when it is measured properly.
 //
-//   Reproduce:  uv run --group analysis python -m signal_engine.backtest ema9 --full
+//   Reproduce:  not possible; the backtest package was removed (see git history).
 //
 // ----------------------------------------------------------------------------
 // TIMEFRAME: 5-MINUTE

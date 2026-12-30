@@ -11,7 +11,7 @@
 // ----------------------------------------------------------------------------
 // MEASURED VERDICT - READ THIS BEFORE RISKING MONEY
 // ----------------------------------------------------------------------------
-// Tested by signal_engine/backtest/strategies/ema9_vwap.py over 208 NSE F&O
+// Tested by the since-removed signal_engine backtest package over 208 NSE F&O
 // names, 5-minute bars, 2026-06-04 to 2026-08-26 (59 sessions, 35 IS / 24 OOS).
 //
 //   Plain cross, 11,815 trades:   gross +1.36 bps IS,  -0.41 bps OOS

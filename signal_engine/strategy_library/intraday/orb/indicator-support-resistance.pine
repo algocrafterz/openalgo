@@ -52,7 +52,7 @@ indicator('Support Resistance - Intraday (NSE 5m)', 'SRv2-NSE', overlay=true,
 //
 // WHAT THE DATA SAYS ABOUT HOW TO USE IT
 //   Measured over 208 NSE F&O names x 58 sessions of 5-minute bars (111,483 first-touch
-//   events, `signal_engine/backtest` level study): on the FIRST touch of any reference
+//   events, the since-removed signal_engine backtest level study): on the FIRST touch of any reference
 //   level - PDH, PDL, ORH, IBH, prior-day VAH/POC/VAL, prior week/month extremes - price
 //   continued through only 39-46% of the time, and median adverse excursion (1.5-1.9 ATR)
 //   exceeded median favourable excursion (0.8-1.2 ATR) at EVERY level tested.
