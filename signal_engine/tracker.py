@@ -544,6 +544,10 @@ class PositionTracker:
 
     def __init__(self, risk_engine: RiskEngine, poll_interval: int = 30):
         self._positions: dict[str, TrackedPosition] = {}
+        #: Alert-only orphan detector (orphan_watch): built on first use, runs as a background task.
+        self._orphan_detector = None
+        self._orphan_task: asyncio.Task | None = None
+        self._orphan_last_started: float | None = None  # time.monotonic()
         self._risk_engine = risk_engine
         self._poll_interval = poll_interval
         self._running = False
@@ -1008,6 +1012,58 @@ class PositionTracker:
         }
         return records, counts
 
+    def _maybe_start_orphan_check(self) -> None:
+        """Start one background orphan-detector pass when due. Never blocks the poll, never raises.
+
+        ALERT ONLY (orphan_watch): reads the order book and position book, logs CRITICAL, sends
+        nothing. At most one pass runs at a time, at most every orphan_watch.check_interval_seconds.
+        """
+        try:
+            from signal_engine import orphan_config, orphan_watch
+            from signal_engine.executor import (
+                UNRESOLVED_BROKER_IDENTITIES,
+                UNRESOLVED_MANUAL_KEYS,
+                UNRESOLVED_STARTUP_KEYS,
+            )
+
+            cfg = orphan_config.get()
+            mode = self._trade_mode_for_db()
+            if not (cfg.enabled_live if mode == "live" else cfg.enabled_analyze if mode == "analyze" else False):
+                return
+            if self._time_exit_active:
+                return
+            if self._orphan_task is not None and not self._orphan_task.done():
+                return
+            now_m = time.monotonic()
+            if self._orphan_last_started is not None and now_m - self._orphan_last_started < cfg.check_interval_seconds:
+                return
+            self._orphan_last_started = now_m
+            if self._orphan_detector is None:
+                self._orphan_detector = orphan_watch.OrphanDetector(cfg, _cfg.exchange)
+            src = orphan_watch.Sources(
+                fetch_orderbook=fetch_orderbook,
+                fetch_positionbook=fetch_positionbook,
+                tracked=self.tracked_positions,
+                holds=order_reconcile.entry_holds,
+                acknowledged=lambda: (
+                    {(s, e) for s, e in UNRESOLVED_BROKER_IDENTITIES}
+                    | {(s, e) for s, e in UNRESOLVED_STARTUP_KEYS}
+                    | {(s, e) for s, e in UNRESOLVED_MANUAL_KEYS}
+                ),
+                now=lambda: datetime.now(IST),
+            )
+            self._orphan_task = asyncio.create_task(
+                orphan_watch.run_pass(self._orphan_detector, src), name="orphan-watch"
+            )
+            self._orphan_task.add_done_callback(self._orphan_task_done)
+        except Exception:  # noqa: BLE001 - an alert-only check must never break the poll
+            logger.exception("Orphan check could not start")
+
+    @staticmethod
+    def _orphan_task_done(task: asyncio.Task) -> None:
+        if not task.cancelled() and task.exception() is not None:
+            logger.opt(exception=task.exception()).error("Orphan check pass failed")
+
     @staticmethod
     def _trade_mode_for_db() -> str:
         """The mode trades.db is stamping rows with right now - set once by startup."""
@@ -1264,6 +1320,8 @@ class PositionTracker:
             await sweep_unresolved_orders()
         except Exception:  # noqa: BLE001 - the sweep must never break the poll
             logger.exception("Sweep of unresolved orders failed")
+
+        self._maybe_start_orphan_check()
 
         await self._reconcile_stops()
 

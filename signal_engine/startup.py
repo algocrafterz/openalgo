@@ -158,6 +158,9 @@ def log_config_problems() -> list:
 
 def log_startup_banner() -> None:
     """Log the effective configuration the engine is about to run with."""
+    from signal_engine import orphan_config
+
+    orphan_config.get()  # fail fast: a missing or invalid orphan_watch section stops start-up
     logger.info("Signal Engine starting")
     log_config_problems()
     logger.info(f"Sizing mode: {settings.sizing_mode}")

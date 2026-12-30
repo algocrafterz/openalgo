@@ -892,6 +892,34 @@ api:
   # waiting this many seconds before each read, and adopt a late order instead of re-sending.
   sl_timeout_verify_attempts: 3
   sl_timeout_settle_seconds: 3.0
+
+# ── Orphan-position detector and entry-hold escalation (2026-12-30) ─────────
+# Read by signal_engine/orphan_config.py. Every key is required; a missing or invalid key stops the
+# engine at start-up (no silent default). ALERT ONLY: nothing here places or cancels an order. An
+# alert is a CRITICAL log line (the engine has no outgoing push channel since November 2026).
+orphan_watch:
+  # The detector runs in the tracker poll cycle as a background task, in each mode it is enabled for.
+  enabled_analyze: true
+  enabled_live: true
+  # [tune] Seconds between detector passes (one order-book and one position-book read per pass).
+  check_interval_seconds: 60
+  # [tune] A mismatch must have stood this long, and been seen on confirm_checks consecutive passes,
+  # before it is alerted: a fill the engine has not registered yet, or an exit not booked yet, is
+  # not an orphan.
+  min_age_seconds: 90
+  confirm_checks: 2
+  # [tune] First alert at once, then again after re_alert_seconds; each repeat waits
+  # re_alert_backoff times longer (1.0 = fixed interval), never more than max_re_alert_seconds, and
+  # never more than max_alerts_per_symbol_per_day per symbol. A cleared mismatch resets the wait.
+  re_alert_seconds: 600
+  re_alert_backoff: 1.0
+  max_re_alert_seconds: 600
+  max_alerts_per_symbol_per_day: 30
+  # [tune] An entry hold is escalated when its book evidence shows a definite fill, or once it is
+  # this many minutes old; then again every hold_re_alert_seconds until the operator resolves it.
+  hold_escalation_age_minutes: 5
+  hold_re_alert_seconds: 600
+
 # ── BreakingTrade tail entry latency (2026-12-30) ─────────
 # Read by signal_engine/latency_config.py. Every key is required; a missing or invalid key stops
 # the poller and the engine at start-up (no silent default).

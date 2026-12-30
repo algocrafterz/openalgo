@@ -1657,9 +1657,23 @@ def resolve_entry_hold(
     }
     if not db.record_timeout_resolution(row_id, resolution):
         return False, f"refused: row {row_id} could not be updated (not an unresolved entry hold)"
-    kept = "" if qty == 0 and status_l in _DEAD_STATUSES else (
-        " The (exchange, symbol) stays UNRESOLVED as manual exposure until a startup positionbook shows it flat."
-    )
+    kept = ""
+    if qty > 0:
+        entry_side = str(hold.get("side") or "").upper()
+        close_side = "SELL" if entry_side == "BUY" else "BUY" if entry_side == "SELL" else "<opposite of the entry>"
+        kept = (
+            "\n\n*** WARNING: THIS POSITION REMAINS UNTRACKED MANUAL EXPOSURE WITH NO STOP. ***\n"
+            f"Resolving only releases the entry slot. The engine does NOT adopt the {qty} filled "
+            f"{symbol.upper()} shares, places NO stop, will NOT close it, and the time exit skips it. "
+            "The (exchange, symbol) stays UNRESOLVED until a startup positionbook shows it flat.\n"
+            "CLOSE IT BY HAND NOW, at the broker, for this quantity only (never an account-wide square-off, "
+            "other strategies may hold the symbol):\n"
+            f"  1. Read the broker position for {symbol.upper()} on {str(exchange).upper()} "
+            f"(product {hold.get('product') or '<as entered>'}): confirm the net still includes these {qty}.\n"
+            f"  2. Place a MARKET {close_side} {qty} {symbol.upper()} exchange={str(exchange).upper()} "
+            f"product={hold.get('product') or '<as entered>'} in the broker app or OpenAlgo UI.\n"
+            "  3. Re-read the position book to confirm it is flat for this order."
+        )
     return True, (
         f"Row {row_id} resolved by {resolution['operator']} at {resolution['at']}. The running "
         f"engine releases the entry slot at its next sweep (about 30 s). Nothing was sent.{kept}"

@@ -21,7 +21,7 @@ from types import SimpleNamespace
 from loguru import logger
 
 from signal_engine import executor as _executor
-from signal_engine import freshness, order_reconcile, startup
+from signal_engine import freshness, order_reconcile, orphan_config, orphan_watch, startup
 from signal_engine.api_client import (
     MarginAPIError,
     cancel_order,
@@ -2990,10 +2990,13 @@ async def _hold_uncertain_entry(
     KALYANKJIL 2026-10-13: a timed-out BUY 188 filled on the broker and nothing tracked it.
     """
     _begin_entry_hold(signal, order, since, state=state, evidence=evidence or "order book unreadable")
+    # State what the book evidence actually says (complete / partial / working / ambiguous / none):
+    # 2026-12-30 this line claimed the book had no answer while the hold evidence held a completed order.
+    verdict = orphan_watch.evidence_verdict(evidence or "order book unreadable")
     message = (
         f"UNCERTAIN: {order.action.value} {order.quantity} {signal.symbol} [{signal.strategy}] "
-        "entry was sent but its outcome is unknown, and the broker order book could not confirm it; no further orders for "
-        "this symbol until it is reconciled"
+        f"entry was sent but its outcome is unknown; {orphan_watch.evidence_sentence(verdict)} "
+        f"(evidence={verdict}); no further orders for this symbol until it is reconciled"
     )
     logger.critical(f"ENTRY {message}. The order may be live at the broker with no stop: check now.")
     return TradeResult(status=OrderStatus.TIMEOUT, message=message)
@@ -3306,7 +3309,10 @@ def _apply_hold_resolution(pending, resolution: dict) -> None:
     logger.critical(
         f"MANUAL EXPOSURE {pending.symbol} exchange={pending.exchange} filled_qty={filled} "
         f"[{pending.strategy}]: not tracked, no stop, kept in the unresolved registry until a "
-        "startup positionbook shows it flat"
+        "startup positionbook shows it flat. The engine will NOT close it and the time exit skips "
+        f"it. Close it by hand: {orphan_watch.close_side(pending.action)} {filled} {pending.symbol} "
+        f"exchange={pending.exchange} product={pending.product or '?'} at the broker, for this "
+        "quantity only (never an account-wide square-off)"
     )
 
 
@@ -3353,6 +3359,22 @@ async def _sweep_entry_hold(pending, now: datetime) -> None:
         pending, now, _UNRESOLVED_ALERT_SECONDS
     ):
         _report_entry_hold(pending, "ENTRY UNRESOLVED")
+    _escalate_entry_hold(pending, now)
+
+
+def _escalate_entry_hold(pending, now: datetime) -> None:
+    """Alert-only: a hold with a definite fill, or an old one, is escalated with the exact command.
+
+    Sends nothing and adopts nothing (see orphan_watch). Never raises into the sweep.
+    """
+    try:
+        text = orphan_watch.hold_escalation(
+            pending, now, orphan_config.get(), live_holds=order_reconcile.entry_holds()
+        )
+        if text:
+            logger.critical(text)
+    except Exception:  # noqa: BLE001 - an alert must never break the sweep
+        logger.exception(f"Entry hold escalation failed for {pending.symbol} [{pending.strategy}]")
 
 
 async def _absent_exit_decision(pending, now: datetime) -> str:
