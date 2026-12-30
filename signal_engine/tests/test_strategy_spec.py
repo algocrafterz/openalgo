@@ -7,7 +7,6 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from signal_engine.backtest.strategies.breakout import Breakout
 from signal_engine.config import RunnerStrategy, settings
 from signal_engine.pipeline.service import STRATEGY_FACTORIES
 from signal_engine.strategy_core import breakout as core
@@ -92,15 +91,6 @@ class TestInputsMatchTheSpec:
 
 
 class TestRunConfigMatchesTheSpec:
-    def test_the_adapter_run_overrides_equal_the_spec_policy(self, spec):
-        run = Breakout.run_overrides
-        assert run["max_entries_per_direction"] == spec.policy["max_entries_per_direction_per_symbol_per_day"]
-        assert run["max_entry_slippage_r"] == spec.policy["max_entry_slippage_r"]
-        assert run["time_exit_at_open"] is (spec.exits["time_exit_fill"] == "bar_open")
-        assert run["exit_plan"].tp_fill == (
-            "bar_close" if spec.exits["tp_fill"] == "touching_bar_close" else "target"
-        )
-
     def test_the_shipped_config_matches_the_spec(self, spec):
         # BREAKOUT-PY was retired from the shipped runner on 2026-10-28, so today no spec-bound
         # tag is configured and this binds again only if its archived block is restored. The

@@ -14,15 +14,27 @@ import duckdb
 import pandas as pd
 import pytest
 
-from signal_engine.backtest import data
-from signal_engine.backtest.data_collect import DataCollector
 from signal_engine.features.session import drop_special_sessions, special_sessions
 from signal_engine.features.value_area import prev_session_value_area
+from signal_engine.history import data
 from signal_engine.pipeline.context import HistorifyLoader
 from signal_engine.tests.dq_fixtures import bulk_insert
 
 IST = "Asia/Kolkata"
 D = dt.date
+
+
+class _Collector:
+    """Records only what the shared loader reports about dropped rows."""
+
+    def __init__(self):
+        self.clean_dropped = {}
+
+    def record_seen(self, symbol, rows):
+        pass
+
+    def record_clean(self, symbol, duplicate_ts=0, outside_hours=0, impossible=0):
+        self.clean_dropped[symbol] = {"outside_hours": outside_hours}
 
 
 def _bars(day: str, level: float, start="09:15", end="15:29") -> pd.DataFrame:
@@ -77,7 +89,7 @@ class TestTheSharedHelper:
 class TestTheSharedLoader:
     def test_clean_session_drops_muhurat_bars_and_counts_them(self):
         df = pd.concat([_bars("2025-10-20", 100.0), _muhurat_2025()])
-        collector = DataCollector()
+        collector = _Collector()
         out = data._clean_session(df, collector, "SBIN")
         assert set(out.index.date) == {D(2025, 10, 20)}
         assert collector.clean_dropped["SBIN"]["outside_hours"] == 60
@@ -96,30 +108,6 @@ class TestTheSharedLoader:
         day = one[pd.Index(one.index.date) == D(2025, 10, 23)]
         pva = prev_session_value_area(one, day.index, tick=0.05)
         assert abs(pva["ppoc"].iloc[-1] - 100.0) < 1.0  # 10-20's level, not the Muhurat's 200
-
-
-class TestTheRecordedBacktestPath:
-    """Recorded runs read a published dataset version through intraday_access.read_bars, not
-    from_historify; the same policy must hold there, without reporting a false data gap."""
-
-    def test_a_published_muhurat_session_is_not_loaded_or_reported_missing(self, monkeypatch):
-        from signal_engine.backtest.data_readiness import intraday_access as ia
-        from signal_engine.tests.test_intraday_contract_enforcement import (
-            FULL,
-            _con,
-            _contract,
-            _quality,
-            _rows,
-        )
-
-        days = [D(2025, 10, 20), D(2025, 10, 21), D(2025, 10, 23)]
-        monkeypatch.setattr(ia, "load_quality", lambda m, root=None: _quality("AAA", days))
-        rows = [r for d in days for r in _rows("AAA", d, FULL)]  # the Muhurat even passes the contract
-        collector = DataCollector()
-        out = ia.read_bars(_con(rows), {"dataset_version": "v", "frequency": "5m"}, _contract(),
-                           ["AAA"], "5m", None, collector=collector)["AAA"]
-        assert sorted(set(out.index.date)) == [D(2025, 10, 20), D(2025, 10, 23)]
-        assert D(2025, 10, 21) not in collector.empty_sessions
 
 
 class TestTheLiveWarmUp:

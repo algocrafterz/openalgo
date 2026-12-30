@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from signal_engine.backtest import tick_reference as tr
+from signal_engine.history import tick_reference as tr
 from signal_engine.features.instruments import round_to_safe_tick, safe_tick, tick_for_price
 
 REF = tr.load()
@@ -86,35 +86,9 @@ class TestSafeTickAndSnapping:
             assert tr.on_grid(snapped, tr.tick_for_price(price, day, REF))
 
 
-class TestTickgridUsesTheDatedReference:
-    def test_snap_stop_with_a_day_uses_that_days_regime(self):
-        from signal_engine.backtest import tickgrid
-
-        assert tickgrid.snap_stop(155.51, 1, 1.0, date(2020, 3, 25)) == pytest.approx(155.55)
-        assert tickgrid.snap_stop(155.51, 1) == pytest.approx(155.51)  # no day: today's table
-
-    def test_the_evidence_validates_each_stop_against_its_own_date(self):
-        from signal_engine.backtest import tickgrid
-        from signal_engine.tests.test_tickgrid import _T
-
-        old = _T("A", date(2020, 3, 25), 155.50)
-        bad = _T("A", date(2020, 3, 25), 155.51)  # valid today, not in 2020
-        closes = {"A": {"2020-02": 160.0}}
-        ev = tickgrid.tick_grid_evidence([old, bad], closes)
-        assert (ev["stops_checked"], ev["on_grid"], ev["off_grid"]) == (2, 1, 1)
-        assert ev["reference"]["version"] == 1 and ev["uncovered"] == 0
-
-    def test_a_stop_before_coverage_is_reported_not_assumed(self):
-        from signal_engine.backtest import tickgrid
-        from signal_engine.tests.test_tickgrid import _T
-
-        ev = tickgrid.tick_grid_evidence([_T("A", date(2015, 6, 1), 100.0)], {})
-        assert ev["uncovered"] == 1 and ev["stops_checked"] == 0
-
-
 class TestReferenceFileIsSound:
     RAW = yaml.safe_load(
-        (Path(tr.__file__).resolve().parent.parent / "research/reference/nse_tick_size.yaml").read_text()
+        (Path(tr.__file__).resolve().parent / "reference/nse_tick_size.yaml").read_text()
     )
 
     def test_it_declares_how_it_was_verified(self):

@@ -16,37 +16,19 @@ ROOT = Path(__file__).resolve().parents[1]
 
 #: Strategy classes with a shared core and the adapter files that wire each mode to it.
 STRATEGIES = {
-    "VwapReversion": {
-        "core": "vwap_reversion",
-        "adapters": {"backtest": "backtest/strategies/vwap_reversion.py"},
-    },
     "Breakout": {
         "core": "breakout",
-        "adapters": {
-            "backtest": "backtest/strategies/breakout.py",
-            "paper_live": "pipeline/strategies/breakout.py",
-        },
+        "adapters": {"paper_live": "pipeline/strategies/breakout.py"},
     },
     "EmaVwapEarly": {
         "core": "ema_vwap_early",
-        "adapters": {
-            "backtest": "backtest/strategies/ema_vwap_early.py",
-            "paper_live": "pipeline/strategies/ema_vwap_early.py",
-        },
+        "adapters": {"paper_live": "pipeline/strategies/ema_vwap_early.py"},
     },
     # ORB-PY: paper/live only. Its backtest adapter does not exist yet; the Pine ORB comparison runs
     # through the declined Pine alert rows (see STRATEGY-ANALYSIS.md, 2026-11-03).
     "Orb": {
         "core": "orb",
         "adapters": {"paper_live": "pipeline/strategies/orb.py"},
-    },
-    # IDEA-034 v3: a forward recorder that places no orders, so not a pipeline (paper_live) strategy.
-    "BalanceBreakout": {
-        "core": "balance_breakout",
-        "adapters": {
-            "backtest": "backtest/strategies/balance_breakout.py",
-            "paper_record": "analysis/idea034_paper.py",
-        },
     },
 }
 EXIT_ADAPTERS = {"pipeline/exit_driver.py": "exits", "pipeline/trail_driver.py": "ema_vwap_early"}
@@ -96,9 +78,6 @@ class TestTheAdapters:
         for rel in STRATEGIES[name]["adapters"].values():
             bad = [m for m in imports(ROOT / rel) if m in RULE_INPUT_MODULES]
             assert bad == [], f"{rel} reads rule-input modules directly: {bad}"
-
-    def test_the_backtest_breakout_adapter_wraps_the_live_pipeline_strategy(self):
-        assert "signal_engine.pipeline.strategies.breakout" in imports(ROOT / "backtest/strategies/breakout.py")
 
     @pytest.mark.parametrize("rel,core", EXIT_ADAPTERS.items())
     def test_the_exit_drivers_call_the_shared_exit_logic(self, rel, core):

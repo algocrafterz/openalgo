@@ -19,8 +19,6 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import momentum_rank_strategy as core
 
-from signal_engine.backtest.portfolio import build_factor
-
 
 class TestMomentumScore:
     def test_returns_none_when_not_enough_history(self):
@@ -43,34 +41,6 @@ class TestMomentumScore:
         closes = [0.0] + [float(i) for i in range(1, 300)]
         score = core.momentum_score(closes, lookback=299, skip=0)
         assert score is None
-
-    def test_matches_portfolio_build_factor_mom_skip(self):
-        """Numerical parity with the backtest's build_factor("mom_skip", ...) -
-        these two implementations must never numerically diverge."""
-        import numpy as np
-
-        rng = np.random.default_rng(42)
-        n_days, symbols = 320, ["A", "B", "C"]
-        dates = pd.date_range("2024-01-01", periods=n_days, freq="B")
-        panel = {}
-        prices = {}
-        for col in ("Open", "High", "Low", "Close"):
-            df = pd.DataFrame(
-                {s: 100 + np.cumsum(rng.normal(0, 1, n_days)) for s in symbols},
-                index=dates,
-            )
-            panel[col] = df
-            if col == "Close":
-                prices = df
-
-        lookback, skip = 250, 21
-        backtest_factor = build_factor(panel, "mom_skip", lookback, skip)
-        expected = backtest_factor.iloc[-1]
-
-        for s in symbols:
-            closes = prices[s].tolist()
-            got = core.momentum_score(closes, lookback, skip)
-            assert got == pytest.approx(expected[s], rel=1e-9)
 
 
 class TestRankUniverse:

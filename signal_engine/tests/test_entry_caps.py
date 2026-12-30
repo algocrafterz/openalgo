@@ -8,16 +8,13 @@ per-direction rule keeps it.
 from __future__ import annotations
 
 import datetime as dt
-from pathlib import Path
 
 import pytest
-import yaml
 
 from signal_engine.strategy_core import trade_policy as tp
 from signal_engine.strategy_core.trade_policy import EntryCaps, entry_caps_from_spec
 
 DAY1, DAY2 = dt.date(2026, 10, 12), dt.date(2026, 10, 13)
-IDEAS = Path(__file__).resolve().parent.parent / "research" / "ideas"
 
 
 def _policy(caps: EntryCaps) -> tp.TradePolicy:
@@ -116,17 +113,6 @@ class TestStatedSessionTotal:
 
 
 class TestRunFields:
-    def test_the_default_one_trade_per_direction_is_cleared(self):
-        from signal_engine.backtest.types import RunConfig
-
-        assert RunConfig().one_trade_per_direction is True  # the hidden second cap
-        fields = entry_caps_from_spec({"allowed": True, "max_per_symbol_day": 2}).run_fields()
-        assert fields == {
-            "max_trades_per_day": 3,
-            "max_entries_per_direction": None,
-            "one_trade_per_direction": False,
-        }
-
     def test_an_explicit_direction_rule_sets_both_caps(self):
         fields = entry_caps_from_spec(None, per_direction_rule=2).run_fields()
         assert (fields["max_entries_per_direction"], fields["max_trades_per_day"]) == (2, 4)
@@ -178,160 +164,3 @@ class TestEnforcement:
         state = _fill(tp.roll(None, DAY1), 1)
         assert tp.can_arm(policy, state, 1) == tp.MAX_TRADES_DAY
         assert tp.can_arm(policy, tp.roll(state, DAY2), 1) == tp.OK
-
-
-class TestBacktestEngineUsesTheDerivedCaps:
-    """The caps reach the engine's RunConfig, so the backtest enforces what the spec states."""
-
-    def _run(self, spec_re_entry, signals=6):
-        from signal_engine.backtest.engine import simulate
-        from signal_engine.backtest.strategies.base import Strategy
-        from signal_engine.backtest.types import Ctx, EntrySignal, RunConfig
-        from signal_engine.tests.test_backtest_engine import bars
-
-        class EveryThird(Strategy):
-            name = "every-third"
-
-            def prepare(self, df, p):
-                return df
-
-            def entry(self, c, i, p, direction):
-                if direction != 1 or i % 3 != 1:
-                    return None
-                return EntrySignal(direction=1, sl=99.0, tp=100.5, tag="T")
-
-        rows = [(100, 101.5, 98.5, 100)] * (signals * 3 + 3)
-        df = bars(rows)
-        caps = entry_caps_from_spec(spec_re_entry)
-        run = RunConfig(
-            skip_open_minutes=0,
-            entry_cutoff_min=15 * 60,
-            time_exit_min=15 * 60,
-            min_sl_pct=0.0,
-            **caps.run_fields(),
-        )
-        return simulate(Ctx(df, "T"), EveryThird(), None, run)
-
-    def test_no_re_entry_gives_one_trade_in_the_session(self):
-        assert len(self._run({"allowed": False})) == 1
-
-    def test_two_re_entries_give_three_trades(self):
-        assert len(self._run({"allowed": True, "max_per_symbol_day": 2})) == 3
-
-
-class TestFrozenSpecsAreReconciledNotConcealed:
-    """What each frozen spec now enforces. A change to a frozen spec or to the rule shows here."""
-
-    @staticmethod
-    def _caps(idea_glob):
-        path = next(IDEAS.glob(idea_glob)) / "spec.yaml"
-        spec = yaml.safe_load(path.read_text(encoding="utf-8"))
-        rule = (spec.get("parameters") or {}).get("max_entries_per_direction_per_symbol_per_day")
-        return entry_caps_from_spec(
-            spec.get("re_entry"),
-            per_direction_rule=rule,
-            both_directions=spec["direction"] == "both",
-            stated_session_total=tp.stated_session_total(spec.get("entry")),
-        )
-
-    def test_breakout_keeps_its_explicit_direction_rule(self):
-        caps = self._caps("idea-031-*")
-        assert (caps.max_entries_per_direction, caps.max_trades_per_day) == (2, 4)
-
-    def test_vwap_reversion_v2_states_one_rule_two_trades_per_session(self):
-        """IDEA-029 v2 resolves the v1 ambiguity in the direction its own text and its recorded
-        runs took: 2 trades per symbol per session in total, the first entry and one re-entry."""
-        caps = self._caps("idea-029-*")
-        assert (caps.max_trades_per_day, caps.max_entries_per_direction) == (2, None)
-
-    def test_vwap_reversion_v2_reaches_the_engine_as_two_trades(self):
-        from signal_engine.backtest import record_run as rr
-        from signal_engine.backtest.types import RunConfig
-        from signal_engine.research.intake.freeze import freeze
-
-        folder = next(IDEAS.glob("idea-029-*"))
-        frozen = freeze(folder, idea_id="IDEA-029", register_version=False)
-        versions = yaml.safe_load((folder / "versions.yaml").read_text(encoding="utf-8"))
-        assert frozen.strategy_fingerprint == versions[-1]["strategy_fingerprint"]
-        run = rr._apply_entry_caps(RunConfig(), rr._intent_settings(frozen.intent))
-        assert (run.max_trades_per_day, run.max_entries_per_direction) == (2, None)
-
-    def test_vwap_reversion_v1_stays_frozen_and_still_conflicts(self):
-        """The v1 intent each recorded run was made from is untouched (rebuilt from the run
-        folder, fingerprint-checked) and is still refused, not silently reread as v2."""
-        from signal_engine.research.intake.freeze import from_run_folder
-
-        folder = next(IDEAS.glob("idea-029-*"))
-        v1 = from_run_folder(folder / "runs" / "2026-10-06-vwap-2sd-range-mean-reversion-v1")
-        assert v1.intent["re_entry"]["max_per_symbol_day"] == 2
-        with pytest.raises(tp.SpecConflict, match="2 trades.*3"):
-            entry_caps_from_spec(
-                v1.intent["re_entry"],
-                stated_session_total=tp.stated_session_total(v1.intent.get("entry")),
-            )
-        versions = yaml.safe_load((folder / "versions.yaml").read_text(encoding="utf-8"))
-        assert [(v["version"], v["parent"]) for v in versions] == [("v1", None), ("v2", "v1")]
-        assert versions[0]["strategy_fingerprint"] == v1.strategy_fingerprint
-
-    def test_displacement_without_re_entry_is_one_trade(self):
-        assert self._caps("idea-032-*").max_trades_per_day == 1
-
-    def test_early_displacement_fifty_re_entries(self):
-        assert self._caps("idea-033-*").max_trades_per_day == 51
-
-
-class TestRecordedRunAppliesTheCaps:
-    """execute_backtest overlays the spec's caps on the strategy's own constants."""
-
-    SPEC = {
-        "direction": "both",
-        "re_entry": {"allowed": True, "max_per_symbol_day": 1},
-        "parameters": {"x": 1},
-    }
-
-    def test_the_intent_fields_reach_the_settings(self):
-        from signal_engine.backtest import record_run as rr
-
-        cfg = rr._intent_settings(
-            {**self.SPEC, "parameters": {"max_entries_per_direction_per_symbol_per_day": 2}}
-        )
-        assert cfg["re_entry"] == self.SPEC["re_entry"]
-        assert cfg["per_direction_rule"] == 2 and cfg["direction"] == "both"
-
-    def test_the_spec_wins_over_a_strategy_constant(self):
-        from signal_engine.backtest import record_run as rr
-        from signal_engine.backtest.types import RunConfig
-
-        strategy_run = RunConfig().with_(max_trades_per_day=9, one_trade_per_direction=True)
-        run = rr._apply_entry_caps(strategy_run, rr._intent_settings(self.SPEC))
-        assert (run.max_trades_per_day, run.one_trade_per_direction) == (2, False)
-        assert run.max_entries_per_direction is None
-
-    def test_a_spec_without_a_rule_leaves_the_strategy_constants(self):
-        from signal_engine.backtest import record_run as rr
-        from signal_engine.backtest.types import RunConfig
-
-        strategy_run = RunConfig().with_(max_trades_per_day=9)
-        assert rr._apply_entry_caps(strategy_run, {}) == strategy_run
-
-    def test_a_text_and_field_conflict_stops_the_run(self):
-        from signal_engine.backtest import record_run as rr
-        from signal_engine.backtest.types import RunConfig
-
-        spec = {
-            **self.SPEC,
-            "re_entry": {"allowed": True, "max_per_symbol_day": 2},
-            "entry": ["at most 2 trades per symbol per session"],
-        }
-        cfg = rr._intent_settings(spec)
-        assert cfg["stated_session_total"] == 2
-        with pytest.raises(tp.SpecConflict):
-            rr._apply_entry_caps(RunConfig(), cfg)
-
-    def test_the_applied_rule_is_recorded_for_audit(self):
-        from signal_engine.backtest import record_run as rr
-        from signal_engine.backtest.types import RunConfig
-
-        record = rr._entry_caps_record(rr._intent_settings(self.SPEC))
-        assert record["max_trades_per_day"] == 2 and "re-entry events" in record["rule"]
-        assert rr._entry_caps_record({}) is None

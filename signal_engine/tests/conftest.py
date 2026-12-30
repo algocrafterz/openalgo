@@ -264,32 +264,6 @@ def pytest_configure(config):
 
 
 @pytest.fixture(autouse=True)
-def _published_dataset_stub(request, monkeypatch):
-    """record_run needs a published immutable dataset version (plan D20). Test roots have none,
-    and most record_run tests inject an `execute` that never reads data, so they get a READY
-    resolution that touches no store. Tests of the real preflight mark themselves
-    `real_preflight`. record_run is imported here so the stub never depends on import order."""
-    if request.node.get_closest_marker("real_preflight"):
-        return
-    from signal_engine.backtest import record_run as rr
-    from signal_engine.tests.published_fixtures import fake_resolution
-
-    monkeypatch.setattr(rr, "prepare_data", lambda *a, **k: fake_resolution())
-
-
-@pytest.fixture(autouse=True)
-def _published_reproduce_stub(request, monkeypatch):
-    """reproduce rebuilds a schema 4 run from its recorded published version; test runs record the
-    fake version from `_published_dataset_stub`, so they reproduce against the same fake."""
-    if request.node.get_closest_marker("real_preflight"):
-        return
-    from signal_engine.backtest import reproduce as rp
-    from signal_engine.tests.published_fixtures import fake_resolution
-
-    monkeypatch.setattr(rp, "_resolution_for", lambda manifest: fake_resolution())
-
-
-@pytest.fixture(autouse=True)
 def _no_operator_entry_hold(tmp_path, monkeypatch):
     """An operator's real signal_engine/data/ENTRY_HOLD file (placed while the engine is held after a
     restart) must never change a test's outcome: every test sees no hold unless it sets one."""
@@ -304,12 +278,11 @@ def _never_touch_operational_state_files(tmp_path, monkeypatch):
 
     risk.db is repointed at import above. The runner state database cannot be repointed through
     its module constant, because RunnerStateStore binds the path as a default argument when the
-    class is built, so the default itself is replaced. The bug tracker and shadow tick directory
-    are read at call time and are patched by name.
+    class is built, so the default itself is replaced. The bug tracker path is read at call time
+    and is patched by name.
     """
     from signal_engine.bugs import store as bug_store
     from signal_engine.pipeline.state import RunnerStateStore
-    from signal_engine.shadow import store as shadow_store
 
     defaults = RunnerStateStore.__init__.__defaults__
     monkeypatch.setattr(
@@ -318,7 +291,6 @@ def _never_touch_operational_state_files(tmp_path, monkeypatch):
         (str(tmp_path / "runner_state.db"),) + tuple(defaults[1:]),
     )
     monkeypatch.setattr(bug_store, "TRACKER_PATH", str(tmp_path / "bugs.json"))
-    monkeypatch.setattr(shadow_store, "DATA_DIR", tmp_path / "shadow")
 
 
 _TELEGRAM_HOST = "api.telegram.org"

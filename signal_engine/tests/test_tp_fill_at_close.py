@@ -4,16 +4,10 @@ The stop is still checked first: a bar that reaches both takes the stop. The thr
 its target-price fills (tp_fill="target"); only the v1.0 plan tp1_only uses the bar close.
 """
 
-import pandas as pd
 import pytest
 
-from signal_engine.backtest.engine import simulate
-from signal_engine.backtest.strategies.base import Strategy
-from signal_engine.backtest.types import Ctx, EntrySignal, RunConfig
 from signal_engine.pipeline.exit_driver import PLANS, plan_for
 from signal_engine.strategy_core.exits import ExitPlan, Ladder
-
-IST = "Asia/Kolkata"
 
 
 class TestLadderFill:
@@ -59,45 +53,3 @@ class TestLadderFill:
     def test_the_v1_0_plan_is_bar_close(self):
         assert plan_for("tp1_only").tp_fill == "bar_close"
         assert plan_for("ladder_30_35_35").tp_fill == "target"
-
-
-def frame(rows):
-    idx = pd.date_range("2026-06-04 09:15", periods=len(rows), freq="5min", tz=IST)
-    df = pd.DataFrame(rows, columns=["Open", "High", "Low", "Close"], index=idx)
-    df["Volume"] = 1000.0
-    day = pd.Series(df.index.date, index=df.index)
-    df["day"] = day
-    df["mins"] = df.index.hour * 60 + df.index.minute
-    df["new_session"] = (day != day.shift(1)).to_numpy()
-    df["from_open"] = df["mins"] - day.map(df.groupby(day)["mins"].min())
-    return df
-
-
-class ArmOnce(Strategy):
-    name = "arm-once"
-
-    def prepare(self, df, p):
-        return df
-
-    def entry(self, c, i, p, direction):
-        if i == 1 and direction == 1:
-            return EntrySignal(direction=1, sl=98.0, tp=104.0, tag="T", meta={"targets": (104.0,)})
-        return None
-
-
-class TestEngine:
-    RUN = RunConfig(skip_open_minutes=0, entry_cutoff_min=15 * 60, time_exit_min=15 * 60,
-                    max_trades_per_day=9, min_sl_pct=0.0, cost_bps=0.0, exit_plan=PLANS["tp1_only"])
-    # bar 1 arms at 100; bar 2 fills at its open 100; bar 3 touches 104 (high 105) and closes at 103
-    ROWS = [(100, 101, 99.5, 100), (100, 101, 99.5, 100), (100, 101, 99.5, 100),
-            (100.5, 105, 100, 103), (103, 104, 102.5, 103.5)]
-
-    def test_the_trade_exits_at_the_close_of_the_touching_bar(self):
-        (t,) = simulate(Ctx(frame(self.ROWS), "TEST"), ArmOnce(), None, self.RUN)
-        assert t.reason == "TP" and t.exit == 103.0
-        assert t.r_gross == pytest.approx(3.0 / 2.0)
-
-    def test_the_older_plan_without_the_close_rule_fills_at_the_target(self):
-        run = self.RUN.with_(exit_plan=ExitPlan((1.0,), "none"))
-        (t,) = simulate(Ctx(frame(self.ROWS), "TEST"), ArmOnce(), None, run)
-        assert t.exit == 104.0

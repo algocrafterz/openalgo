@@ -228,19 +228,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument(
         "--parity", action="store_true", help="P1/P2 parity over the last --days sessions"
     )
-    p.add_argument(
-        "--trade-parity",
-        action="store_true",
-        help="P3: replay trades (shared cycle, ExitDriver, SimSink) vs engine.simulate",
-    )
-    p.add_argument("--plan", default="tp1_only", help="exit plan for --trade-parity")
     p.add_argument("--days", type=int, default=20)
     p.add_argument("--long-sessions", type=int, default=250, help="history for the P2 reference")
     return p.parse_args(argv)
 
 
 def _load(symbols: list[str], start: dt.date, end: dt.date):
-    from signal_engine.backtest import data
+    from signal_engine.history import data
 
     span = {
         "symbols": symbols,
@@ -254,7 +248,7 @@ def _load(symbols: list[str], start: dt.date, end: dt.date):
 def _pick_symbols(args: argparse.Namespace) -> list[str]:
     if args.symbols:
         return args.symbols
-    from signal_engine.backtest import data
+    from signal_engine.history import data
 
     return data.historify_symbols("1m")[: args.limit]
 
@@ -269,10 +263,6 @@ def main(argv: list[str] | None = None) -> int:
     strategy = BreakoutStrategy()
     if args.parity:
         return _parity(args, strategy, symbols)
-    if args.trade_parity:
-        from signal_engine.pipeline import trade_parity
-
-        return trade_parity.cli(args, strategy, symbols, _load)
     if args.day is None:
         _out("--day or --parity is required")
         return 2

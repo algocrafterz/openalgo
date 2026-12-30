@@ -1,16 +1,13 @@
-"""EVWAP-EARLY-PY: indicators, entry rules, trailing stop, trail driver and backtest parity."""
+"""EVWAP-EARLY-PY: indicators, entry rules, trailing stop, trail driver and recorded-backtest parity."""
 
 import asyncio
-import dataclasses
 import datetime as dt
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from signal_engine.backtest.harness import Backtest
-from signal_engine.backtest.strategies.ema_vwap_early import BASELINES, EmaVwapEarly
-from signal_engine.backtest.types import RunConfig
 from signal_engine.features.price import atr, ema
 from signal_engine.models import Direction
 from signal_engine.pipeline.signals import fire_to_signal
@@ -429,16 +426,42 @@ class TestPipelineStrategy:
         assert {f.bar_time.date() for f in fires} <= {df.index[-1].date()}
 
 
-def _trades(df, p=P):
-    strat = EmaVwapEarly()
-    run = dataclasses.replace(RunConfig(), **strat.run_overrides)
-    return Backtest(strat, {"SYN": df}, run=run).trades(p)
+# The trades the backtest engine (removed with signal_engine/backtest) produced on random_bars(sessions=14,
+# seed=...) with the default parameters, recorded before its removal: (reason, entry bar, exit bar). They
+# only pick which bars the trail driver tests replay; the driver itself decides every exit under test.
+_RECORDED_TRADES = {
+    11: [
+        ("TRAILING_STOP", "2026-09-02 12:15", "2026-09-02 12:50"),
+        ("TRAILING_STOP", "2026-09-02 13:30", "2026-09-02 13:55"),
+        ("TRAILING_STOP", "2026-09-03 09:50", "2026-09-03 10:15"),
+        ("TRAILING_STOP", "2026-09-04 11:25", "2026-09-04 11:50"),
+        ("TRAILING_STOP", "2026-09-07 09:50", "2026-09-07 10:45"),
+        ("TRAILING_STOP", "2026-09-08 09:45", "2026-09-08 11:20"),
+        ("SL", "2026-09-08 12:30", "2026-09-08 13:05"),
+    ],
+    3: [
+        ("TRAILING_STOP", "2026-09-02 13:45", "2026-09-02 14:30"),
+        ("SL", "2026-09-03 10:40", "2026-09-03 12:10"),
+        ("TIME_EXIT", "2026-09-04 13:35", "2026-09-04 14:45"),
+    ],
+}
+
+
+def _trades(seed):
+    return [
+        SimpleNamespace(
+            reason=reason,
+            entry_time=pd.Timestamp(entry, tz=IST),
+            exit_time=pd.Timestamp(exit_, tz=IST),
+        )
+        for reason, entry, exit_ in _RECORDED_TRADES[seed]
+    ]
 
 
 class TestTrailDriverAndParity:
-    def test_driver_decides_the_same_exit_bar_as_the_backtest(self):
+    def test_driver_decides_the_same_exit_bar_as_the_recorded_backtest(self):
         df = random_bars(sessions=14, seed=11)
-        trails = [t for t in _trades(df) if t.reason == core.TRAILING_STOP]
+        trails = [t for t in _trades(11) if t.reason == core.TRAILING_STOP]
         assert trails, "fixture produced no trailing exits"
         fires = all_fires(df)
         for t in trails[:6]:
@@ -454,14 +477,6 @@ class TestTrailDriverAndParity:
             assert sig.tp == core.PAPER_TP_NONE  # the exit carries no target either
             assert "mfe_r" in sig.context and "crossover_occurred" in sig.context
 
-    @pytest.mark.parametrize("name", list(BASELINES))
-    def test_backtest_takes_no_target_and_flattens_each_day(self, name):
-        trades = _trades(random_bars(sessions=14, seed=11), BASELINES[name])
-        assert trades
-        assert not any(t.reason.startswith("TP") for t in trades)
-        assert all(np.isnan(t.tp) for t in trades)
-        assert all(pd.Timestamp(t.exit_time).date() == pd.Timestamp(t.entry_time).date() for t in trades)
-
     def test_driver_ignores_symbols_without_a_position(self):
         driver = make_driver(FakePositions())
         b = pd.Timestamp("2026-09-01 10:00", tz=IST)
@@ -470,7 +485,7 @@ class TestTrailDriverAndParity:
 
     def test_every_close_path_writes_one_record(self, tmp_path):
         df = random_bars(sessions=14, seed=11)
-        trades = _trades(df)
+        trades = _trades(11)
         fires = all_fires(df)
         seen = set()
         for t in trades:
@@ -616,7 +631,7 @@ class TestMissedInitialStop:
     @staticmethod
     def _sl_trade():
         df = random_bars(sessions=14, seed=11)
-        trade = next(t for t in _trades(df) if t.reason == "SL")
+        trade = next(t for t in _trades(11) if t.reason == "SL")
         fill_bar = pd.Timestamp(trade.entry_time)
         fire = all_fires(df)[fill_bar - pd.Timedelta(minutes=5)]
         return df, fire, fill_bar
@@ -774,7 +789,7 @@ class TestCloseClassification:
     @staticmethod
     def _trade(reason):
         df = random_bars(sessions=14, seed=3)  # seed 3 has SL, trailing and time-exit trades
-        t = next(t for t in _trades(df) if t.reason == reason)
+        t = next(t for t in _trades(3) if t.reason == reason)
         fill_bar = pd.Timestamp(t.entry_time)
         return df, all_fires(df)[fill_bar - pd.Timedelta(minutes=5)], fill_bar, t
 

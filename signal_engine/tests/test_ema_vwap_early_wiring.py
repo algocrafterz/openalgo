@@ -199,31 +199,19 @@ class TestNoTakeProfitInvariant:
 
 
 class TestTakeProfitNoneIsConsistent:
-    """spec, config, backtest adapter, paper strategy, trail driver and validator all say: no target."""
+    """config, paper strategy, trail driver and validator all say: no target."""
 
     def test_every_layer_encodes_take_profit_none(self):
-        from pathlib import Path
-
         import numpy as np
-        import yaml
 
-        from signal_engine.backtest.strategies.ema_vwap_early import EmaVwapEarly
         from signal_engine.config import NO_TARGET_EXIT_PLANS
         from signal_engine.pipeline import pretrade
         from signal_engine.strategy_core import ema_vwap_early as core
 
-        spec = yaml.safe_load(
-            (Path(__file__).resolve().parents[1]
-             / "research/ideas/idea-033-ema-vwap-early-trail/spec.yaml").read_text()
-        )
-        assert spec["take_profit"] == core.TAKE_PROFIT == "none"
+        assert core.TAKE_PROFIT == "none"
         assert settings.runner.strategies[TAG].exit_plan in NO_TARGET_EXIT_PLANS
         assert "tp_levels" not in settings.strategy_profiles[TAG] or not settings.strategy_profiles[TAG]["tp_levels"]
         assert core.PAPER_TP_NONE == 0.0 and np.isnan(core.BACKTEST_TP_NONE)
         # paper: the validator takes only the none value for this strategy
         assert pretrade.check(TestNoTakeProfitInvariant.signal(TAG, core.PAPER_TP_NONE)) is None
         assert pretrade.check(TestNoTakeProfitInvariant.signal(TAG, 103.0)) is not None
-        # backtest: the adapter's entry carries the none value
-        import inspect
-
-        assert "BACKTEST_TP_NONE" in inspect.getsource(EmaVwapEarly.entry)

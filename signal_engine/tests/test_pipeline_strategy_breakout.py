@@ -10,7 +10,57 @@ from signal_engine.pipeline.strategies.breakout import BreakoutStrategy
 from signal_engine.pipeline.strategy import Fire
 from signal_engine.strategy_core.breakout import BreakoutParams, compute_signals
 
-from .test_backtest_breakout_adapter import raw_bars, scenario_inputs
+IST = "Asia/Kolkata"
+BARS = [
+    (99.5, 99.8, 99.2, 1.0),
+    (100.6, 100.7, 100.4, 1.0),
+    (100.5, 100.7, 99.9, 2.0),
+    (100.5, 100.7, 99.9, 2.0),
+]
+COLS = {
+    "atr": 1.0,
+    "vwap": 99.0,
+    "ema9": 99.5,
+    "ema_slope": 0.1,
+    "sess_vf": 1.5,
+    "htf_close": np.nan,
+    "pdh": 100.0,
+    "pdl": np.nan,
+    "ib_high": 101.0,
+    "ib_low": 95.0,
+    "ib_done": True,
+    "orb_high": np.nan,
+    "orb_low": np.nan,
+    "pvah": np.nan,
+    "ppoc": np.nan,
+    "pval": np.nan,
+    "adr": 5.0,
+    "day_high": 101.0,
+    "day_low": 99.0,
+}
+
+
+def raw_bars() -> pd.DataFrame:
+    idx = pd.date_range("2026-09-29 10:00", periods=len(BARS), freq="5min", tz=IST)
+    close = [b[0] for b in BARS]
+    return pd.DataFrame(
+        {
+            "Open": close,
+            "High": [b[1] for b in BARS],
+            "Low": [b[2] for b in BARS],
+            "Close": close,
+            "Volume": 1000.0,
+        },
+        index=idx,
+    )
+
+
+def scenario_inputs(*_args, **_kwargs) -> pd.DataFrame:
+    raw = raw_bars()
+    df = pd.DataFrame(COLS, index=raw.index)
+    df["Close"], df["High"], df["Low"] = raw["Close"], raw["High"], raw["Low"]
+    df["rvol"] = [b[3] for b in BARS]
+    return df
 
 
 @pytest.fixture

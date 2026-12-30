@@ -58,14 +58,6 @@ ALLOWED_NAIVE: dict[tuple[str, str], str] = {
         "signal_engine/analysis/breakingtrade/scans.py",
         "_elapsed_fraction",
     ): "Placeholder date for combine(); only the time of day is compared, so the date cancels out.",
-    (
-        "signal_engine/backtest/attestations.py",
-        "append",
-    ): "Audit record date when an operator signs off a review; not a trading day.",
-    (
-        "signal_engine/backtest/broker_login.py",
-        "probe_depth",
-    ): "Manual operator probe of broker data depth; never run unattended.",
 }
 
 

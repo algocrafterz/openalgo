@@ -128,12 +128,3 @@ class TestArgs:
     def test_parity_mode(self):
         a = replay.parse_args(["--parity", "--days", "5", "--limit", "3"])
         assert a.parity and a.days == 5 and a.limit == 3
-
-
-class TestTradeParityArgs:
-    def test_trade_parity_flag_and_plan(self):
-        a = replay.parse_args(["--trade-parity", "--plan", "ladder_30_35_35", "--days", "3"])
-        assert a.trade_parity and a.plan == "ladder_30_35_35" and a.days == 3
-
-    def test_plan_defaults_to_tp1_only(self):
-        assert replay.parse_args(["--trade-parity"]).plan == "tp1_only"
