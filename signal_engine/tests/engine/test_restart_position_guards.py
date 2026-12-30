@@ -14,7 +14,7 @@ import pytest
 from signal_engine import startup
 from signal_engine.tests.conftest import make_signal
 from signal_engine.tests.risk_fixtures import _engine
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 
 class TestSeedConcentration:

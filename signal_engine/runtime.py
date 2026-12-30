@@ -8,7 +8,7 @@ the two constructions had already drifted by three parameters before this was sh
 
 from loguru import logger
 
-from signal_engine.config import resolve_mode_profile, settings
+from signal_engine.common.config import resolve_mode_profile, settings
 from signal_engine.risk import RiskEngine
 from signal_engine.strategies import REGISTRY
 

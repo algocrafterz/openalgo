@@ -61,7 +61,7 @@ def _own_instance_lock(monkeypatch, tmp_path):
 
 
 def _latency_cfg(**changes):
-    from signal_engine import latency_config
+    from signal_engine.common import latency_config
 
     base = dict(
         tail_settled_min_fresh_share=0.90,
@@ -500,10 +500,10 @@ class TestTailWatchRepeatedCalls:
 
     @pytest.fixture
     def market(self, monkeypatch, tmp_path):
-        import signal_engine.config as se_config
+        import signal_engine.common.config as se_config
         from signal_engine.analysis.breakingtrade import eod_summary, store
-        from signal_engine.config import TelegramChannel
-        from signal_engine.config import settings as real_settings
+        from signal_engine.common.config import TelegramChannel
+        from signal_engine.common.config import settings as real_settings
 
         monkeypatch.setattr(store, "_DB_PATH", str(tmp_path / "breakingtrade.db"))
         monkeypatch.setattr(alerts, "send", lambda *a, **k: (_ for _ in ()).throw(AssertionError))
@@ -540,7 +540,7 @@ class TestTailWatchRepeatedCalls:
 
     def test_bars_down_then_up_queues_once_inside_the_burst(self, market):
         from signal_engine.analysis.breakingtrade import tail_watch, trigger
-        from signal_engine.timeutils import IST
+        from signal_engine.common.timeutils import IST
 
         day = datetime.now(IST).replace(tzinfo=None, hour=0, minute=0, second=0, microsecond=0)
         start = datetime.combine(day.date(), trigger.TPO_WINDOWS["B"][0])

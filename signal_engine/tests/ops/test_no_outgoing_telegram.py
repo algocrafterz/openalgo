@@ -33,9 +33,9 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 
-import signal_engine.config as _se_config
+import signal_engine.common.config as _se_config
 from signal_engine.analysis.breakingtrade import alerts, store, tp_watch
-from signal_engine.config import TelegramChannel
+from signal_engine.common.config import TelegramChannel
 from signal_engine.models import Direction, OrderStatus, TradeResult
 from signal_engine.tracker import TrackedPosition
 

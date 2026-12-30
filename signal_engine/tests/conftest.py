@@ -31,10 +31,10 @@ _risk_store_module.RISK_DB_PATH = os.path.join(
 # send the real signal_engine/logs (however the relative path resolves) to a throwaway directory.
 # A relative path that resolves elsewhere (a test that chdirs into tmp_path) is left alone, so
 # tests that assert on the files they create keep working.
-import signal_engine.logger_setup as _logger_setup_module  # noqa: E402
+import signal_engine.common.logger_setup as _logger_setup_module  # noqa: E402
 
 _REAL_LOG_DIR = os.path.realpath(
-    os.path.join(os.path.dirname(os.path.abspath(_logger_setup_module.__file__)), "logs")
+    os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(_logger_setup_module.__file__))), "logs")
 )
 _TEST_LOG_DIR = os.path.join(tempfile.mkdtemp(prefix="signal_engine_test_logs_"), "logs")
 
@@ -183,7 +183,7 @@ def _entry_clock_is_mid_morning(monkeypatch):
     must not depend on the hour it runs at: the clock reads 10:30 IST unless the test sets it."""
     from datetime import datetime
 
-    from signal_engine.timeutils import IST
+    from signal_engine.common.timeutils import IST
 
     monkeypatch.setattr(
         "signal_engine.main._now_ist",

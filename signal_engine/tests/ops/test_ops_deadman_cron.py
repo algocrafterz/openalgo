@@ -5,7 +5,7 @@ from datetime import datetime
 import pytest
 
 from signal_engine.ops import automation, jobs, model, verdict
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 DAY = "2026-11-12"  # a Thursday
 LATE = datetime(2026, 11, 12, 21, 40, tzinfo=IST)

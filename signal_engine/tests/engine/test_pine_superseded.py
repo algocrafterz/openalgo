@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from signal_engine import db, main
-from signal_engine.config import RunnerStrategy
+from signal_engine.common.config import RunnerStrategy
 from signal_engine.models import Direction, Signal
 from signal_engine.pipeline import single_source as ss
 

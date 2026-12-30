@@ -33,7 +33,7 @@ Corroborating call-site counts: 6 `record_close` sites, 3 `record_rejection` sit
 
 **Import-time global state**
 - `risk_engine`, `tracker`, and `_exit_locks` are constructed at module import in `main.py`. Consequence: `test_main.py` is 1,878 lines, the largest file in the tree, dominated by monkeypatching.
-- Three `tracker` methods perform a deferred `from signal_engine.config import settings` inside the function body — a circular-import workaround, not a deliberate lazy load.
+- Three `tracker` methods perform a deferred `from signal_engine.common.config import settings` inside the function body — a circular-import workaround, not a deliberate lazy load.
 
 **Existing safety net** — 466 tests pass in 40s; 85% overall coverage. Coverage is inverted against refactor risk:
 

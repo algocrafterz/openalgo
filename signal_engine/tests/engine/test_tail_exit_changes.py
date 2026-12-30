@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import config as cfgmod
-from signal_engine.config import (
+from signal_engine.common import config as cfgmod
+from signal_engine.common.config import (
     ConfigError,
     _parse_strategy_profiles,
     multi_tp_active,
@@ -365,6 +365,6 @@ class TestMultiTpSwitchFalse:
     def test_poller_sends_100_percent(self):
         from signal_engine.analysis.breakingtrade import tp_watch
 
-        with patch("signal_engine.config.settings", _cfg(multi_tp_enabled=False, tp2_r=2.0)):
+        with patch("signal_engine.common.config.settings", _cfg(multi_tp_enabled=False, tp2_r=2.0)):
             levels, split = tp_watch._levels_for(TAIL)
         assert levels == ("TP1",) and tp_watch._exit_qty_pct_of_remaining(split, 0) == 100.0

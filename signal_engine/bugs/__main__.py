@@ -17,7 +17,7 @@ import sys
 from datetime import datetime
 
 from signal_engine.bugs import store
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 
 def _line(bug: dict) -> str:

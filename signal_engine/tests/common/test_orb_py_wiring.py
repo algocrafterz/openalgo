@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 import yaml
 
-from signal_engine.config import ConfigError, _build_settings, settings
+from signal_engine.common.config import ConfigError, _build_settings, settings
 from signal_engine.models import Direction
 from signal_engine.pipeline import single_source
 from signal_engine.pipeline.exit_driver import ExitDriver, TargetExitDriver, plan_for
@@ -15,7 +15,7 @@ from signal_engine.pipeline.service import STRATEGY_FACTORIES, build_exits
 from signal_engine.pipeline.signals import fire_to_signal
 from signal_engine.pipeline.strategies.orb import TAG, OrbStrategy
 from signal_engine.strategies import REGISTRY
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 from signal_engine.tracker import TrackedPosition
 
 from signal_engine.tests.common.test_config import RUNNER_CFG, TestValidConfigLoadsSuccessfully
@@ -183,9 +183,9 @@ def _load(tmp_path, monkeypatch, mutate):
     mutate(cfg["runner"])
     path = tmp_path / "config.yaml"
     path.write_text(yaml.dump(cfg))
-    monkeypatch.setattr("signal_engine.config._YAML_PATH", str(path))
-    monkeypatch.setattr("signal_engine.config._ENV_PATH", str(tmp_path / ".env"))
-    monkeypatch.setattr("signal_engine.config._SECTORS_PATH", str(tmp_path / "sectors.yaml"))
+    monkeypatch.setattr("signal_engine.common.config._YAML_PATH", str(path))
+    monkeypatch.setattr("signal_engine.common.config._ENV_PATH", str(tmp_path / ".env"))
+    monkeypatch.setattr("signal_engine.common.config._SECTORS_PATH", str(tmp_path / "sectors.yaml"))
     return _build_settings()
 
 

@@ -104,7 +104,7 @@ def tpo_end(letter: str, day: datetime) -> datetime:
 
 def _profile() -> dict:
     try:
-        from signal_engine.config import settings
+        from signal_engine.common.config import settings
 
         profile = dict(settings.strategy_profiles.get(STRATEGY, {}) or {})
     except Exception:  # noqa: BLE001 - the defaults below are the shipped values
@@ -188,7 +188,7 @@ def record_not_traded(
     try:
         from signal_engine import db
         from signal_engine.models import Direction, Signal
-        from signal_engine.timeutils import IST
+        from signal_engine.common.timeutils import IST
 
         when = when or datetime.now(IST).replace(tzinfo=None)
         if db.has_declined(STRATEGY, symbol, when.strftime("%Y-%m-%d"), NOT_TRADED_STAGE):
@@ -394,7 +394,7 @@ def emit(frame, captured_at: datetime, now: datetime) -> int:
     if not alerts.tail_enabled():
         return 0
 
-    from signal_engine import latency_config
+    from signal_engine.common import latency_config
 
     cfg = latency_config.get()
     profile = _profile()

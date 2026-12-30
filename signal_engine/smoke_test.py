@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from unittest.mock import patch
 
 from signal_engine.risk_store import RISK_DB_PATH, RiskStore
-from signal_engine.timeutils import ist_today
+from signal_engine.common.timeutils import ist_today
 
 
 @dataclass
@@ -102,7 +102,7 @@ async def _atime_check(name: str, coro):
 
 def check_config() -> str:
     """Verify config.yaml loads without error and all required keys are present."""
-    from signal_engine.config import settings
+    from signal_engine.common.config import settings
     # Access a sampling of required fields to confirm no lazy-load issues
     assert settings.openalgo_base_url, "openalgo_base_url is empty"
     assert settings.openalgo_api_key, "openalgo_api_key is empty (check signal_engine/.env)"
@@ -118,7 +118,7 @@ async def check_openalgo_reachable() -> str:
     """HTTP GET to OpenAlgo base URL — confirms Flask app is up."""
     import httpx
 
-    from signal_engine.config import settings
+    from signal_engine.common.config import settings
     url = settings.openalgo_base_url
     async with httpx.AsyncClient(timeout=5.0) as client:
         resp = await client.get(url)
@@ -131,7 +131,7 @@ async def check_broker_auth() -> str:
     """Fetch funds from OpenAlgo — confirms broker auth token is valid."""
     import httpx
 
-    from signal_engine.config import settings
+    from signal_engine.common.config import settings
     url = f"{settings.openalgo_base_url}/api/v1/funds"
     payload = {"apikey": settings.openalgo_api_key}
     async with httpx.AsyncClient(timeout=5.0) as client:
@@ -154,7 +154,7 @@ async def check_quote_api() -> str:
     """Fetch a live quote for a known liquid NSE stock — confirms MPP will work."""
     import httpx
 
-    from signal_engine.config import settings
+    from signal_engine.common.config import settings
     # Use SBIN — highly liquid, always present in NSE symbol DB
     url = f"{settings.openalgo_base_url}/api/v1/quotes"
     payload = {"apikey": settings.openalgo_api_key, "symbol": "SBIN", "exchange": "NSE"}
@@ -207,7 +207,7 @@ def check_signal_pipeline() -> str:
 
 def check_risk_engine_state() -> str:
     """Show current risk engine counters so user can confirm day state is clean."""
-    from signal_engine.config import settings
+    from signal_engine.common.config import settings
     from signal_engine.runtime import build_risk_engine
 
     store = RiskStore(RISK_DB_PATH)
@@ -252,7 +252,7 @@ async def dry_run_entry_pipeline() -> str:
     Confirms: capital fetch, sizing, margin skip (NSE equity), order construction.
     """
     from signal_engine.api_client import fetch_available_capital, fetch_trading_mode
-    from signal_engine.config import settings
+    from signal_engine.common.config import settings
     from signal_engine.models import OrderStatus, TradeResult, ValidationStatus
     from signal_engine.normalizer import normalize
     from signal_engine.parser import parse

@@ -81,7 +81,7 @@ _LEVELS_BY_STRATEGY = {
 def _tp1_fraction(strategy: str) -> float:
     """The fraction of the position the strategy's profile books at TP1 (tp_levels.TP1), 1.0 if
     the profile sets none. A value outside (0, 1] is a config error, never a silent default."""
-    from signal_engine.config import multi_tp_active, settings
+    from signal_engine.common.config import multi_tp_active, settings
 
     if not multi_tp_active(settings, strategy):
         return 1.0  # multi_tp_enabled false: book-all at TP1
@@ -104,7 +104,7 @@ def _levels_for(strategy: str) -> tuple:
         fraction = _tp1_fraction(strategy)
         if fraction >= 1.0:
             return (levels, (1.0,))
-        from signal_engine.config import settings, tp2_r_for
+        from signal_engine.common.config import settings, tp2_r_for
 
         if tp2_r_for(settings, strategy) is not None:
             # Optional TP2: closes whatever the runner still holds (last level = 100%).
@@ -261,7 +261,7 @@ def check(captured_at: datetime) -> int:
 
             multiplier = None
             if level == "TP2" and strategy in _LEVELS_BY_STRATEGY:
-                from signal_engine.config import settings, tp2_r_for
+                from signal_engine.common.config import settings, tp2_r_for
 
                 multiplier = tp2_r_for(settings, strategy)
             expected = _expected_price(pos["entry"], pos["tp"], level, pos["direction"], multiplier)

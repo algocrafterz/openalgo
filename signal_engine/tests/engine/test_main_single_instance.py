@@ -32,7 +32,7 @@ import pytest
 from signal_engine import main, order_reconcile
 from signal_engine.models import Action, Order
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 from signal_engine.tracker import PositionTracker
 
 _REPO = Path(__file__).resolve().parents[3]
@@ -49,11 +49,11 @@ _DRIVER = textwrap.dedent(
     os.environ["LOG_DIR"] = os.path.join(tmp, "log")
     import signal_engine.risk_store as risk_store
     risk_store.RISK_DB_PATH = os.path.join(tmp, "risk.db")
-    import signal_engine.logger_setup as logger_setup
+    import signal_engine.common.logger_setup as logger_setup
     logger_setup.setup_logger = lambda: None
     import signal_engine.startup as startup
     import dataclasses
-    import signal_engine.config as config
+    import signal_engine.common.config as config
     # The adopted entry must be given its stop whatever the operator's config says.
     config.settings = dataclasses.replace(config.settings, bracket_enabled=True)
     import signal_engine.api_client as api_client
@@ -62,7 +62,7 @@ _DRIVER = textwrap.dedent(
     from signal_engine import order_reconcile as oc
     from signal_engine.models import (
         Action, Direction, Order, OrderStatus, Signal, TradeResult)
-    from signal_engine.timeutils import IST
+    from signal_engine.common.timeutils import IST
 
     STRAT, SYM = "EVWAP-EARLY-PY", "SUNPHARMA"
     stamp = (datetime.now(IST) + timedelta(seconds=2)).strftime("%Y-%m-%d %H:%M:%S")

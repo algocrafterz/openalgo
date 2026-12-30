@@ -21,7 +21,7 @@ from signal_engine.analysis import execution_health
 from signal_engine.models import Action, Direction, Order, OrderStatus, Signal, TradeResult
 from signal_engine.tests.engine.test_main_single_instance import _book_row, _GatedBook, _hold_since
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 from signal_engine.tracker import PositionTracker
 
 SYM, STRAT = "SUNPHARMA", "EVWAP-EARLY-PY"

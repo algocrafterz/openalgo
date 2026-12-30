@@ -9,7 +9,7 @@ from datetime import datetime
 import pytest
 
 from signal_engine.ops import actions, automation
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 TODAY = "2026-11-12"  # a Thursday
 PREV = "2026-11-11"

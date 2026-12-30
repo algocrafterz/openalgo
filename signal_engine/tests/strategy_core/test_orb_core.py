@@ -8,7 +8,7 @@ import pytest
 
 from signal_engine.strategy_core import orb
 from signal_engine.strategy_core.orb import OrbParams, evaluate_frame, stop_loss, targets
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 DAY = dt.date(2026, 10, 14)
 

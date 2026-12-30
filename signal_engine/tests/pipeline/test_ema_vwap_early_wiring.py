@@ -7,14 +7,14 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 
-from signal_engine.config import ConfigError, RunnerStrategy, settings
+from signal_engine.common.config import ConfigError, RunnerStrategy, settings
 from signal_engine.pipeline import service, single_source
 from signal_engine.pipeline.bars import SharedBarSource
 from signal_engine.pipeline.exit_driver import ExitDriver
 from signal_engine.pipeline.strategies.ema_vwap_early import TAG, EarlyDisplacementStrategy
 from signal_engine.pipeline.trail_driver import TrailExitDriver
 from signal_engine.strategies import REGISTRY
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 from signal_engine.tracker import _ladder_owns_exits
 
 from signal_engine.tests.common.test_pipeline_config import load
@@ -165,7 +165,7 @@ class TestNoTakeProfitInvariant:
                       sl=98.0, tp=tp, exchange="NSE", product="MIS")
 
     def test_validator_accepts_tp_none_only_for_a_no_target_strategy(self):
-        from signal_engine.config import has_no_take_profit
+        from signal_engine.common.config import has_no_take_profit
         from signal_engine.pipeline import pretrade
 
         assert has_no_take_profit(TAG) and not has_no_take_profit("BREAKOUT-PY")
@@ -204,7 +204,7 @@ class TestTakeProfitNoneIsConsistent:
     def test_every_layer_encodes_take_profit_none(self):
         import numpy as np
 
-        from signal_engine.config import NO_TARGET_EXIT_PLANS
+        from signal_engine.common.config import NO_TARGET_EXIT_PLANS
         from signal_engine.pipeline import pretrade
         from signal_engine.strategy_core import ema_vwap_early as core
 

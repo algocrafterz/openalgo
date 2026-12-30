@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from signal_engine.config import RunnerStrategy, settings
+from signal_engine.common.config import RunnerStrategy, settings
 from signal_engine.pipeline.service import STRATEGY_FACTORIES
 from signal_engine.strategy_core import breakout as core
 from signal_engine.strategy_core import strategy_spec as ss

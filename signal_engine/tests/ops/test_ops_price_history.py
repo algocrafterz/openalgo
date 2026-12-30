@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from signal_engine import config
+from signal_engine.common import config
 from signal_engine.ops import automation, model, readiness, verdict
 from signal_engine.ops.model import FAIL, IST, OK, WARN, Check, read_phase
 from signal_engine.tests.ops.test_ops_recovery import _calendar

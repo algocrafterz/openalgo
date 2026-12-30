@@ -21,8 +21,8 @@ from signal_engine.api_client import (
     fetch_realised_pnl,
     find_recent_complete_order_id,
 )
-from signal_engine.config import no_progress_applies, no_progress_main_gate_applies
-from signal_engine.config import settings as _cfg
+from signal_engine.common.config import no_progress_applies, no_progress_main_gate_applies
+from signal_engine.common.config import settings as _cfg
 from signal_engine.executor import (
     _EPISODE_START,
     _LAST_UNKNOWN_SEND,
@@ -53,7 +53,7 @@ from signal_engine.executor import (
 )
 from signal_engine.models import Direction, OrderStatus
 from signal_engine.risk import RiskEngine
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 
 def _stop_key(pos) -> tuple:
@@ -160,7 +160,7 @@ def _ladder_owns_exits(_settings, strategy: str) -> bool:
     The backtest never models no-progress, loss-cut or profit-lock, so a strategy whose exits
     are owned by the runner must not have the tracker add exits the backtest never scored.
     """
-    from signal_engine.config import RUNNER_EXIT_OWNERS
+    from signal_engine.common.config import RUNNER_EXIT_OWNERS
 
     entry = _settings.runner.strategies.get(strategy.upper())
     return entry is not None and entry.exit_owner in RUNNER_EXIT_OWNERS
@@ -1089,7 +1089,7 @@ class PositionTracker:
         """
         if self._positions:
             return
-        from signal_engine.config import settings as _settings
+        from signal_engine.common.config import settings as _settings
 
         if not _settings.time_exit_enabled:
             await self.send_day_summary()
@@ -1291,7 +1291,7 @@ class PositionTracker:
                     recording a close. Rejected/cancelled orders release the slot via record_rejection.
           Guard 3 — orphan: zero PnL + unconfirmed fill = order never traded; treat as rejection.
         """
-        from signal_engine.config import settings as _settings
+        from signal_engine.common.config import settings as _settings
 
         # The square-off closes positions at the broker; if the poll saw them at qty 0 it would
         # book the same close the time exit is about to book (four real days: IOC 09-24,
@@ -2386,7 +2386,7 @@ class PositionTracker:
                  = (base_entry - ltp) / (base_entry - tp)   # SHORT
         Where base_entry = fill_price (when use_fill_price=true and available) else signal entry_price.
         """
-        from signal_engine.config import settings as _settings
+        from signal_engine.common.config import settings as _settings
 
         now = datetime.now(IST)
         gates = self._no_progress_gates(_settings)
@@ -2735,7 +2735,7 @@ class PositionTracker:
                 return  # a concurrent path already closed and unregistered this position
             _, current_realised = await self._advance_realised_baseline()
 
-        from signal_engine.config import settings as _settings
+        from signal_engine.common.config import settings as _settings
 
         self._risk_engine.record_close(pnl_delta, strategy=pos.strategy, symbol=pos.symbol)
         try:
@@ -2842,7 +2842,7 @@ class PositionTracker:
         strategies except those with their own time). `final` is False for every group but the
         last: the day summary and the counter reset then run once, after the final group.
         """
-        from signal_engine.config import settings as _settings
+        from signal_engine.common.config import settings as _settings
 
         def _in_scope(p) -> bool:
             return (only is None or p.strategy in only) and (not exclude or p.strategy not in exclude)
@@ -3229,7 +3229,7 @@ class PositionTracker:
 
     def _eod_group_summary(self, strategies: list, eligible: dict, unresolved: dict, extra: dict) -> None:
         """One parseable key=value INFO line per pass group; adds to the day totals."""
-        from signal_engine.config import settings as _settings
+        from signal_engine.common.config import settings as _settings
 
         counts = {"closed": 0, "partial": 0, "still open": 0, "unverifiable": 0}
         for o, _ in self._eod_outcomes.values():
@@ -3627,7 +3627,7 @@ class PositionTracker:
         with the existing place_sl_order at the stop's recorded trigger, only when the order and
         the book read that confirms it fit before the hard deadline. Never an exit order.
         """
-        from signal_engine.config import settings as _settings
+        from signal_engine.common.config import settings as _settings
 
         pos.sl_order_id = ""  # the tracked id is the one this pass cancelled
         no_new_stop = "No new stop will be placed before 14:55; the 14:55 square-off closes this position."

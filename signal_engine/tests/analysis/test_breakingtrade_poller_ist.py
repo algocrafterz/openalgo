@@ -20,7 +20,7 @@ import pytest
 
 from signal_engine.analysis.breakingtrade import __main__ as poller
 from signal_engine.analysis.breakingtrade import alerts, fetcher, review, tp_watch
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 HOSTS = [pytest.param("UTC", id="utc-host"), pytest.param("America/New_York", id="ny-host")]
 

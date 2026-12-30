@@ -90,7 +90,7 @@ async def _run(*, market_exit, cancel_ok, stop_status="", book=None, sends=None,
         enter(patch("signal_engine.order_reconcile.asyncio.sleep", AsyncMock()))
         place = enter(patch("signal_engine.tracker.place_sl_order", new_callable=AsyncMock, return_value=ok))
         enter(patch("signal_engine.tracker.fetch_order_fill_price", new_callable=AsyncMock, return_value=None))
-        _settings(enter(patch("signal_engine.config.settings")), market_exit)
+        _settings(enter(patch("signal_engine.common.config.settings")), market_exit)
         await tracker._check_no_progress({"RELIANCE": BookEntry(1, 544.70)})
     return pos, send, place, tracker
 

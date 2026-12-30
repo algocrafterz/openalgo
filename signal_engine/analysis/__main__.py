@@ -31,7 +31,7 @@ from signal_engine.analysis.ledger import (
     load_engine_events,
     load_fills,
 )
-from signal_engine.timeutils import IST, ist_today
+from signal_engine.common.timeutils import IST, ist_today
 
 SNAP_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "tradebook"

@@ -44,7 +44,7 @@ from signal_engine.analysis.breakingtrade.extractor import (
     normalize_table,
     parse_captured_at,
 )
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 _DIR = os.path.dirname(os.path.abspath(__file__))
 _SIGNAL_ENGINE_DIR = os.path.dirname(os.path.dirname(_DIR))

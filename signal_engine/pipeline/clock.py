@@ -7,7 +7,7 @@ from typing import Protocol
 
 import pandas as pd
 
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 _SESSION_OPEN = pd.Timedelta(hours=9, minutes=15)
 

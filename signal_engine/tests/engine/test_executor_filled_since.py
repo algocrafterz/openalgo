@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta, timezone
 import pytest
 
 from signal_engine.executor import _filled_since
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 SINCE = datetime(2026, 10, 26, 10, 15, 0, tzinfo=IST)
 

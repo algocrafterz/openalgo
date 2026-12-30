@@ -325,13 +325,13 @@ class TestE_NoStopIsPlacedInThePass:
         assert w.now <= w.hard
 
     async def test_bracket_enabled_off_changes_nothing_in_the_pass(self):
-        from signal_engine import config as config_mod
+        from signal_engine.common import config as config_mod
 
         w = World(14, 52, 20)
         b = Broker(w, [_row("SL1")], qty=50)
         tracker = _tracker(("PFC", STRAT))
         off = dataclasses.replace(config_mod.settings, bracket_enabled=False)
-        with patch("signal_engine.config.settings", off), Harness(w, b, tracker) as h:
+        with patch("signal_engine.common.config.settings", off), Harness(w, b, tracker) as h:
             await tracker.time_exit_all()
         assert h.place.await_count == 0
         assert b.count("cancel") == 1 and b.count("send") == 1
@@ -577,7 +577,7 @@ class TestN_BookingReadsAreGatedOneByOne:
         ), patch("signal_engine.tracker.fetch_orderbook", timed("orderbook", 19.0, [])), patch(
             "signal_engine.tracker.fetch_order_fill_price", timed("fill", 17.0, 100.0)
         ):
-            from signal_engine.config import settings
+            from signal_engine.common.config import settings
 
             await tracker._book_time_exit_trades(
                 dict(tracker._positions), settings, w.now, frozenset()
@@ -631,7 +631,7 @@ class TestP_HealthyPathUnchanged:
 
 class TestConstantsFollowTheSettings:
     def test_worst_case_costs_are_derived_from_api_timeout_and_order_timeout(self):
-        from signal_engine.config import settings
+        from signal_engine.common.config import settings
 
         t, o = settings.api_timeout, settings.order_timeout
         assert tracker_mod._API_CALL_WORST_S == t

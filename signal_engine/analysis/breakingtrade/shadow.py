@@ -23,7 +23,7 @@ from datetime import date, timedelta
 
 from signal_engine import db
 from signal_engine.analysis.breakingtrade import alerts
-from signal_engine.timeutils import ist_today
+from signal_engine.common.timeutils import ist_today
 
 STRATEGIES = ("BREAKINGTRADE", "BREAKINGTRADE-RI")
 

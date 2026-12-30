@@ -8,7 +8,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from signal_engine.analysis import execution_health as eh
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 DAY = date(2026, 10, 29)
 

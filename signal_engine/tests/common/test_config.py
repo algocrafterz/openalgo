@@ -6,7 +6,7 @@ import copy
 import pytest
 import yaml
 
-from signal_engine.config import (
+from signal_engine.common.config import (
     ConfigError,
     TelegramChannel,
     _build_settings,
@@ -31,9 +31,9 @@ RUNNER_CFG = {
 
 class TestConfigFileMissing:
     def test_raises_when_config_yaml_missing(self, tmp_path, monkeypatch):
-        monkeypatch.setattr("signal_engine.config._YAML_PATH", str(tmp_path / "nope.yaml"))
-        monkeypatch.setattr("signal_engine.config._ENV_PATH", str(tmp_path / ".env"))
-        monkeypatch.setattr("signal_engine.config._SECTORS_PATH", str(tmp_path / "sectors.yaml"))
+        monkeypatch.setattr("signal_engine.common.config._YAML_PATH", str(tmp_path / "nope.yaml"))
+        monkeypatch.setattr("signal_engine.common.config._ENV_PATH", str(tmp_path / ".env"))
+        monkeypatch.setattr("signal_engine.common.config._SECTORS_PATH", str(tmp_path / "sectors.yaml"))
         with pytest.raises(ConfigError, match="config.yaml not found"):
             _build_settings()
 
@@ -44,9 +44,9 @@ class TestRequiredYamlSections:
     def _write_yaml(self, tmp_path, monkeypatch, content: dict):
         yaml_path = tmp_path / "config.yaml"
         yaml_path.write_text(yaml.dump(content))
-        monkeypatch.setattr("signal_engine.config._YAML_PATH", str(yaml_path))
-        monkeypatch.setattr("signal_engine.config._ENV_PATH", str(tmp_path / ".env"))
-        monkeypatch.setattr("signal_engine.config._SECTORS_PATH", str(tmp_path / "sectors.yaml"))
+        monkeypatch.setattr("signal_engine.common.config._YAML_PATH", str(yaml_path))
+        monkeypatch.setattr("signal_engine.common.config._ENV_PATH", str(tmp_path / ".env"))
+        monkeypatch.setattr("signal_engine.common.config._SECTORS_PATH", str(tmp_path / "sectors.yaml"))
 
     def test_missing_sizing_section(self, tmp_path, monkeypatch):
         self._write_yaml(tmp_path, monkeypatch, {
@@ -142,9 +142,9 @@ class TestRequiredYamlKeys:
     def _write_yaml(self, tmp_path, monkeypatch, content: dict):
         yaml_path = tmp_path / "config.yaml"
         yaml_path.write_text(yaml.dump(content))
-        monkeypatch.setattr("signal_engine.config._YAML_PATH", str(yaml_path))
-        monkeypatch.setattr("signal_engine.config._ENV_PATH", str(tmp_path / ".env"))
-        monkeypatch.setattr("signal_engine.config._SECTORS_PATH", str(tmp_path / "sectors.yaml"))
+        monkeypatch.setattr("signal_engine.common.config._YAML_PATH", str(yaml_path))
+        monkeypatch.setattr("signal_engine.common.config._ENV_PATH", str(tmp_path / ".env"))
+        monkeypatch.setattr("signal_engine.common.config._SECTORS_PATH", str(tmp_path / "sectors.yaml"))
 
     def test_missing_sizing_mode(self, tmp_path, monkeypatch):
         cfg = self._full_config()
@@ -216,9 +216,9 @@ class TestInvalidSizingMode:
     def _write_yaml(self, tmp_path, monkeypatch, content: dict):
         yaml_path = tmp_path / "config.yaml"
         yaml_path.write_text(yaml.dump(content))
-        monkeypatch.setattr("signal_engine.config._YAML_PATH", str(yaml_path))
-        monkeypatch.setattr("signal_engine.config._ENV_PATH", str(tmp_path / ".env"))
-        monkeypatch.setattr("signal_engine.config._SECTORS_PATH", str(tmp_path / "sectors.yaml"))
+        monkeypatch.setattr("signal_engine.common.config._YAML_PATH", str(yaml_path))
+        monkeypatch.setattr("signal_engine.common.config._ENV_PATH", str(tmp_path / ".env"))
+        monkeypatch.setattr("signal_engine.common.config._SECTORS_PATH", str(tmp_path / "sectors.yaml"))
 
     def test_invalid_sizing_mode_rejected(self, tmp_path, monkeypatch):
         cfg = self._full_config()
@@ -306,9 +306,9 @@ class TestValidConfigLoadsSuccessfully:
         cfg = self._full_config()
         yaml_path = tmp_path / "config.yaml"
         yaml_path.write_text(yaml.dump(cfg))
-        monkeypatch.setattr("signal_engine.config._YAML_PATH", str(yaml_path))
-        monkeypatch.setattr("signal_engine.config._ENV_PATH", str(tmp_path / ".env"))
-        monkeypatch.setattr("signal_engine.config._SECTORS_PATH", str(tmp_path / "sectors.yaml"))
+        monkeypatch.setattr("signal_engine.common.config._YAML_PATH", str(yaml_path))
+        monkeypatch.setattr("signal_engine.common.config._ENV_PATH", str(tmp_path / ".env"))
+        monkeypatch.setattr("signal_engine.common.config._SECTORS_PATH", str(tmp_path / "sectors.yaml"))
 
         s = _build_settings()
         assert s.sizing_mode == "fixed_fractional"
@@ -332,9 +332,9 @@ class TestValidConfigLoadsSuccessfully:
         del cfg["bracket"]
         yaml_path = tmp_path / "config.yaml"
         yaml_path.write_text(yaml.dump(cfg))
-        monkeypatch.setattr("signal_engine.config._YAML_PATH", str(yaml_path))
-        monkeypatch.setattr("signal_engine.config._ENV_PATH", str(tmp_path / ".env"))
-        monkeypatch.setattr("signal_engine.config._SECTORS_PATH", str(tmp_path / "sectors.yaml"))
+        monkeypatch.setattr("signal_engine.common.config._YAML_PATH", str(yaml_path))
+        monkeypatch.setattr("signal_engine.common.config._ENV_PATH", str(tmp_path / ".env"))
+        monkeypatch.setattr("signal_engine.common.config._SECTORS_PATH", str(tmp_path / "sectors.yaml"))
 
         with pytest.raises(ConfigError, match="bracket"):
             _build_settings()
@@ -386,9 +386,9 @@ class TestSectorsYamlLoading:
         sectors_path = tmp_path / "sectors.yaml"
         sectors_path.write_text(yaml.dump(sectors))
 
-        monkeypatch.setattr("signal_engine.config._YAML_PATH", str(yaml_path))
-        monkeypatch.setattr("signal_engine.config._ENV_PATH", str(tmp_path / ".env"))
-        monkeypatch.setattr("signal_engine.config._SECTORS_PATH", str(sectors_path))
+        monkeypatch.setattr("signal_engine.common.config._YAML_PATH", str(yaml_path))
+        monkeypatch.setattr("signal_engine.common.config._ENV_PATH", str(tmp_path / ".env"))
+        monkeypatch.setattr("signal_engine.common.config._SECTORS_PATH", str(sectors_path))
 
         s = _build_settings()
         assert s.sectors == {"BANKING": ["HDFCBANK", "SBIN"], "IT": ["TCS", "INFY"]}
@@ -398,9 +398,9 @@ class TestSectorsYamlLoading:
         yaml_path = tmp_path / "config.yaml"
         yaml_path.write_text(yaml.dump(cfg))
 
-        monkeypatch.setattr("signal_engine.config._YAML_PATH", str(yaml_path))
-        monkeypatch.setattr("signal_engine.config._ENV_PATH", str(tmp_path / ".env"))
-        monkeypatch.setattr("signal_engine.config._SECTORS_PATH", str(tmp_path / "no_sectors.yaml"))
+        monkeypatch.setattr("signal_engine.common.config._YAML_PATH", str(yaml_path))
+        monkeypatch.setattr("signal_engine.common.config._ENV_PATH", str(tmp_path / ".env"))
+        monkeypatch.setattr("signal_engine.common.config._SECTORS_PATH", str(tmp_path / "no_sectors.yaml"))
 
         s = _build_settings()
         assert s.sectors == {}
@@ -413,9 +413,9 @@ class TestSectorsYamlLoading:
         sectors_path = tmp_path / "sectors.yaml"
         sectors_path.write_text("")
 
-        monkeypatch.setattr("signal_engine.config._YAML_PATH", str(yaml_path))
-        monkeypatch.setattr("signal_engine.config._ENV_PATH", str(tmp_path / ".env"))
-        monkeypatch.setattr("signal_engine.config._SECTORS_PATH", str(sectors_path))
+        monkeypatch.setattr("signal_engine.common.config._YAML_PATH", str(yaml_path))
+        monkeypatch.setattr("signal_engine.common.config._ENV_PATH", str(tmp_path / ".env"))
+        monkeypatch.setattr("signal_engine.common.config._SECTORS_PATH", str(sectors_path))
 
         s = _build_settings()
         assert s.sectors == {}
@@ -462,9 +462,9 @@ class TestTieredBlacklistParsing:
     def _write(self, tmp_path, monkeypatch, cfg: dict) -> None:
         yaml_path = tmp_path / "config.yaml"
         yaml_path.write_text(yaml.dump(cfg))
-        monkeypatch.setattr("signal_engine.config._YAML_PATH", str(yaml_path))
-        monkeypatch.setattr("signal_engine.config._ENV_PATH", str(tmp_path / ".env"))
-        monkeypatch.setattr("signal_engine.config._SECTORS_PATH", str(tmp_path / "sectors.yaml"))
+        monkeypatch.setattr("signal_engine.common.config._YAML_PATH", str(yaml_path))
+        monkeypatch.setattr("signal_engine.common.config._ENV_PATH", str(tmp_path / ".env"))
+        monkeypatch.setattr("signal_engine.common.config._SECTORS_PATH", str(tmp_path / "sectors.yaml"))
 
     def test_tiered_dict_form_parses_hard_and_soft(self, tmp_path, monkeypatch):
         cfg = self._base_config()
@@ -567,9 +567,9 @@ class TestNoProgressAbTestDisable:
     def _write(self, tmp_path, monkeypatch, cfg: dict) -> None:
         yaml_path = tmp_path / "config.yaml"
         yaml_path.write_text(yaml.dump(cfg))
-        monkeypatch.setattr("signal_engine.config._YAML_PATH", str(yaml_path))
-        monkeypatch.setattr("signal_engine.config._ENV_PATH", str(tmp_path / ".env"))
-        monkeypatch.setattr("signal_engine.config._SECTORS_PATH", str(tmp_path / "sectors.yaml"))
+        monkeypatch.setattr("signal_engine.common.config._YAML_PATH", str(yaml_path))
+        monkeypatch.setattr("signal_engine.common.config._ENV_PATH", str(tmp_path / ".env"))
+        monkeypatch.setattr("signal_engine.common.config._SECTORS_PATH", str(tmp_path / "sectors.yaml"))
 
     def test_ab_test_disable_defaults_false_when_section_missing(self, tmp_path, monkeypatch):
         cfg = self._base_config()

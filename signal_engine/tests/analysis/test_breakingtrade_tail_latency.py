@@ -27,8 +27,8 @@ import pandas as pd
 import pytest
 
 import signal_engine.tests.engine.test_breakingtrade_tail as _tail
-from signal_engine import config as se_config
-from signal_engine import latency_config
+from signal_engine.common import config as se_config
+from signal_engine.common import latency_config
 from signal_engine.analysis.breakingtrade import __main__ as poller
 from signal_engine.analysis.breakingtrade import alerts, eod_summary, table_freshness, tail_watch
 from signal_engine.analysis.breakingtrade.extractor import parse_tail_tpo

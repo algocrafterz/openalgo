@@ -79,7 +79,7 @@ class TestLedgerJoin:
     def _ev(self, ts, direction, sig_id, order_id, qty, price):
         from datetime import datetime
 
-        from signal_engine.timeutils import IST
+        from signal_engine.common.timeutils import IST
 
         return {
             "strategy": "BREAKOUT",

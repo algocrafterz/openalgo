@@ -206,7 +206,7 @@ class TestOnlyTheStaleStockLosesItsSignals:
         import asyncio
         from concurrent.futures import ThreadPoolExecutor
 
-        from signal_engine.config import RunnerSettings, RunnerStrategy
+        from signal_engine.common.config import RunnerSettings, RunnerStrategy
         from signal_engine.pipeline.bars import ReplaySource
         from signal_engine.pipeline.clock import SimClock
         from signal_engine.pipeline.cycle import CycleDeps, run_cycle

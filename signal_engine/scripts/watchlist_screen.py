@@ -96,7 +96,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WATCHLIST_FILE = (

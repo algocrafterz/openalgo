@@ -15,7 +15,7 @@ from dataclasses import dataclass
 import yaml
 from dotenv import dotenv_values
 
-_DIR = os.path.dirname(__file__)
+_DIR = os.path.dirname(os.path.dirname(__file__))
 _YAML_PATH = os.path.join(_DIR, "config.yaml")
 _SECTORS_PATH = os.path.join(_DIR, "sectors.yaml")
 _ENV_PATH = os.path.join(_DIR, ".env")

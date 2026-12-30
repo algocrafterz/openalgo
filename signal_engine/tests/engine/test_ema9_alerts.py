@@ -164,12 +164,12 @@ class TestRunnerAlertIsNotTradeable:
 class TestStrategyRegistration:
     def test_ema9_is_registered_as_mis(self):
         """The 15:02 squareoff failsafe only covers strategies listed here."""
-        from signal_engine.config import settings
+        from signal_engine.common.config import settings
         profile = settings.strategy_profiles.get(EMA9)
         assert profile is not None, "EMA9 missing from config.yaml strategy_profiles"
         assert profile["product"] == "MIS"
 
     def test_ema9_stop_floor_admits_its_stop_geometry(self):
         """9 EMA stops land in the same tight band as BREAKOUT key-level stops."""
-        from signal_engine.config import settings
+        from signal_engine.common.config import settings
         assert settings.strategy_profiles[EMA9]["min_sl_pct"] == 0.002

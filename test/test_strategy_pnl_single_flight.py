@@ -15,7 +15,7 @@ from flask import Flask
 import blueprints.auth as auth_bp_module
 import blueprints.strategy_pnl as strategy_pnl_module
 from limiter import limiter
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 from utils.single_flight import SingleFlight
 
 

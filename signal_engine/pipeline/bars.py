@@ -17,7 +17,7 @@ import httpx
 import pandas as pd
 from loguru import logger
 
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 OHLCV = ["Open", "High", "Low", "Close", "Volume"]
 
@@ -125,7 +125,7 @@ class OpenAlgoHistorySource:
     def _endpoint(self) -> tuple[str, str]:
         if self._base_url is not None and self._api_key is not None:
             return f"{self._base_url}/api/v1/history", self._api_key
-        from signal_engine.config import settings
+        from signal_engine.common.config import settings
 
         return f"{settings.openalgo_base_url}/api/v1/history", settings.openalgo_api_key
 

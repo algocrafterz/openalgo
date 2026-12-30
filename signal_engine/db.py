@@ -10,7 +10,7 @@ from typing import Optional
 from loguru import logger
 
 from signal_engine.models import Direction, Order, Signal, TradeResult
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 _DB_PATH = os.path.join(os.path.dirname(__file__), "data", "trades.db")
 

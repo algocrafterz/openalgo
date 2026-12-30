@@ -10,7 +10,7 @@ import json
 import pytest
 from loguru import logger
 
-from signal_engine.logger_setup import setup_logger
+from signal_engine.common.logger_setup import setup_logger
 
 
 @pytest.fixture
@@ -18,7 +18,7 @@ def log_dir(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     # _current_mode is a raw module global (see logger_setup.py's docstring on why) - reset it
     # so one test's set_mode() call can't leak into the next test's expectations.
-    import signal_engine.logger_setup as logger_setup_module
+    import signal_engine.common.logger_setup as logger_setup_module
 
     monkeypatch.setattr(logger_setup_module, "_current_mode", "unknown")
     yield tmp_path
@@ -91,7 +91,7 @@ class TestModeSplitFiles:
     """2026-09-10: analyze and live must never share a log file - see set_mode()'s docstring."""
 
     def test_live_mode_lines_land_in_the_live_file_only(self, log_dir):
-        from signal_engine.logger_setup import set_mode
+        from signal_engine.common.logger_setup import set_mode
 
         setup_logger()
         set_mode("live")
@@ -104,7 +104,7 @@ class TestModeSplitFiles:
         assert analyze_files[0].read_text() == ""
 
     def test_analyze_mode_lines_land_in_the_analyze_file_only(self, log_dir):
-        from signal_engine.logger_setup import set_mode
+        from signal_engine.common.logger_setup import set_mode
 
         setup_logger()
         set_mode("analyze")
@@ -117,7 +117,7 @@ class TestModeSplitFiles:
         assert live_files[0].read_text() == ""
 
     def test_switching_mode_mid_session_routes_subsequent_lines_only(self, log_dir):
-        from signal_engine.logger_setup import set_mode
+        from signal_engine.common.logger_setup import set_mode
 
         setup_logger()
         set_mode("analyze")

@@ -20,7 +20,7 @@ from flask import Blueprint, jsonify, request
 
 from limiter import limiter
 from signal_engine.bugs import store
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 from utils.logging import get_logger
 from utils.session import check_session_validity
 

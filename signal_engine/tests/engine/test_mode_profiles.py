@@ -10,7 +10,7 @@ the engine picks the profile matching whatever OpenAlgo reports at startup.
 
 import pytest
 
-from signal_engine.config import _parse_mode_profiles, resolve_mode_profile
+from signal_engine.common.config import _parse_mode_profiles, resolve_mode_profile
 from signal_engine.risk_store import RiskStore
 from signal_engine.runtime import apply_trade_mode, build_risk_engine
 
@@ -112,12 +112,12 @@ class TestParsing:
 class TestShippedConfig:
     def test_the_real_config_defines_both_modes(self):
         """A profile for only one mode is the confusing state this feature removes."""
-        from signal_engine.config import settings
+        from signal_engine.common.config import settings
 
         assert set(settings.mode_profiles) >= {"live", "analyze"}
 
     def test_analyze_never_silently_inherits_a_live_loss_limit(self):
-        from signal_engine.config import settings
+        from signal_engine.common.config import settings
 
         assert "daily_loss_limit" in settings.mode_profiles["analyze"]
         assert "daily_loss_limit" in settings.mode_profiles["live"]

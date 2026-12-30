@@ -14,7 +14,7 @@ import pytest
 from loguru import logger
 
 from signal_engine import mode_guard
-from signal_engine.config import RunnerSettings, RunnerStrategy, settings
+from signal_engine.common.config import RunnerSettings, RunnerStrategy, settings
 from signal_engine.models import Direction, Signal
 from signal_engine.pipeline import service, single_source
 from signal_engine.pipeline.cycle import CycleDeps, run_cycle
@@ -33,7 +33,7 @@ from signal_engine.tests.pipeline.test_pipeline_cycle import (
     fire,
     t,
 )
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 PY = "BREAKOUT-PY"
 

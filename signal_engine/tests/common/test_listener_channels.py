@@ -8,7 +8,7 @@ added to end — BREAKOUT traded nothing for a fortnight and no log line ever me
 
 import pytest
 
-from signal_engine.config import TelegramChannel
+from signal_engine.common.config import TelegramChannel
 from signal_engine.listener import _channel_names, _split_by_enabled
 
 

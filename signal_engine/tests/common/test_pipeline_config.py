@@ -5,7 +5,7 @@ import copy
 import pytest
 import yaml
 
-from signal_engine.config import ConfigError, _build_settings, settings
+from signal_engine.common.config import ConfigError, _build_settings, settings
 
 from signal_engine.tests.common.test_config import RUNNER_CFG, TestValidConfigLoadsSuccessfully
 
@@ -19,9 +19,9 @@ def load(tmp_path, monkeypatch, mutate=None, drop_section=False):
         mutate(cfg["runner"])
     path = tmp_path / "config.yaml"
     path.write_text(yaml.dump(cfg))
-    monkeypatch.setattr("signal_engine.config._YAML_PATH", str(path))
-    monkeypatch.setattr("signal_engine.config._ENV_PATH", str(tmp_path / ".env"))
-    monkeypatch.setattr("signal_engine.config._SECTORS_PATH", str(tmp_path / "sectors.yaml"))
+    monkeypatch.setattr("signal_engine.common.config._YAML_PATH", str(path))
+    monkeypatch.setattr("signal_engine.common.config._ENV_PATH", str(tmp_path / ".env"))
+    monkeypatch.setattr("signal_engine.common.config._SECTORS_PATH", str(tmp_path / "sectors.yaml"))
     return _build_settings()
 
 

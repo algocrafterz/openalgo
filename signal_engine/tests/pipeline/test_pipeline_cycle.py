@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 from loguru import logger
 
-from signal_engine.config import RunnerSettings, RunnerStrategy
+from signal_engine.common.config import RunnerSettings, RunnerStrategy
 from signal_engine.pipeline.bars import ReplaySource
 from signal_engine.pipeline.clock import SimClock
 from signal_engine.pipeline.context import RollingContext

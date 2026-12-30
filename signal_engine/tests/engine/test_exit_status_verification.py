@@ -189,7 +189,7 @@ async def test_the_accepted_exit_alert_names_the_stop_only_when_it_was_cancelled
 
     from signal_engine.main import _hold_accepted_exit
     from signal_engine.models import OrderStatus, TradeResult
-    from signal_engine.timeutils import IST
+    from signal_engine.common.timeutils import IST
 
     tracker = _real_tracker()
     pos = _position()

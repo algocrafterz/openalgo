@@ -375,7 +375,7 @@ def _history_symbols(live: bool | None) -> tuple[list[str], bool, str]:
     engine drops the paper-only strategies and does not start when none is left, so `live` True
     removes them. An unknown mode (None) keeps every strategy: the safe side.
     """
-    from signal_engine import config
+    from signal_engine.common import config
 
     try:
         runner = config._runner_fields(config._load_yaml())["runner"]  # noqa: SLF001

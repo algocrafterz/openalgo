@@ -34,7 +34,7 @@ def _after_the_send(seconds=2):
     2026-10-26 only a readable stamp at or after the send identifies a timed-out entry."""
     from datetime import datetime, timedelta
 
-    from signal_engine.timeutils import IST
+    from signal_engine.common.timeutils import IST
 
     return (datetime.now(IST) + timedelta(seconds=seconds)).strftime("%Y-%m-%d %H:%M:%S")
 

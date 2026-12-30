@@ -921,7 +921,7 @@ orphan_watch:
   hold_re_alert_seconds: 600
 
 # ── BreakingTrade tail entry latency (2026-12-30) ─────────
-# Read by signal_engine/latency_config.py. Every key is required; a missing or invalid key stops
+# Read by signal_engine/common/latency_config.py. Every key is required; a missing or invalid key stops
 # the poller and the engine at start-up (no silent default).
 breakingtrade_latency:
   # [tune] A vendor table counts as past a TPO close once at least this share of its rows carry a

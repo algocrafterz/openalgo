@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from signal_engine import config as _config
+from signal_engine.common import config as _config
 
 SECTION = "breakingtrade_latency"
 #: tail_watch skips a tail seen later than this after the close (tail_watch.TAIL_MAX_DELAY_MIN).

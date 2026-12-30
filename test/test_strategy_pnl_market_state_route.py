@@ -15,7 +15,7 @@ import blueprints.strategy_pnl as strategy_pnl_module
 import services.market_state_report_service as report_module
 import services.strategy_daily_performance_service as daily_module
 from limiter import limiter
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 from utils.single_flight import SingleFlight
 
 

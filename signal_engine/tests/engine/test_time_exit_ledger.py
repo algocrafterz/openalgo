@@ -22,7 +22,7 @@ from signal_engine import tracker as tracker_mod
 from signal_engine.models import Action, Direction, Order, OrderStatus, Signal, TradeResult
 from signal_engine.strategies import ORB, RSI_TP_MR
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 from signal_engine.tracker import PositionTracker
 
 
@@ -260,7 +260,7 @@ class TestTimeExitAndThePollDoNotBookTheSameClose:
         assert _exit_rows() == []
 
     async def test_a_position_already_booked_is_not_booked_again_by_the_time_exit(self):
-        from signal_engine.config import settings
+        from signal_engine.common.config import settings
 
         tracker, engine = _tracker_with(_position())
         snapshot = dict(tracker._positions)  # what time_exit_all took before the poll ran

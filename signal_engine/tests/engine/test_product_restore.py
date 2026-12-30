@@ -17,7 +17,7 @@ from loguru import logger
 from signal_engine import startup
 from signal_engine.models import Direction
 from signal_engine.tests.tracker_fixtures import _make_engine
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 from signal_engine.tracker import PositionTracker
 
 SYM = "RELIANCE"

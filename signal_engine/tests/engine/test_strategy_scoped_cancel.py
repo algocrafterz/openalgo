@@ -664,7 +664,7 @@ class TestBudgetAgainstFailsafe:
         # The 14:55 openAlgoSquareOff task is independent of the time exit and still cancels and
         # closes with the broker-wide calls; the time exit's budget must end well before it.
         from signal_engine import tracker as tracker_mod
-        from signal_engine.config import settings
+        from signal_engine.common.config import settings
 
         failsafe_s = 14 * 3600 + 55 * 60
         start_s = settings.time_exit_hour * 3600 + settings.time_exit_minute * 60 + 5  # 5 s poll

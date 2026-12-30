@@ -16,7 +16,7 @@ from signal_engine.models import OrderStatus, TradeResult
 from signal_engine.tests.engine.test_exit_status_verification import _exit, _row
 from signal_engine.tests.engine.test_flatness_proof import _Poll
 from signal_engine.tests.engine.test_main_characterization import harness
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 
 async def _held_partial(sweep_fill=2500.0):

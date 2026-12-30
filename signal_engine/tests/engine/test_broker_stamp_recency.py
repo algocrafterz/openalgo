@@ -19,7 +19,7 @@ import pytest
 
 from signal_engine import order_reconcile as oc
 from signal_engine.api_client import find_recent_complete_order_id
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 # A client-side timeout at 13:56:45 IST on 2026-10-26.
 SINCE = datetime(2026, 10, 26, 13, 56, 45, tzinfo=IST)

@@ -16,7 +16,7 @@ from dataclasses import dataclass
 import pandas as pd
 
 from signal_engine import db
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 STATE_DB_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "runner_state.db")
 

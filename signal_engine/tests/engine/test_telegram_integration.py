@@ -15,7 +15,7 @@ import pytest
 from telethon import TelegramClient
 from telethon.tl.types import Channel
 
-from signal_engine.config import settings
+from signal_engine.common.config import settings
 
 pytestmark = pytest.mark.integration
 

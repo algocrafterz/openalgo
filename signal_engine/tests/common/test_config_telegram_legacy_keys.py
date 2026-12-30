@@ -11,7 +11,7 @@ import dataclasses
 import pytest
 import yaml
 
-from signal_engine import config
+from signal_engine.common import config
 
 LEGACY_KEYS = ("notify_channel", "notify_level", "breakingtrade_btst_channels")
 RETIRED_ATTRS = LEGACY_KEYS + ("telegram_bot_token", "telegram_notify_chat_id")

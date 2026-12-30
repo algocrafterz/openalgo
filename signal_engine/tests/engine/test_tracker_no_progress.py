@@ -43,7 +43,7 @@ class TestNoProgressProfitLock:
             mock_place.return_value = TradeResult(
                 status=OrderStatus.SUCCESS, order_id="NEW_SL", message=""
             )
-            with patch("signal_engine.config.settings") as mock_settings:
+            with patch("signal_engine.common.config.settings") as mock_settings:
                 mock_settings.no_progress_enabled = True
                 mock_settings.no_progress_check_after_minutes = 90
                 mock_settings.no_progress_min_progress_pct = 0.33
@@ -92,7 +92,7 @@ class TestNoProgressProfitLock:
             mock_place.return_value = TradeResult(
                 status=OrderStatus.SUCCESS, order_id="NEW_SL", message=""
             )
-            with patch("signal_engine.config.settings") as mock_settings:
+            with patch("signal_engine.common.config.settings") as mock_settings:
                 mock_settings.no_progress_enabled = True
                 mock_settings.no_progress_check_after_minutes = 90
                 mock_settings.no_progress_min_progress_pct = 0.33
@@ -146,7 +146,7 @@ class TestNoProgressProfitLock:
                   return_value=TradeResult(status=OrderStatus.SUCCESS, order_id="MKT_EXIT", message="")) as mock_send,
             patch("signal_engine.tracker.place_sl_order") as mock_sl,
         ):
-            with patch("signal_engine.config.settings") as mock_settings:
+            with patch("signal_engine.common.config.settings") as mock_settings:
                 mock_settings.no_progress_enabled = True
                 mock_settings.no_progress_check_after_minutes = 90
                 mock_settings.no_progress_min_progress_pct = 0.33
@@ -220,7 +220,7 @@ class TestChopTightener:
             patch("signal_engine.tracker.place_sl_order",
                   return_value=TradeResult(status=OrderStatus.SUCCESS, order_id="BE", message="")),
         ):
-            with patch("signal_engine.config.settings") as mock_settings:
+            with patch("signal_engine.common.config.settings") as mock_settings:
                 self._apply_settings(mock_settings, enabled=True)
                 assert tracker._day_no_progress_exits == 0
                 await tracker._check_no_progress(book_data)
@@ -251,7 +251,7 @@ class TestChopTightener:
             patch("signal_engine.tracker.place_sl_order") as mock_sl,
             patch("signal_engine.main.send_order", new_callable=AsyncMock) as mock_send,
         ):
-            with patch("signal_engine.config.settings") as mock_settings:
+            with patch("signal_engine.common.config.settings") as mock_settings:
                 self._apply_settings(mock_settings, enabled=True)
                 await tracker._check_no_progress(book_data)
 
@@ -284,7 +284,7 @@ class TestChopTightener:
             patch("signal_engine.tracker.place_sl_order",
                   return_value=TradeResult(status=OrderStatus.SUCCESS, order_id="BE", message="")) as mock_sl,
         ):
-            with patch("signal_engine.config.settings") as mock_settings:
+            with patch("signal_engine.common.config.settings") as mock_settings:
                 self._apply_settings(mock_settings, enabled=True)
                 await tracker._check_no_progress(book_data)
 
@@ -314,7 +314,7 @@ class TestChopTightener:
             patch("signal_engine.tracker.cancel_order", new_callable=AsyncMock) as mock_cancel,
             patch("signal_engine.tracker.place_sl_order") as mock_sl,
         ):
-            with patch("signal_engine.config.settings") as mock_settings:
+            with patch("signal_engine.common.config.settings") as mock_settings:
                 self._apply_settings(mock_settings, enabled=False)
                 await tracker._check_no_progress(book_data)
 
@@ -348,7 +348,7 @@ class TestChopTightener:
             patch("signal_engine.tracker.place_sl_order") as mock_sl,
             patch("signal_engine.main.send_order", new_callable=AsyncMock) as mock_send,
         ):
-            with patch("signal_engine.config.settings") as mock_settings:
+            with patch("signal_engine.common.config.settings") as mock_settings:
                 self._apply_settings(mock_settings, enabled=True)
                 await tracker._check_no_progress(book_data)
 
@@ -435,7 +435,7 @@ class TestLossCutGate:
         ):
             from signal_engine.models import OrderStatus, TradeResult
             mock_exit.return_value = TradeResult(status=OrderStatus.SUCCESS, order_id="EXIT", message="")
-            with patch("signal_engine.config.settings") as mock_settings:
+            with patch("signal_engine.common.config.settings") as mock_settings:
                 self._apply_settings(mock_settings, enabled=True, min_age=20, threshold=-0.80)
                 await tracker._check_no_progress(book_data)
 
@@ -463,7 +463,7 @@ class TestLossCutGate:
         with (
             patch("signal_engine.main.send_order", new_callable=AsyncMock) as mock_exit,
         ):
-            with patch("signal_engine.config.settings") as mock_settings:
+            with patch("signal_engine.common.config.settings") as mock_settings:
                 self._apply_settings(mock_settings, enabled=True, min_age=20, threshold=-0.80)
                 await tracker._check_no_progress(book_data)
 
@@ -491,7 +491,7 @@ class TestLossCutGate:
         with (
             patch("signal_engine.main.send_order", new_callable=AsyncMock) as mock_exit,
         ):
-            with patch("signal_engine.config.settings") as mock_settings:
+            with patch("signal_engine.common.config.settings") as mock_settings:
                 self._apply_settings(mock_settings, enabled=True, min_age=20, threshold=-0.80)
                 await tracker._check_no_progress(book_data)
 
@@ -521,7 +521,7 @@ class TestLossCutGate:
         ):
             from signal_engine.models import OrderStatus, TradeResult
             mock_exit.return_value = TradeResult(status=OrderStatus.SUCCESS, order_id="EXIT", message="")
-            with patch("signal_engine.config.settings") as mock_settings:
+            with patch("signal_engine.common.config.settings") as mock_settings:
                 self._apply_settings(mock_settings, enabled=False)  # loss-cut OFF
                 await tracker._check_no_progress(book_data)
 

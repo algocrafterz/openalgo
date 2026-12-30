@@ -56,7 +56,7 @@ from signal_engine.smoke_test import (
     check_config,
     check_db,
 )
-from signal_engine.timeutils import ist_today
+from signal_engine.common.timeutils import ist_today
 
 _LOG_DIR = "signal_engine/logs"
 _REPORTS_DIR = "signal_engine/reports"
@@ -252,7 +252,7 @@ async def check_telegram_session_live() -> str:
 
     from telethon import TelegramClient
 
-    from signal_engine.config import settings
+    from signal_engine.common.config import settings
 
     session_path = os.path.join(os.path.dirname(__file__), "..", "data", "telegram.session")
     if not (settings.telegram_api_id and settings.telegram_api_hash):

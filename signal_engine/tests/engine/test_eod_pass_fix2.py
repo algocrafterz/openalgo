@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from signal_engine import tracker as tracker_mod
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 from signal_engine.tests.engine.test_eod_pass import Run, _pos, _stop
 from signal_engine.tracker import TimeExitScheduler
 

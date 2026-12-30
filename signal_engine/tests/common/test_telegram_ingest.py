@@ -16,9 +16,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from signal_engine import config, ingest, listener
-from signal_engine.config import TelegramChannel
-from signal_engine.timeutils import IST
+from signal_engine.common import config
+from signal_engine import ingest, listener
+from signal_engine.common.config import TelegramChannel
+from signal_engine.common.timeutils import IST
 
 T0 = datetime(2026, 11, 12, 10, 0, 0, tzinfo=UTC)
 CHANNEL_ID = -1001363983698

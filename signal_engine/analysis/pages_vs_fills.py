@@ -35,7 +35,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 REPO = Path(__file__).resolve().parents[2]
 SANDBOX_DB = REPO / "db" / "sandbox.db"

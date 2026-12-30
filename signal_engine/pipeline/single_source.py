@@ -13,7 +13,7 @@ from collections.abc import Iterable
 
 from loguru import logger
 
-from signal_engine.config import RunnerSettings
+from signal_engine.common.config import RunnerSettings
 
 
 class SingleSourceError(Exception):

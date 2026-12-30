@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 
-from signal_engine.config import settings as _real_settings
+from signal_engine.common.config import settings as _real_settings
 from signal_engine.executor import (
     build_exit_order,
     build_order,

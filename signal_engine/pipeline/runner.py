@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pandas as pd
 from loguru import logger
 
-from signal_engine.config import RunnerSettings
+from signal_engine.common.config import RunnerSettings
 from signal_engine.pipeline import single_source
 from signal_engine.pipeline.bars import BarSource
 from signal_engine.pipeline.clock import Clock, next_cycle

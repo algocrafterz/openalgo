@@ -23,7 +23,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SE = os.path.join(REPO, "signal_engine")

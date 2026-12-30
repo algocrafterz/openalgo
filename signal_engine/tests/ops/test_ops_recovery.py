@@ -1194,7 +1194,7 @@ def test_the_eod_smoke_test_row_is_one_idempotent_zero_row_the_engine_never_read
 ):
     from signal_engine import smoke_test
     from signal_engine.risk_store import RiskStore
-    from signal_engine.timeutils import ist_today
+    from signal_engine.common.timeutils import ist_today
 
     db = str(tmp_path / "risk.db")
     monkeypatch.setattr(smoke_test, "RISK_DB_PATH", db)

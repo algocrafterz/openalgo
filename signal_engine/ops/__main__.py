@@ -38,7 +38,7 @@ from signal_engine.ops import (
     verdict,
 )
 from signal_engine.ops.model import read_phase
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 
 def _previous_day_line(day: str) -> None:

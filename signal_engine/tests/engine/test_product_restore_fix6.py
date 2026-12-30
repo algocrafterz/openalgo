@@ -23,7 +23,7 @@ from signal_engine.tests.engine.test_product_restore_fix3 import _local, _run
 from signal_engine.tests.engine.test_product_restore_fix5 import (  # noqa: F401 - _clean_state autouse
     _assert_refused, _clean_state, _crit, _open, _ready, _recover,
 )
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 # _clean_state (imported above) is an autouse fixture: importing it applies it to this module.
 

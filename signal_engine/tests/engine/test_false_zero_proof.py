@@ -20,7 +20,7 @@ from signal_engine.tests.engine.test_main_characterization import (
     _settings_stub,
     harness,
 )
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 
 def _row(quantity):

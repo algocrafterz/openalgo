@@ -27,7 +27,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from signal_engine import executor
-from signal_engine.config import settings as _real_settings
+from signal_engine.common.config import settings as _real_settings
 from signal_engine.models import Direction, OrderStatus, TradeResult
 from signal_engine.tests.engine.test_stop_pending_duplicates import (
     INFLIGHT,
@@ -37,7 +37,7 @@ from signal_engine.tests.engine.test_stop_pending_duplicates import (
     _ok,
 )
 from signal_engine.tests.tracker_fixtures import ORB, _make_engine, _make_position
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 CORE_INFLIGHT_MAX_AGE_S = 300.0
 # _stack patches asyncio.sleep; a test that must let another task run keeps the real one.

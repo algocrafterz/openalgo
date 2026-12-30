@@ -27,7 +27,7 @@ from signal_engine.tests.engine.test_late_entry_hold import (  # noqa: F401  (fi
     engine,
 )
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 from signal_engine.tracker import PositionTracker
 
 NOTE = "operator may confirm via --resolve-entry"

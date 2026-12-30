@@ -12,10 +12,10 @@ from datetime import datetime
 import pandas as pd
 import pytest
 
-import signal_engine.config as _se_config
+import signal_engine.common.config as _se_config
 from signal_engine.analysis.breakingtrade import alerts, store, trigger, validate
 from signal_engine.analysis.breakingtrade.__main__ import _emit_trade_signals
-from signal_engine.config import TelegramChannel
+from signal_engine.common.config import TelegramChannel
 
 
 @pytest.fixture(autouse=True)

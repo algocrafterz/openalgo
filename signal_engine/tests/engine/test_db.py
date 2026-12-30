@@ -266,7 +266,7 @@ class TestOpenPositionReconciliation:
         boundary regardless of what time this test itself happens to run."""
         from datetime import datetime
 
-        from signal_engine.timeutils import IST
+        from signal_engine.common.timeutils import IST
 
         just_after_midnight_ist = datetime.now(IST).replace(
             hour=0, minute=15, second=0, microsecond=0, tzinfo=None

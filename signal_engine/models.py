@@ -5,7 +5,7 @@ from enum import Enum
 
 from pydantic import BaseModel, Field
 
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 
 class Direction(str, Enum):

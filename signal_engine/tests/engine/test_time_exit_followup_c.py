@@ -371,7 +371,7 @@ class TestF3_ScanBeforeClear:
         book.rows = [_stop("LANDED")]
         send = _send_ok()
         w.now = w.at(15, 0, 5)
-        from signal_engine.config import settings
+        from signal_engine.common.config import settings
 
         with patch("signal_engine.executor.send_order", send), patch(
             "signal_engine.api_client.fetch_orderbook", book

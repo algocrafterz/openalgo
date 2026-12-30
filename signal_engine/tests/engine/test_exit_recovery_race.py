@@ -15,7 +15,7 @@ import pytest
 from signal_engine.main import _recover_position_from_broker
 from signal_engine.models import Direction, Signal
 from signal_engine.risk import RiskEngine
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 from signal_engine.tracker import PositionTracker, TrackedPosition
 
 

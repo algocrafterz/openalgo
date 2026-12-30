@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine.config import RunnerSettings, RunnerStrategy
+from signal_engine.common.config import RunnerSettings, RunnerStrategy
 from signal_engine.pipeline import single_source as ss
 from signal_engine.pipeline.single_source import SingleSourceError
 

@@ -11,7 +11,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from signal_engine import logger_setup
+from signal_engine.common import logger_setup
 
 
 class _Rec(dict):

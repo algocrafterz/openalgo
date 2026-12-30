@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 
-import signal_engine.config as _se_config
+import signal_engine.common.config as _se_config
 from signal_engine import ingest_outbox, strategies, validator
 from signal_engine.analysis.breakingtrade import (
     alerts,
@@ -29,13 +29,13 @@ from signal_engine.analysis.breakingtrade.extractor import (
     parse_tail_letters,
     parse_tail_tpo,
 )
-from signal_engine.config import TelegramChannel, _parse_channel, validate_channels
-from signal_engine.config import settings as real_settings
+from signal_engine.common.config import TelegramChannel, _parse_channel, validate_channels
+from signal_engine.common.config import settings as real_settings
 from signal_engine.models import Direction, ValidationStatus
 from signal_engine.normalizer import normalize
 from signal_engine.parser import parse
 from signal_engine.tests.conftest import make_signal
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 # The alerts table stamps rows with the wall clock, and the one-decision-per-day check reads
 # that date, so the scenario day is today.
@@ -593,7 +593,7 @@ class TestMinRrOverride:
         assert validator._min_rr_for("BREAKINGTRADE-TAIL") == 0.75
 
     def test_parsed_from_yaml(self):
-        from signal_engine.config import _parse_strategy_profiles
+        from signal_engine.common.config import _parse_strategy_profiles
 
         parsed = _parse_strategy_profiles(
             {"strategy_profiles": {"A": {"min_rr": 0.4}, "B": {"product": "MIS"}}}

@@ -27,7 +27,7 @@ from signal_engine import db, main, order_reconcile
 from signal_engine.models import Direction
 from signal_engine.tests.engine.test_main_single_instance import _book_row, _hold_since
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 from signal_engine.tracker import PositionTracker
 
 SYM, STRAT = "SUNPHARMA", "EVWAP-EARLY-PY"

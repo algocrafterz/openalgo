@@ -529,7 +529,7 @@ class TestTailSingleLevel:
         assert signal.exit_qty_pct == 0.5
 
     def test_tail_tp1_fraction_one_exits_everything(self, monkeypatch):
-        from signal_engine.config import settings
+        from signal_engine.common.config import settings
 
         profile = dict(settings.strategy_profiles["BREAKINGTRADE-TAIL"], tp_levels={"TP1": 1.0})
         monkeypatch.setitem(settings.strategy_profiles, "BREAKINGTRADE-TAIL", profile)
@@ -542,7 +542,7 @@ class TestTailSingleLevel:
 
     @pytest.mark.parametrize("bad", [0.0, -0.5, 1.2])
     def test_tail_tp1_fraction_out_of_range_is_an_error(self, monkeypatch, bad):
-        from signal_engine.config import settings
+        from signal_engine.common.config import settings
 
         profile = dict(settings.strategy_profiles["BREAKINGTRADE-TAIL"], tp_levels={"TP1": bad})
         monkeypatch.setitem(settings.strategy_profiles, "BREAKINGTRADE-TAIL", profile)
@@ -564,7 +564,7 @@ class TestTailSingleLevel:
         assert "ExitQtyPct: 50.0" in message
 
     def _profile(self, monkeypatch, **overrides):
-        from signal_engine.config import settings
+        from signal_engine.common.config import settings
 
         profile = dict(settings.strategy_profiles["BREAKINGTRADE-TAIL"], **overrides)
         monkeypatch.setitem(settings.strategy_profiles, "BREAKINGTRADE-TAIL", profile)

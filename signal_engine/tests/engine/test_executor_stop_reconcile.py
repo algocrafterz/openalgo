@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from signal_engine import executor
-from signal_engine.config import settings as _real_settings
+from signal_engine.common.config import settings as _real_settings
 from signal_engine.models import Direction, OrderStatus, TradeResult
 
 TIMEOUT = TradeResult(order_id="", status=OrderStatus.TIMEOUT, message="Request timed out")

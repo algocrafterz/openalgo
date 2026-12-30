@@ -12,7 +12,7 @@ import pytest
 
 from signal_engine.api_client import find_recent_complete_order_id
 from signal_engine.models import Action, Order, OrderStatus
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 SINCE = datetime(2026, 10, 7, 14, 55, 3, tzinfo=IST)
 

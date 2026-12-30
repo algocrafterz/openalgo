@@ -34,7 +34,7 @@ from typing import Any
 
 from loguru import logger
 
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 

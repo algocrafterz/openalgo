@@ -22,7 +22,7 @@ ROOT = HERE.parents[5]
 sys.path.insert(0, str(HERE))
 import features as F  # noqa: E402
 
-from signal_engine.timeutils import IST  # noqa: E402
+from signal_engine.common.timeutils import IST  # noqa: E402
 
 REPLAY = HERE.parent / "2026-10-amt-replay" / "results"
 H = duckdb.connect(f"{ROOT}/db/historify.duckdb", read_only=True)

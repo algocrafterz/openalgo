@@ -200,7 +200,7 @@ async def _run_close_timeout(book, own_qty):
 def _now_stamp(seconds=0.0):
     from datetime import datetime, timedelta
 
-    from signal_engine.timeutils import IST
+    from signal_engine.common.timeutils import IST
 
     return (datetime.now(IST) + timedelta(seconds=seconds)).strftime("%H:%M:%S %d-%m-%Y")
 

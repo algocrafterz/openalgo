@@ -72,7 +72,7 @@ class TestSlReretry:
 
     @pytest.mark.asyncio
     async def test_gives_up_and_logs_after_max_reretries(self):
-        from signal_engine.config import settings
+        from signal_engine.common.config import settings
 
         engine = _make_engine()
         engine._state(ORB).open_positions = 1
@@ -157,7 +157,7 @@ class TestInflightHeldStopDoesNotUseUpReretries:
         import dataclasses
 
         from signal_engine import executor
-        from signal_engine.config import settings as real_settings
+        from signal_engine.common.config import settings as real_settings
         from signal_engine.models import Direction
 
         for reg in (
@@ -255,7 +255,7 @@ class _Replay:
         import dataclasses
 
         from signal_engine import executor
-        from signal_engine.config import settings as real_settings
+        from signal_engine.common.config import settings as real_settings
 
         self.executor = executor
         self.landed_id = landed_id

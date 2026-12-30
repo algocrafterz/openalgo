@@ -21,7 +21,7 @@ from datetime import datetime
 
 from loguru import logger
 
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 FILLED = "filled"
 ABSENT = "absent"

@@ -1,6 +1,6 @@
 """Guard: no timezone-naive clock reads in signal_engine.
 
-Every timestamp the platform reasons about is IST (see signal_engine/timeutils.py). A bare
+Every timestamp the platform reasons about is IST (see signal_engine/common/timeutils.py). A bare
 datetime.now() reads the HOST timezone, which is only correct while the host happens to be
 IST. On a UTC host it silently shifts trading-day keys, market-hours checks and dedup windows.
 
@@ -50,7 +50,7 @@ ALLOWED_NAIVE: dict[tuple[str, str], str] = {
         "prune_database",
     ): "Retention cutoff measured in whole days; hours of skew only shift which old rows are pruned.",
     (
-        "signal_engine/logger_setup.py",
+        "signal_engine/common/logger_setup.py",
         "_prune_error_logs",
     ): "Log-file retention cutoff in whole days; no trading decision reads it.",
     # --- date used purely as a placeholder or in operator-run tools ---
@@ -266,7 +266,7 @@ class TestIstToday:
     def test_ist_today_is_the_ist_date_on_a_utc_host(self, monkeypatch):
         from datetime import datetime, timezone
 
-        from signal_engine import timeutils
+        from signal_engine.common import timeutils
 
         # 19:00 UTC on 14 Oct is 00:30 IST on 15 Oct.
         instant = datetime(2026, 10, 14, 19, 0, tzinfo=UTC)
@@ -285,7 +285,7 @@ class TestSignalEngineTree:
         unlisted = {k: v for k, v in _scan_tree().items() if k not in ALLOWED_NAIVE}
         assert not unlisted, (
             "Timezone-naive clock read(s) in signal_engine. Use datetime.now(IST) "
-            "(signal_engine.timeutils.IST), or add a justified entry to ALLOWED_NAIVE: "
+            "(signal_engine.common.timeutils.IST), or add a justified entry to ALLOWED_NAIVE: "
             f"{unlisted}"
         )
 

@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from signal_engine import freshness, listener, main
-from signal_engine.config import settings
+from signal_engine.common.config import settings
 from signal_engine.tests.conftest import make_signal as _make_signal
 
 LIMIT = settings.stale_signal_seconds

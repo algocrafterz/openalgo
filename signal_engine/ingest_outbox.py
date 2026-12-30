@@ -103,10 +103,10 @@ from urllib.request import pathname2url
 from loguru import logger
 
 from signal_engine import breakingtrade_tables, freshness
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 #: Set by a test to replace the real engine settings. Left unset in production: _cfg() imports
-#: signal_engine.config on first use, so the schema functions (and the upgrade migration that
+#: signal_engine.common.config on first use, so the schema functions (and the upgrade migration that
 #: imports them) work on a machine where the engine is not configured.
 settings = None
 
@@ -114,7 +114,7 @@ settings = None
 def _cfg():
     if settings is not None:
         return settings
-    from signal_engine.config import settings as real
+    from signal_engine.common.config import settings as real
 
     return real
 
@@ -1608,7 +1608,7 @@ def resolve_entry_hold(
     from datetime import datetime as _dt
 
     from signal_engine import db
-    from signal_engine.timeutils import IST
+    from signal_engine.common.timeutils import IST
 
     if trades_db:
         db._DB_PATH = trades_db

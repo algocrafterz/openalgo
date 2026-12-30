@@ -5,7 +5,7 @@ with an -analyze channel also had the -live one it will need on promotion. A dup
 silently made _channel_for_strategy() pick the first; a duplicated id double-subscribed.
 """
 
-from signal_engine.config import TelegramChannel, settings, validate_channels
+from signal_engine.common.config import TelegramChannel, settings, validate_channels
 
 
 def _ch(name, cid, enabled=True):

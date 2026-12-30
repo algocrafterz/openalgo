@@ -18,7 +18,7 @@ import time
 from contextlib import contextmanager
 from datetime import date, datetime
 
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 try:
     import fcntl

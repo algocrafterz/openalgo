@@ -469,7 +469,7 @@ def test_fetch_last_entry_trade_returns_the_recorded_fill(tmp_path, monkeypatch)
     )
     from datetime import datetime
 
-    from signal_engine.timeutils import IST
+    from signal_engine.common.timeutils import IST
 
     now = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
     conn.execute(

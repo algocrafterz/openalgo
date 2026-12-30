@@ -253,7 +253,7 @@ async def test_rejected_entry_with_unknown_fill_is_still_released_as_orphan():
 def _stuck_entry(sl_id="SL_ORPHAN"):
     from datetime import datetime, timedelta
 
-    from signal_engine.timeutils import IST
+    from signal_engine.common.timeutils import IST
 
     pos = _make_position(fill_price=0.0, entry_order_id="ENTRY1")
     pos.sl_order_id = sl_id

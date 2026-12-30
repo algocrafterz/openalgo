@@ -7,7 +7,7 @@ from datetime import datetime
 import pytest
 
 from signal_engine.ops import actions
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 DAY = "2026-11-11"
 AFTER_CLOSE = datetime(2026, 11, 11, 16, 5, tzinfo=IST)

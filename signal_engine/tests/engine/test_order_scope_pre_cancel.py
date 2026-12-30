@@ -17,7 +17,7 @@ from signal_engine import main as main_module
 from signal_engine import tracker as tracker_module
 from signal_engine.models import Direction, OrderStatus, TradeResult
 from signal_engine.tests.log_capture import capturing
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 from signal_engine.tracker import PositionTracker, TrackedPosition
 
 INELIGIBLE = [("BSE", "MIS"), ("NSE", "NRML"), ("BSE", "CNC")]  # refused by the sender
@@ -227,7 +227,7 @@ class TestNoProgress:
         with patch.object(tracker_module, "_ladder_owns_exits", lambda *a: False), \
              patch.object(PositionTracker, "_no_progress_gates", lambda self, s: []), \
              patch.object(PositionTracker, "_evaluate_no_progress", lambda self, *a: _FIRED), \
-             patch("signal_engine.config.settings", _np_settings()), \
+             patch("signal_engine.common.config.settings", _np_settings()), \
              capturing() as found:
             from contextlib import ExitStack
 

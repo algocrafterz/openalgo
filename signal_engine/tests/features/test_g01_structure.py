@@ -33,7 +33,7 @@ STRATEGIES = {
 }
 EXIT_ADAPTERS = {"pipeline/exit_driver.py": "exits", "pipeline/trail_driver.py": "ema_vwap_early"}
 #: What a core may import from this package: itself, the shared features and the clock.
-CORE_MAY_IMPORT = ("signal_engine.strategy_core", "signal_engine.features", "signal_engine.timeutils")
+CORE_MAY_IMPORT = ("signal_engine.strategy_core", "signal_engine.features", "signal_engine.common.timeutils")
 #: Indicator and level modules whose output feeds a rule; an adapter reading them is computing
 #: rule inputs outside the core. `features.instruments` (tick size) is plumbing, not a rule.
 RULE_INPUT_MODULES = (

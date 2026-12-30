@@ -16,7 +16,7 @@ from loguru import logger
 from signal_engine import executor as _executor
 from signal_engine import ingest_outbox, mode_guard, order_reconcile
 from signal_engine.api_client import fetch_available_capital, fetch_trading_mode
-from signal_engine.config import eod_time_for, resolved_product, settings
+from signal_engine.common.config import eod_time_for, resolved_product, settings
 from signal_engine.db import fetch_last_entry_trade, set_trade_mode
 from signal_engine.executor import (
     ALLOWED_ORDER_PRODUCTS,
@@ -24,11 +24,11 @@ from signal_engine.executor import (
     unresolved_identity_key,
 )
 from signal_engine.listener import drain_inflight, start_listener
-from signal_engine.logger_setup import set_mode as set_log_mode
+from signal_engine.common.logger_setup import set_mode as set_log_mode
 from signal_engine.models import Direction
 from signal_engine.pipeline import service, single_source
 from signal_engine.runtime import apply_trade_mode, log_effective_limits
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 from signal_engine.tracker import TimeExitScheduler, TrackedPosition
 
 # ---------------------------------------------------------------------------
@@ -127,7 +127,7 @@ def log_config_problems() -> list:
     traded" reads as a decision in the log rather than an absence from it.
     """
     from signal_engine import strategies
-    from signal_engine.config import validate_channels
+    from signal_engine.common.config import validate_channels
 
     problems = validate_channels(settings.telegram_channels)
     for problem in problems:

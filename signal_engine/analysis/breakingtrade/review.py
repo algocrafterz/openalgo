@@ -32,7 +32,7 @@ import httpx
 import pandas as pd
 
 from signal_engine.analysis.breakingtrade import store
-from signal_engine.timeutils import ist_today
+from signal_engine.common.timeutils import ist_today
 
 STRATEGY = "BREAKINGTRADE"
 _TRADES_DB = store._DB_PATH.replace("breakingtrade.db", "trades.db")
@@ -41,7 +41,7 @@ _TRADES_DB = store._DB_PATH.replace("breakingtrade.db", "trades.db")
 def trading_mode() -> tuple:
     """(mode string, is_analyze). ("unknown", False) if OpenAlgo cannot be reached."""
     try:
-        from signal_engine.config import settings
+        from signal_engine.common.config import settings
 
         response = httpx.post(
             f"{settings.openalgo_base_url}/api/v1/analyzer",
@@ -66,7 +66,7 @@ def set_analyze_mode(enable: bool = True) -> tuple:
     orders keep going wherever they were going. Toggling through the API mutates the same
     process that serves the orders, so the cache is correct by construction.
     """
-    from signal_engine.config import settings
+    from signal_engine.common.config import settings
 
     response = httpx.post(
         f"{settings.openalgo_base_url}/api/v1/analyzer/toggle",

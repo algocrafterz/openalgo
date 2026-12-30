@@ -15,7 +15,7 @@ import pytest
 from signal_engine import executor as executor_module
 from signal_engine import main as main_module
 from signal_engine import tracker as tracker_module
-from signal_engine.config import no_progress_applies, resolved_product
+from signal_engine.common.config import no_progress_applies, resolved_product
 from signal_engine.models import Direction, OrderStatus, Signal, TradeResult
 from signal_engine.tests.log_capture import capturing
 from signal_engine.tests.engine.test_order_scope_pre_cancel import (
@@ -27,7 +27,7 @@ from signal_engine.tests.engine.test_order_scope_pre_cancel import (
     _signal,
     _tracker,
 )
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 from signal_engine.tracker import PositionTracker, _entry_for_position
 
 
@@ -322,7 +322,7 @@ class TestNoProgress:
         assert no_progress_applies(c, "OPT", "") is False
 
     def test_profile_key_parsed(self):
-        from signal_engine.config import _parse_strategy_profiles
+        from signal_engine.common.config import _parse_strategy_profiles
         out = _parse_strategy_profiles({"strategy_profiles": {"a": {"product": "CNC", "no_progress_enabled": True},
                                                               "b": {"product": "CNC"}}})
         assert out["A"]["no_progress_enabled"] is True and "no_progress_enabled" not in out["B"]
@@ -339,7 +339,7 @@ class TestNoProgress:
         with patch.object(tracker_module, "_ladder_owns_exits", lambda *a: False), \
              patch.object(PositionTracker, "_no_progress_gates", lambda self, s: []), \
              patch.object(PositionTracker, "_evaluate_no_progress", ev), \
-             patch("signal_engine.config.settings", cfg):
+             patch("signal_engine.common.config.settings", cfg):
             await tracker._check_no_progress({})
         assert ev.called is evaluated
 

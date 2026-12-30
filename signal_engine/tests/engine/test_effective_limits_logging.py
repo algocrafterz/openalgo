@@ -9,7 +9,7 @@ import pytest
 from loguru import logger
 
 from signal_engine import main
-from signal_engine.config import settings
+from signal_engine.common.config import settings
 from signal_engine.risk_store import RiskStore
 from signal_engine.runtime import (
     _channel_strategy_tag,

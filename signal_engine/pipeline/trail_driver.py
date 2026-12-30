@@ -45,7 +45,7 @@ from signal_engine.strategy_core.ema_vwap_early import (
     replay_trail,
 )
 from signal_engine.strategy_core.trade_policy import MISSED_STOP_SAFETY
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 DEFAULT_DIAGNOSTICS_DIR = Path(__file__).resolve().parents[1] / "logs"
 CLOSED_ELSEWHERE = "CLOSED_ELSEWHERE"

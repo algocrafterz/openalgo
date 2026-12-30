@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from signal_engine import config as _config
+from signal_engine.common import config as _config
 
 SECTION = "orphan_watch"
 

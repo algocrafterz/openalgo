@@ -534,7 +534,7 @@ def load_sector_map() -> dict:
     breakingtrade.com's own Sector column is empty in both sample exports (probably a
     premium/JS-rendered field that a static page save doesn't capture), so this reuses the
     same sector map the RiskEngine's per-sector position cap already relies on, without
-    pulling in signal_engine.config (which eagerly loads config.yaml + .env secrets at
+    pulling in signal_engine.common.config (which eagerly loads config.yaml + .env secrets at
     import time - too heavy a dependency for a read-only analysis CLI).
     """
     if not os.path.exists(_SECTORS_YAML_PATH):

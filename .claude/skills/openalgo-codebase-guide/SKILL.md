@@ -61,7 +61,7 @@ Idea -> spec -> adapter -> engine -> run record -> evaluation -> registry -> ver
 
 - Swing and positional trading is long-only (Indian delivery market); intraday may go long
   and short. The swing engine enforces it; it is not left to run config.
-- All analysis timestamps are IST, converted where data enters (`signal_engine/timeutils.py`).
+- All analysis timestamps are IST, converted where data enters (`signal_engine/common/timeutils.py`).
 - No strategy goes live before passing the acceptance criteria; a rejected verdict needs a
   recorded basis in its `idea.md`.
 - Conventions: use `uv`, log with `get_logger`, no emojis, no `print()`.

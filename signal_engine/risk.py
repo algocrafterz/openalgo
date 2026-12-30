@@ -45,7 +45,7 @@ from typing import Optional
 from loguru import logger
 
 from signal_engine.models import Signal
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 
 @dataclass

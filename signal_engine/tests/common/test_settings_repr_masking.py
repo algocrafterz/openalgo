@@ -13,7 +13,7 @@ import pprint
 
 import pytest
 
-from signal_engine.config import TelegramChannel, settings
+from signal_engine.common.config import TelegramChannel, settings
 
 FAKE = {
     "telegram_api_id": 98765,

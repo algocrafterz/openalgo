@@ -19,7 +19,7 @@ from signal_engine import db, order_reconcile
 from signal_engine.models import Direction
 from signal_engine.strategies import BREAKINGTRADE
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 from signal_engine.tracker import PositionTracker
 
 RI = "BREAKINGTRADE-RI"

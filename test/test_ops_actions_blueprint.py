@@ -8,7 +8,7 @@ import pytest
 from blueprints import ops_actions
 from blueprints.ops_workflow import day_view
 from signal_engine.ops import actions
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 DAY = "2026-11-11"
 AFTER = datetime(2026, 11, 11, 16, 5, tzinfo=IST)

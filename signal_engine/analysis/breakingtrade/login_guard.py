@@ -26,7 +26,7 @@ import json
 import os
 from datetime import datetime, timedelta
 
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 _DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 STATE_PATH = os.path.join(_DIR, "data", "breakingtrade_login_guard.json")

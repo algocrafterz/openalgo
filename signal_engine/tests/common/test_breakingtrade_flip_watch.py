@@ -9,9 +9,9 @@ from datetime import datetime
 import pandas as pd
 import pytest
 
-import signal_engine.config as se_config
+import signal_engine.common.config as se_config
 from signal_engine.analysis.breakingtrade import alerts, flip_watch, store
-from signal_engine.config import TelegramChannel
+from signal_engine.common.config import TelegramChannel
 
 
 @pytest.fixture(autouse=True)

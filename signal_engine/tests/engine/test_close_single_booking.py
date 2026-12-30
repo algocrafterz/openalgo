@@ -310,7 +310,7 @@ class TestNoProgressExitAndSignalExitDoNotCollide:
         async def scenario():
             from datetime import datetime
 
-            from signal_engine.timeutils import IST
+            from signal_engine.common.timeutils import IST
 
             with (
                 patch("signal_engine.main.send_order", send),
@@ -320,7 +320,7 @@ class TestNoProgressExitAndSignalExitDoNotCollide:
                 patch.object(PositionTracker, "_should_market_exit", return_value=True),
             ):
                 await h.tracker._apply_no_progress_action(
-                    h.pos, datetime.now(IST), fired, __import__("signal_engine.config", fromlist=["settings"]).settings
+                    h.pos, datetime.now(IST), fired, __import__("signal_engine.common.config", fromlist=["settings"]).settings
                 )
 
         await _run(h, scenario)
@@ -334,8 +334,8 @@ class TestNoProgressExitAndSignalExitDoNotCollide:
         async def scenario():
             from datetime import datetime
 
-            from signal_engine.config import settings
-            from signal_engine.timeutils import IST
+            from signal_engine.common.config import settings
+            from signal_engine.common.timeutils import IST
 
             with (
                 patch.object(PositionTracker, "_should_market_exit", return_value=False),
@@ -456,8 +456,8 @@ class TestTheTimeExitAndThePollInFlight:
     async def test_the_time_exit_skips_a_position_whose_close_is_being_booked(self):
         from datetime import datetime
 
-        from signal_engine.config import settings
-        from signal_engine.timeutils import IST
+        from signal_engine.common.config import settings
+        from signal_engine.common.timeutils import IST
 
         h = _Harness()
         h.pos.exit_pending = True  # the poll (or a signal exit) is booking it right now
@@ -473,7 +473,7 @@ class TestTheTimeExitAndThePollInFlight:
 
     async def test_the_poll_removes_a_closed_position_at_once(self):
         """A time exit starting right after the poll booked must not find it still registered."""
-        from signal_engine.config import settings
+        from signal_engine.common.config import settings
         from signal_engine.tracker import _index_positionbook
 
         h = _Harness()
@@ -492,7 +492,7 @@ class TestTheTimeExitAndThePollInFlight:
 @pytest.mark.asyncio
 class TestThePollClaimsBeforeItVerifies:
     async def test_the_claim_is_held_through_the_fill_verification(self):
-        from signal_engine.config import settings
+        from signal_engine.common.config import settings
         from signal_engine.tracker import _FILL_WAIT, _index_positionbook
 
         h = _Harness()

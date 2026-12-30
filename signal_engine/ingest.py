@@ -58,8 +58,8 @@ from datetime import UTC, date, datetime, time, timedelta
 
 from loguru import logger
 
-from signal_engine.config import settings
-from signal_engine.timeutils import IST
+from signal_engine.common.config import settings
+from signal_engine.common.timeutils import IST
 
 INGEST_DB_PATH = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "data", "breakingtrade_channel.db"

@@ -13,7 +13,7 @@ from signal_engine.tests.engine.test_main_characterization import (
     _settings_stub,
     harness,
 )
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 EXIT_TEXT = "RSI-TP-MR EXIT\nSymbol: RELIANCE\nProduct: CNC\nEntry: 2500\nSL: 2480\nTP: 2540"
 ENTRY_TEXT = "ORB LONG SBIN entry=800 sl=790 tp=820"

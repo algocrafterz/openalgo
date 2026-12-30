@@ -52,7 +52,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
 
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 #: The same file `db.py` writes. Analysis reads the engine's own audit trail, not a copy.
 _DB_PATH = os.path.join(

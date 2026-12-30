@@ -14,7 +14,7 @@ from signal_engine import main
 from signal_engine.models import Direction, OrderStatus, Signal, TradeResult
 from signal_engine.strategy_core.trade_policy import MISSED_STOP_SAFETY
 from signal_engine.tests.pipeline_fixtures import tracker_mock
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 from signal_engine.tracker import TrackedPosition
 
 TAG = "EVWAP-EARLY-PY"

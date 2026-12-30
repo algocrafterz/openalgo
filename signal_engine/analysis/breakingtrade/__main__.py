@@ -39,7 +39,7 @@ from signal_engine.analysis.breakingtrade.extractor import (
 )
 from signal_engine.analysis.breakingtrade.scans import run_scans, tpo_pos_available
 from signal_engine.analysis.breakingtrade.scorer import rank
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 
 def _ist_now():
@@ -136,7 +136,7 @@ def _wants_volume(mark) -> bool:
 
 def _latency():
     """The breakingtrade_latency settings (fail fast on a missing or invalid key)."""
-    from signal_engine import latency_config
+    from signal_engine.common import latency_config
 
     return latency_config.get()
 

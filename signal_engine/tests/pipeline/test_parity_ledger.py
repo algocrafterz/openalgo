@@ -9,7 +9,7 @@ import pytest
 from signal_engine.pipeline import parity_ledger as pl
 from signal_engine.pipeline import shadow_report as sr
 from signal_engine.pipeline.state import RunnerStateStore, ShadowEvent
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 DAY = dt.date(2026, 10, 8)
 

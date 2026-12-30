@@ -12,7 +12,7 @@ import pytest
 
 from signal_engine import tracker as tracker_mod
 from signal_engine.tests.log_capture import capturing
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 from signal_engine.tracker import TimeExitScheduler
 
 

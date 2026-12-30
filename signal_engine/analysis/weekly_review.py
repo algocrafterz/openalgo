@@ -43,7 +43,7 @@ from signal_engine.analysis.ledger import (
     load_engine_events,
     load_fills,
 )
-from signal_engine.timeutils import ist_today
+from signal_engine.common.timeutils import ist_today
 
 _REPORTS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "reports")
 

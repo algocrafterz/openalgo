@@ -74,7 +74,7 @@ from dotenv import dotenv_values
 
 from signal_engine import breakingtrade_tables, ingest_outbox
 from signal_engine.analysis.breakingtrade import review, store
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 _SIGNAL_ENGINE_DIR = os.path.dirname(os.path.dirname(store._DB_PATH))
 _ENV_PATH = os.path.join(_SIGNAL_ENGINE_DIR, ".env")
@@ -321,7 +321,7 @@ def chat_id_for(kind: str) -> str | None:
     channel means "record it, do not deliver it" - which is also what happens here for as long
     as a strategy's `-live` channel is left out of config.yaml during its paper phase.
     """
-    from signal_engine.config import settings
+    from signal_engine.common.config import settings
 
     group = _CHANNEL_GROUP_BY_KIND.get(kind, _DEFAULT_CHANNEL_GROUP)
     phase = _current_phase()
@@ -411,7 +411,7 @@ def tail_deferred_undecided(day: str) -> list:
 
 
 def _group_enabled(group: str) -> bool:
-    from signal_engine.config import settings
+    from signal_engine.common.config import settings
 
     name = f"{_CHANNEL_NAME_BY_GROUP[group]}-{_current_phase()}"
     channel = next((ch for ch in settings.telegram_channels if ch.name == name), None)

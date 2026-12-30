@@ -10,10 +10,10 @@ from datetime import date, timedelta
 import pytest
 from loguru import logger
 
-import signal_engine.logger_setup as logger_setup
+import signal_engine.common.logger_setup as logger_setup
 
 REAL_LOGS = os.path.realpath(
-    os.path.join(os.path.dirname(os.path.abspath(logger_setup.__file__)), "logs")
+    os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(logger_setup.__file__))), "logs")
 )
 
 

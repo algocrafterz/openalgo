@@ -15,7 +15,7 @@ import pytest
 import yaml
 
 from signal_engine import main
-from signal_engine.config import ConfigError, RunnerStrategy, has_no_take_profit, settings
+from signal_engine.common.config import ConfigError, RunnerStrategy, has_no_take_profit, settings
 from signal_engine.models import Direction, OrderStatus, TradeResult
 from signal_engine.pipeline import pretrade, service, single_source
 from signal_engine.pipeline.strategies.ema_vwap_early import EarlyDisplacementStrategy

@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from loguru import logger
 
 from signal_engine import freshness, ingest, mode_guard
-from signal_engine.config import settings
+from signal_engine.common.config import settings
 
 # Check the connection every 90s so a stale one is noticed (common in WSL2, where TCP
 # keepalives across the NAT bridge can silently die without triggering a reconnect).

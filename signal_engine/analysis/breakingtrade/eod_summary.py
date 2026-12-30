@@ -42,7 +42,7 @@ def fetch_ltp(symbol: str, exchange: str = "NSE") -> float | None:
     Asks for a feed price no older than FEED_MAX_AGE_SECONDS. A platform that predates the
     option rejects it with HTTP 400; the request is then repeated without it, so the order in
     which the two sides are restarted cannot leave this blind."""
-    from signal_engine.config import settings
+    from signal_engine.common.config import settings
 
     url = f"{settings.openalgo_base_url}/api/v1/quotes"
     payload = {"apikey": settings.openalgo_api_key, "symbol": symbol, "exchange": exchange}

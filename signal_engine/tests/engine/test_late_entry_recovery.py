@@ -34,7 +34,7 @@ from signal_engine.models import (
     TradeResult,
 )
 from signal_engine.tests.risk_fixtures import _engine
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 
 def _signal(symbol="NTPC", strategy="BREAKOUT-PY"):

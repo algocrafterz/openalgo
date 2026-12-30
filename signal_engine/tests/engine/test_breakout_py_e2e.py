@@ -21,7 +21,7 @@ from signal_engine.tests.engine.test_main_characterization import (
     _settings_stub,
     harness,
 )
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 PY = "BREAKOUT-PY"
 ANALYZE = AsyncMock(return_value=("analyze", True))

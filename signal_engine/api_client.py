@@ -19,9 +19,9 @@ from datetime import datetime
 import httpx
 from loguru import logger
 
-from signal_engine.config import settings
+from signal_engine.common.config import settings
 from signal_engine.order_reconcile import BookMatch, classify_book_detail
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 
 class MarginAPIError(Exception):
@@ -102,7 +102,7 @@ _mode_cache: "tuple[float, tuple[str, bool]] | None" = None
 
 def entry_mode_max_age() -> float:
     """Seconds an entry may reuse OpenAlgo's analyze/live answer (breakingtrade_latency)."""
-    from signal_engine import latency_config
+    from signal_engine.common import latency_config
 
     return latency_config.get().trading_mode_cache_seconds
 

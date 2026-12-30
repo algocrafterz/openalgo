@@ -26,7 +26,7 @@ from signal_engine.models import (
     TradeResult,
 )
 from signal_engine.tests.log_capture import capture
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 from signal_engine.tracker import PositionTracker, TrackedPosition
 
 # --------------------------------------------------------------------------
@@ -35,7 +35,7 @@ from signal_engine.tracker import PositionTracker, TrackedPosition
 
 
 def _settings_stub(**overrides):
-    """Stand-in for signal_engine.config.settings with every attribute main.py reads."""
+    """Stand-in for signal_engine.common.config.settings with every attribute main.py reads."""
     base = {
         "exchange": "NSE",
         "product": "MIS",
@@ -781,7 +781,7 @@ class TestEntryPostFill:
         # build_order is globally stubbed to _order_stub(): symbol=RELIANCE, action=SELL, qty=1.
         from datetime import datetime, timedelta
 
-        from signal_engine.timeutils import IST
+        from signal_engine.common.timeutils import IST
 
         matching_order = {
             "symbol": "RELIANCE",

@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from signal_engine import config as se_config
+from signal_engine.common import config as se_config
 from signal_engine.pipeline.service import _without_analyze_disabled, _without_live_paper_only
 
 

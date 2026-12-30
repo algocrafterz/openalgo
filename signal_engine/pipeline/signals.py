@@ -6,10 +6,10 @@ import math
 
 import pandas as pd
 
-from signal_engine.config import resolved_product, settings
+from signal_engine.common.config import resolved_product, settings
 from signal_engine.models import Direction, Signal
 from signal_engine.pipeline.strategy import Fire
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 
 def _ist(ts: pd.Timestamp) -> pd.Timestamp:

@@ -71,7 +71,7 @@ def _freeze_db_clock(monkeypatch, hh, mm, ss=0):
     """Pin db.datetime.now(IST) so 'today' (the trades.db date filter) does not depend on the wall clock."""
     from datetime import datetime
 
-    from signal_engine.timeutils import IST
+    from signal_engine.common.timeutils import IST
 
     frozen = datetime.now(IST).replace(hour=hh, minute=mm, second=ss, microsecond=0)
 
@@ -104,7 +104,7 @@ def _at(frozen, hh, mm, ss=0, days_ago=0):
 
 
 def test_restore_keeps_the_real_entry_time(monkeypatch):
-    from signal_engine.timeutils import IST
+    from signal_engine.common.timeutils import IST
 
     frozen = _freeze_db_clock(monkeypatch, 14, 0)
     when = _at(frozen, 10, 15)
@@ -114,7 +114,7 @@ def test_restore_keeps_the_real_entry_time(monkeypatch):
 
 def test_restore_entry_time_is_independent_of_the_wall_clock(monkeypatch):
     # the original test seeded now-3h and failed between 00:00 and 03:00 IST
-    from signal_engine.timeutils import IST
+    from signal_engine.common.timeutils import IST
 
     frozen = _freeze_db_clock(monkeypatch, 0, 30)
     when = _at(frozen, 0, 5)
@@ -128,7 +128,7 @@ def test_entry_at_23_59_59_yesterday_is_not_restored(monkeypatch):
 
 
 def test_entry_at_00_00_01_today_is_restored_with_its_real_time(monkeypatch):
-    from signal_engine.timeutils import IST
+    from signal_engine.common.timeutils import IST
 
     frozen = _freeze_db_clock(monkeypatch, 0, 30)
     when = _at(frozen, 0, 0, 1)
@@ -138,7 +138,7 @@ def test_entry_at_00_00_01_today_is_restored_with_its_real_time(monkeypatch):
 
 def test_entry_at_exactly_midnight_today_is_restored(monkeypatch):
     # boundary: the filter is a calendar-date match (date(executed_at) = today IST), so 00:00:00 is today
-    from signal_engine.timeutils import IST
+    from signal_engine.common.timeutils import IST
 
     frozen = _freeze_db_clock(monkeypatch, 0, 30)
     when = _at(frozen, 0, 0, 0)
@@ -148,7 +148,7 @@ def test_entry_at_exactly_midnight_today_is_restored(monkeypatch):
 
 @pytest.mark.parametrize("now_hms", [(3, 0, 0), (23, 59, 59)])
 def test_a_10_15_entry_restores_the_same_at_any_frozen_now(monkeypatch, now_hms):
-    from signal_engine.timeutils import IST
+    from signal_engine.common.timeutils import IST
 
     frozen = _freeze_db_clock(monkeypatch, *now_hms)
     when = _at(frozen, 10, 15)

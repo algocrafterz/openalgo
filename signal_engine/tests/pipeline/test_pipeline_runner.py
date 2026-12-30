@@ -28,7 +28,7 @@ def make_runner(
     st = state or RunnerStateStore(str(tmp_path / "s.db"), trades_lookup=lambda s: False)
     c = cfg()
     if source_kind != "python":
-        from signal_engine.config import RunnerStrategy
+        from signal_engine.common.config import RunnerStrategy
 
         c = type(c)(
             **{**c.__dict__, "strategies": {"BREAKOUT": RunnerStrategy(source_kind, "tp1_only")}}

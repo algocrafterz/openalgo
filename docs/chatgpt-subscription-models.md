@@ -92,7 +92,7 @@ epoch seconds, an ISO datetime carrying its own offset) to IST the moment it is 
 boundary where it enters the codebase — never assume an API already returns IST, and never
 compare a value that might not be IST against a naive-IST constant (session cutoffs, market-hour
 windows, `IB_START`/`IB_END`-style literals) without converting first. Prefer
-`signal_engine/timeutils.py`'s `IST` timezone object over redefining the offset locally. This is
+`signal_engine/common/timeutils.py`'s `IST` timezone object over redefining the offset locally. This is
 not theoretical: `validate.fetch_bars()` silently left OpenAlgo's epoch-second bar timestamps in
 UTC instead of shifting to IST, and every BreakingTrade trade-confirmation check compared
 against them — so the confirmation step was structurally incapable of succeeding, for every

@@ -9,7 +9,7 @@ from signal_engine import db, executor, main, order_reconcile
 from signal_engine.tests.engine.test_late_entry_hold import (  # noqa: F401 - fixtures + helpers
     KEY, _clean, _hold, _no_real_sleep, _row, engine,
 )
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 
 def _stamp():

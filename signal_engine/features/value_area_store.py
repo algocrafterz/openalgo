@@ -35,7 +35,7 @@ from datetime import date, datetime, timedelta
 import pandas as pd
 
 from signal_engine.features.value_area import session_value_areas
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 DB_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "value_areas.db")
 METHOD = (

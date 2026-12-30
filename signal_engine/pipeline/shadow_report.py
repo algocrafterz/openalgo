@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 import pandas as pd
 
 from signal_engine.pipeline.state import STATE_DB_PATH, RunnerStateStore, ShadowEvent
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 _SIG_ID = re.compile(r"^(?P<symbol>.+)-(?P<day>\d{8})-(?P<hm>\d{4})$")
 
@@ -196,7 +196,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def _universe(args: argparse.Namespace) -> set[str]:
     if args.symbols:
         return set(args.symbols)
-    from signal_engine.config import settings
+    from signal_engine.common.config import settings
 
     universe = settings.runner.universe
     return set(universe) if isinstance(universe, tuple) else set()

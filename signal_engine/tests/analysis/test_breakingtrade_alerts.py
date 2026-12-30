@@ -232,8 +232,8 @@ def test_no_transitions_records_nothing():
 # alerts.py's module docstring. `_fake_settings` stands in for the real Settings singleton.
 # ---------------------------------------------------------------------------
 
-import signal_engine.config as _se_config
-from signal_engine.config import TelegramChannel
+import signal_engine.common.config as _se_config
+from signal_engine.common.config import TelegramChannel
 
 
 def _fake_settings(channels=()):

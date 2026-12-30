@@ -236,7 +236,7 @@ _CALENDAR_DAYS_BACK = int((LOOKBACK + SKIP + 40) * 1.55)
 # a materially different kind of price than the backtest assumed, so any
 # bar dated "today" (IST) is dropped until a buffer past close. This file
 # stays a single self-contained upload (see the module docstring), so IST is
-# redefined locally rather than imported from signal_engine/timeutils.py.
+# redefined locally rather than imported from signal_engine/common/timeutils.py.
 # ---------------------------------------------------------------------------
 IST = timezone(timedelta(hours=5, minutes=30))
 _NSE_CLOSE_IST = dt_time(15, 30)

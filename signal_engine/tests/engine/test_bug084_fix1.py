@@ -14,7 +14,7 @@ from signal_engine.strategies import ORB
 from signal_engine.tests.log_capture import capturing
 from signal_engine.tests.engine.test_bug084_corrections import _abort
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 from signal_engine.tracker import BookEntry, PositionTracker
 
 STOP_WORDS = "cancel the last known stop by hand or it can open a reverse position"

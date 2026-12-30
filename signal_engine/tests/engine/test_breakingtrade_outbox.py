@@ -25,8 +25,8 @@ import pytest
 
 from signal_engine import db, freshness, ingest_outbox, listener
 from signal_engine.analysis.breakingtrade import alerts, store, tp_watch
-from signal_engine.config import TelegramChannel
-from signal_engine.config import settings as real_settings
+from signal_engine.common.config import TelegramChannel
+from signal_engine.common.config import settings as real_settings
 from signal_engine.ingest_outbox import OutboxDrain
 from signal_engine.models import (
     Direction,
@@ -39,7 +39,7 @@ from signal_engine.normalizer import normalize
 from signal_engine.parser import parse
 from signal_engine.tests.instant_backoff import instant_backoff  # noqa: F401
 from signal_engine.tests.pipeline_fixtures import tracker_mock
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 REPO = Path(__file__).resolve().parents[3]
 LIMIT = real_settings.stale_signal_seconds

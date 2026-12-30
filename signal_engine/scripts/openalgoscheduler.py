@@ -977,7 +977,7 @@ def _run_startup():
         sys.exit(1)
 
     # 4. Build and log startup summary
-    from signal_engine.config import settings
+    from signal_engine.common.config import settings
 
     broker_name = get_broker_name()
     channel_names = [ch.name for ch in settings.telegram_channels]
@@ -1208,7 +1208,7 @@ def _run_squareoff():
     process exits non-zero.
     """
     from signal_engine.api_client import cancel_all_orders, close_all_positions, fetch_positionbook
-    from signal_engine.config import settings
+    from signal_engine.common.config import settings
     from utils.logging import get_logger
 
     logger = get_logger(__name__)

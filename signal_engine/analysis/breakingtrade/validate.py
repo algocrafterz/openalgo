@@ -58,7 +58,7 @@ class HistoryUnavailable(RuntimeError):
 
 def fetch_bars(symbol: str, day: datetime, exchange: str = "NSE") -> pd.DataFrame:
     """Intraday bars for one symbol on one day, via OpenAlgo's own history endpoint."""
-    from signal_engine.config import settings
+    from signal_engine.common.config import settings
 
     payload = {
         "apikey": settings.openalgo_api_key,

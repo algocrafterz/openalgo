@@ -23,7 +23,7 @@ from signal_engine.strategy_core.ema_vwap_early import (
     evaluate_frame,
     trigger,
 )
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 from signal_engine.tracker import TrackedPosition
 
 P = EarlyDisplacementParams()

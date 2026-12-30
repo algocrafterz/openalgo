@@ -20,7 +20,7 @@ from loguru import logger
 from signal_engine import order_reconcile as oc
 from signal_engine.main import _send_exit_with_retries
 from signal_engine.models import Action, Direction, Order, OrderStatus, TradeResult
-from signal_engine.timeutils import IST
+from signal_engine.common.timeutils import IST
 
 SETTINGS = SimpleNamespace(
     bracket_tp_exit_retries=3, bracket_retry_delay=0.0,

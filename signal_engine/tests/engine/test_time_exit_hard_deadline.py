@@ -305,7 +305,7 @@ class TestAcceptedCancelBudgetGone:
 
 async def _poll_retry(tracker, broker):
     """The part of one poll that places a missing stop: positionbook, then _retry_missing_sl."""
-    from signal_engine.config import settings
+    from signal_engine.common.config import settings
 
     book = await broker.positionbook()
     await tracker._retry_missing_sl(tracker_mod._index_positionbook(book), settings)
