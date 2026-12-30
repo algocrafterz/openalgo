@@ -115,7 +115,6 @@ describe('Navbar More menu', () => {
     expect(await moreMenuLabels()).toEqual([
       'P&L',
       'Performance',
-      'Backtests',
       'Platforms',
       'Strategies',
       'Logs',
@@ -131,7 +130,6 @@ describe('Navbar More menu', () => {
       'Tradebook',
       'P&L',
       'Performance',
-      'Backtests',
       'Trading',
       'Platforms',
       'Strategies',

@@ -10,8 +10,8 @@ import {
 describe('Navigation Config', () => {
   describe('navItems', () => {
     it('contains the expected main navigation items', () => {
-      // P&L and Performance (strategy P&L pages) and Backtests were added deliberately.
-      expect(navItems).toHaveLength(12)
+      // P&L and Performance (strategy P&L pages) were added deliberately.
+      expect(navItems).toHaveLength(11)
 
       const labels = navItems.map((item) => item.label)
       expect(labels).toContain('Dashboard')
@@ -20,7 +20,6 @@ describe('Navigation Config', () => {
       expect(labels).toContain('Positions')
       expect(labels).toContain('P&L')
       expect(labels).toContain('Performance')
-      expect(labels).toContain('Backtests')
       expect(labels).toContain('Platforms')
       expect(labels).toContain('Trading')
       expect(labels).toContain('Strategies')

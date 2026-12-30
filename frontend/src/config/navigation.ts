@@ -52,7 +52,6 @@ export const navItems: NavItem[] = [
   { href: '/positions', label: 'Positions', icon: TrendingUp },
   { href: '/strategy-pnl', label: 'P&L', icon: PieChart, collapseBelow: 'always' },
   { href: '/strategy-pnl/daily', label: 'Performance', icon: BarChart3, collapseBelow: 'always' },
-  { href: '/backtest-results', label: 'Backtests', icon: FlaskConical, collapseBelow: 'always' },
   { href: '/trading', label: 'Trading', icon: CandlestickChart, collapseBelow: 'lg' },
   { href: '/platforms', label: 'Platforms', icon: Layers, collapseBelow: 'xl' },
   { href: '/strategy', label: 'Strategies', icon: Boxes, collapseBelow: 'xl' },

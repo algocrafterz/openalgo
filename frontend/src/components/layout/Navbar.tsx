@@ -244,8 +244,8 @@ export function Navbar({ fluid = false }: NavbarProps = {}) {
             )
           })}
 
-          {/* Fork: More stays at every width, because the fork's P&L, Performance and
-              Backtests pages are always listed there (collapseBelow: 'always'). Its list
+          {/* Fork: More stays at every width, because the fork's P&L and Performance
+              pages are always listed there (collapseBelow: 'always'). Its list
               is worked out from the same breakpoints in script, so the menu never
               holds an entry that is also showing in the bar. */}
           <DropdownMenu>

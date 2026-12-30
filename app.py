@@ -55,7 +55,6 @@ from blueprints.analyzer import analyzer_bp  # Import the analyzer blueprint
 from blueprints.apikey import api_key_bp
 from blueprints.arbitrage import arbitrage_bp  # Import the Arbitrage blueprint
 from blueprints.auth import auth_bp
-from blueprints.backtest_results import backtest_results_bp  # Backtest results page
 from blueprints.brlogin import brlogin_bp
 from blueprints.broker_config import broker_config_bp  # Broker Configuration and Select Broker
 from blueprints.broker_credentials import (
@@ -392,7 +391,6 @@ def create_app():
     app.register_blueprint(not_traded_bp)  # Register Not Traded Signals blueprint
     app.register_blueprint(ops_findings_bp)  # Register workflow finding-to-bug blueprint
     app.register_blueprint(ops_actions_bp)  # Register workflow run-again blueprint
-    app.register_blueprint(backtest_results_bp)  # Register Backtest Results blueprint
     app.register_blueprint(postback_bp)  # Register broker postback (order-update webhook) blueprint
 
     # Remote MCP (HTTP + OAuth) — opt-in via MCP_HTTP_ENABLED. Off by default.
