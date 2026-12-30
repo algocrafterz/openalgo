@@ -388,9 +388,14 @@ def _history_symbols(live: bool | None) -> tuple[list[str], bool, str]:
         ) from exc
     if not runner.enabled:
         return [], False, "the Python runner is switched off, so no price history is needed"
-    running = {t: s for t, s in runner.strategies.items() if not (live and s.paper_only)}
+    running = {
+        t: s
+        for t, s in runner.strategies.items()
+        if not (live and s.paper_only) and not (live is False and not s.analyze_enabled)
+    }
     if not running:
-        return [], False, "no Python strategy runs in live mode, so no price history is needed"
+        mode = "live" if live else "analyze"
+        return [], False, f"no Python strategy runs in {mode} mode, so no price history is needed"
     everything = runner.universe == config.UNIVERSE_ALL
     symbols = [] if everything else list(runner.universe)
     for strategy in running.values():

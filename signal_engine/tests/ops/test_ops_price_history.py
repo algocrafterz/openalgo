@@ -281,8 +281,18 @@ def real_runner():
     return config._runner_fields(config._load_yaml())["runner"]
 
 
-def test_the_required_set_is_what_the_engine_warms_up_the_runner_list_and_each_strategy_list():
+def all_enabled_runner():
+    """The real runner section with every strategy switched on for analyze mode."""
     runner = real_runner()
+    on = {t: dataclasses.replace(e, analyze_enabled=True) for t, e in runner.strategies.items()}
+    return dataclasses.replace(runner, strategies=on)
+
+
+def test_the_required_set_is_what_the_engine_warms_up_the_runner_list_and_each_strategy_list(
+    monkeypatch,
+):
+    runner = all_enabled_runner()
+    monkeypatch.setattr(config, "_runner_fields", lambda yml: {"runner": runner})
     symbols, everything, why = readiness._history_symbols(False)
     assert not why and not everything
     wanted = set(runner.universe)
@@ -293,9 +303,10 @@ def test_the_required_set_is_what_the_engine_warms_up_the_runner_list_and_each_s
     assert own and set(own[0].universe) <= set(symbols)  # a strategy list is part of the set
 
 
-def test_an_unknown_mode_keeps_every_strategy_and_live_drops_the_paper_only_ones():
+def test_an_unknown_mode_keeps_every_strategy_and_live_drops_the_paper_only_ones(monkeypatch):
+    runner = all_enabled_runner()
+    monkeypatch.setattr(config, "_runner_fields", lambda yml: {"runner": runner})
     assert readiness._history_symbols(None) == readiness._history_symbols(False)
-    runner = real_runner()
     live = readiness._history_symbols(True)
     if all(s.paper_only for s in runner.strategies.values()):
         assert live == (
@@ -303,6 +314,16 @@ def test_an_unknown_mode_keeps_every_strategy_and_live_drops_the_paper_only_ones
             False,
             "no Python strategy runs in live mode, so no price history is needed",
         )
+
+
+def test_analyze_needs_no_history_when_every_strategy_is_off_for_analyze(monkeypatch):
+    runner = real_runner()  # the shipped config: analyze_enabled false on every runner strategy
+    monkeypatch.setattr(config, "_runner_fields", lambda yml: {"runner": runner})
+    assert readiness._history_symbols(False) == (
+        [],
+        False,
+        "no Python strategy runs in analyze mode, so no price history is needed",
+    )
 
 
 def test_a_switched_off_runner_needs_no_price_history(monkeypatch):

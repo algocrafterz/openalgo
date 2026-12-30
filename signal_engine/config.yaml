@@ -658,6 +658,8 @@ runner:
     # (IDEA-032 measured the same entry with a zero-cross exit at -13.9 bps net).
     EVWAP-EARLY-PY:
       signal_source: python
+      analyze_enabled: false     # 2026-12-30: only BREAKINGTRADE-TAIL runs in ANALYZE mode. Set true (or
+                                 # delete the line) to run it in analyze again. Live mode is not affected.
       exit_plan: trailing_stop   # no targets; requires exit_owner strategy
       exit_owner: strategy       # the strategy's trailing driver owns exits; the tracker adds no
                                  # no-progress / loss-cut / profit-lock exits. Time exit still applies.
@@ -682,6 +684,8 @@ runner:
     # disabling the other (as with BREAKINGTRADE and BREAKINGTRADE-RI).
     ORB-PY:
       signal_source: python
+      analyze_enabled: false     # 2026-12-30: only BREAKINGTRADE-TAIL runs in ANALYZE mode. Set true (or
+                                 # delete the line) to run it in analyze again. Live mode is not affected.
       exit_plan: orb_tp1_tp15
       exit_owner: targets
       paper_only: true
@@ -701,6 +705,8 @@ runner:
     # research/ideas/idea-033-ema-vwap-early-trail/variant-cap4.md.
     EVWAP-EARLY-PY-CAP4:
       signal_source: python
+      analyze_enabled: false     # 2026-12-30: only BREAKINGTRADE-TAIL runs in ANALYZE mode. Set true (or
+                                 # delete the line) to run it in analyze again. Live mode is not affected.
       exit_plan: trailing_stop   # no targets; requires exit_owner strategy
       exit_owner: strategy       # the strategy's trailing driver owns exits; the tracker adds no
                                  # no-progress / loss-cut / profit-lock exits. Time exit still applies.

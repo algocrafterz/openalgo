@@ -158,6 +158,9 @@ class RunnerStrategy:
     #: separately), open positions plus entries being sent or watched. Optional in config.yaml:
     #: absent or null = no cap. Enforced in main._entry_passes_risk_gates.
     max_open_per_direction: int | None = None
+    #: False = the runner does not start this strategy in ANALYZE mode (its profile, risk book and
+    #: restore stay as they are). Optional in config.yaml: absent = it runs. Live mode is unaffected.
+    analyze_enabled: bool = True
 
 
 @dataclass(frozen=True)
@@ -950,11 +953,15 @@ def _runner_strategies(raw) -> dict:
                 f"{name}.max_open_per_direction must be a whole number of at least 1, "
                 f"or null or absent (no cap), got {per_direction!r}"
             )
+        analyze_enabled = body.get("analyze_enabled", True)
+        if not isinstance(analyze_enabled, bool):
+            raise ConfigError(f"{name}.analyze_enabled must be true or false, got {analyze_enabled!r}")
         out[str(tag).upper()] = RunnerStrategy(
             source, plan, owner, paper_only, cap, limits,
             None if superseded is None else superseded.strip().upper(),
             universe,
             max_open_per_direction=per_direction,
+            analyze_enabled=analyze_enabled,
         )
     return out
 

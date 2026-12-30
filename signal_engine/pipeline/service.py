@@ -350,7 +350,14 @@ async def start(
     if unknown:
         raise RunnerStartError(f"no pipeline strategy for: {', '.join(unknown)}")
     cfg = _without_live_paper_only(cfg, trade_mode)
+    cfg = _without_analyze_disabled(cfg, trade_mode)
     if not cfg.strategies:
+        if trade_mode == "analyze":
+            logger.warning(
+                "Python signal runner NOT started: every configured strategy has "
+                "analyze_enabled false"
+            )
+            return None
         logger.critical(
             "Python signal runner NOT started: every configured strategy is paper-only and "
             f"OpenAlgo is in {trade_mode} mode"
@@ -562,6 +569,23 @@ def _without_live_paper_only(cfg: RunnerSettings, trade_mode: str) -> RunnerSett
                 f"Python signal runner: {tag} is paper-only and OpenAlgo is in {trade_mode} "
                 f"mode, so it is NOT started"
             )
+            continue
+        kept[tag] = entry
+    return replace(cfg, strategies=kept)
+
+
+def _without_analyze_disabled(cfg: RunnerSettings, trade_mode: str) -> RunnerSettings:
+    """In analyze mode drop every strategy whose config says analyze_enabled false, naming each.
+
+    Only the runner's session is skipped: the strategy keeps its profile, risk book and restore.
+    Other modes are not touched.
+    """
+    if trade_mode != "analyze":
+        return cfg
+    kept = {}
+    for tag, entry in cfg.strategies.items():
+        if not entry.analyze_enabled:
+            logger.warning(f"Python signal runner: {tag} has analyze_enabled false, so it is NOT started")
             continue
         kept[tag] = entry
     return replace(cfg, strategies=kept)
