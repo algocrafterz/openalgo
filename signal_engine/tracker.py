@@ -32,6 +32,7 @@ from signal_engine.executor import (
     HOLD_MESSAGE,
     UNRESOLVED_BROKER_IDENTITIES,
     UNRESOLVED_MANUAL_KEYS,
+    UNRESOLVED_STARTUP_KEYS,
     PositionStop,
     adopt_resting_stop,
     adopted_stop_level,
@@ -2899,10 +2900,12 @@ class PositionTracker:
         for key, pos in mis_positions.items():
             ident = unresolved_identity_key(pos.symbol, pos.exchange)
             reason = ""
-            if ident in UNRESOLVED_BROKER_IDENTITIES:
+            if ident in UNRESOLVED_BROKER_IDENTITIES and not self._registry_only_other_holds(
+                ident, pos, holds
+            ):
                 reason = "the (exchange, symbol) is in the unresolved broker-identity registry"
             elif any(
-                h.symbol.upper() == pos.symbol.upper() and (h.strategy == pos.strategy or (h.exchange or "").upper() == ident[1])
+                h.symbol.upper() == pos.symbol.upper() and h.strategy == pos.strategy
                 for h in holds
             ):
                 reason = "a late entry hold is unresolved on this symbol"
@@ -2918,6 +2921,21 @@ class PositionTracker:
                 eligible[key] = pos
         self._eod_held = held
         return eligible, unresolved
+
+    @staticmethod
+    def _registry_only_other_holds(ident: tuple, pos, holds: list) -> bool:
+        """True when `ident` is in the unresolved registry ONLY because another strategy holds an
+        ENTRY on it. An ENTRY HOLD adds its (symbol, exchange) to the registry, so a hold on
+        strategy X would otherwise stop strategy Y's own tracked leg from the time exit. Such a
+        leg may close: _own_close_qty sends at most its tracked quantity, never above the
+        broker net in its direction, so X's possible untracked fill is never sold. Any startup
+        or manual flag on the identity (a fill of unknown size) still blocks every strategy, and
+        so does a hold of the leg's own strategy (checked by the caller).
+        """
+        if ident in UNRESOLVED_STARTUP_KEYS or ident in UNRESOLVED_MANUAL_KEYS:
+            return False
+        on_ident = [h for h in holds if unresolved_identity_key(h.symbol, h.exchange) == ident]
+        return bool(on_ident) and all(h.strategy != pos.strategy for h in on_ident)
 
     def _eod_block(self, key: str, pos, outcome: str, evidence: str) -> None:
         """A leg for which no exit is sent: still open or unverifiable, CRITICAL with the evidence."""
@@ -3035,6 +3053,8 @@ class PositionTracker:
         """
         book = await fetch_positionbook() if self._can_begin(_API_CALL_WORST_S, hard_only=True) else None
         outcomes: dict = {}
+        hold_book: list = []
+        hold_book_read = False
         if not isinstance(book, list) or any(not isinstance(r, dict) for r in book):
             for key, pos in mis_positions.items():
                 outcomes[key] = ("unverifiable", "positionbook unreadable or malformed")
@@ -3063,7 +3083,28 @@ class PositionTracker:
             shared = any(
                 k != key and (p.exchange, p.symbol.upper(), p.product) == ident for k, p in self._positions.items()
             )
+            # Another strategy's ENTRY HOLD on the symbol: its fill (if any) is in this row but is
+            # not tracked, so the row cannot be read as this leg's. Same treatment as a shared row.
+            foreign_hold = any(
+                h.symbol.upper() == pos.symbol.upper()
+                and (h.exchange or "").upper() == (pos.exchange or "").upper()
+                and h.strategy != pos.strategy
+                for h in order_reconcile.entry_holds()
+            )
+            shared = shared or foreign_hold
             blocked = self._eod_blocked.get(key)
+            if qty is not None and qty != 0 and foreign_hold and not blocked and key in self._square_off_orders:
+                if not hold_book_read:
+                    hold_book = (
+                        await fetch_orderbook() if self._can_begin(_ORDERBOOK_READ_WORST_S, hard_only=True) else None
+                    ) or []
+                    hold_book_read = True
+                if self._close_complete(key, hold_book):
+                    outcomes[key] = (
+                        "closed",
+                        f"its own exit order is complete; broker quantity {qty} belongs to another strategy's held entry",
+                    )
+                    continue
             if qty is None:
                 outcomes[key] = ("unverifiable", "broker row unreadable or ambiguous")
             elif qty == 0 and blocked:
