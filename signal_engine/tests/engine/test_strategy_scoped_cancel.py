@@ -19,7 +19,7 @@ import pytest
 
 from signal_engine.tests.log_capture import Logged, capturing
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.tracker import PositionTracker
 
 
 def _row(oid, strategy, symbol="PFC", status="trigger pending", product="MIS", pricetype="SL-M"):
@@ -113,9 +113,9 @@ class FakeBroker:
 @contextlib.contextmanager
 def _detail_and_book(broker):
     with (
-        patch("signal_engine.tracker.fetch_order_detail", AsyncMock(side_effect=broker.fetch_order_detail)),
-        patch("signal_engine.tracker.fetch_positionbook", AsyncMock(side_effect=broker.fetch_positionbook)),
-        patch("signal_engine.tracker.fetch_order_status", AsyncMock(side_effect=broker.fetch_order_status)),
+        patch("signal_engine.engine.tracker.fetch_order_detail", AsyncMock(side_effect=broker.fetch_order_detail)),
+        patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(side_effect=broker.fetch_positionbook)),
+        patch("signal_engine.engine.tracker.fetch_order_status", AsyncMock(side_effect=broker.fetch_order_status)),
     ):
         yield
 
@@ -126,20 +126,20 @@ def _patches(broker, net_qty=0, logs=None):
         # The cancelallorder endpoint itself: a cancel-all from any module is recorded, not only
         # one made through a name imported into tracker.py.
         patch(
-            "signal_engine.api_client._post_tolerant",
+            "signal_engine.engine.api_client._post_tolerant",
             AsyncMock(side_effect=broker.post_tolerant),
         ),
-        patch("signal_engine.tracker.cancel_order", AsyncMock(side_effect=broker.cancel_order)),
+        patch("signal_engine.engine.tracker.cancel_order", AsyncMock(side_effect=broker.cancel_order)),
         # index 2: the stop-state read (fetch_order_detail), the one final positionbook read, and the
         # order-status read the (now unused by the pass) _cancel_strategy_orders helper still makes
         _detail_and_book(broker),
         patch(
-            "signal_engine.tracker.fetch_orderbook", AsyncMock(side_effect=broker.fetch_orderbook)
+            "signal_engine.engine.tracker.fetch_orderbook", AsyncMock(side_effect=broker.fetch_orderbook)
         ),
         patch(
-            "signal_engine.tracker.fetch_net_position", new_callable=AsyncMock, return_value=net_qty
+            "signal_engine.engine.tracker.fetch_net_position", new_callable=AsyncMock, return_value=net_qty
         ),
-        patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
+        patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
         capturing(logs),
         patch("asyncio.sleep", new_callable=AsyncMock),
     )
@@ -581,7 +581,7 @@ class TestTimeExitTimeBudget:
         return slow_read
 
     async def test_five_strategies_dead_stop_reads_pass_ends_inside_the_budget(self):
-        from signal_engine import tracker as tracker_mod
+        from signal_engine.engine import tracker as tracker_mod
 
         strategies = [f"S{i}" for i in range(5)]
         symbols = ["PFC", "TCS", "INFY", "SBIN", "ITC"]
@@ -595,7 +595,7 @@ class TestTimeExitTimeBudget:
         note = Logged()
         ps = _patches(broker, 50, note)
         with ps[0], ps[1], ps[2], ps[4], ps[5], ps[6]:
-            with patch("signal_engine.tracker.fetch_order_detail", AsyncMock(side_effect=self._timed(broker, clock))):
+            with patch("signal_engine.engine.tracker.fetch_order_detail", AsyncMock(side_effect=self._timed(broker, clock))):
                 with patch("asyncio.sleep", AsyncMock(side_effect=clock.sleep)):
                     with patch.object(tracker_mod, "_monotonic", clock):
                         with patch.object(PositionTracker, "_close_strategy", close):
@@ -615,7 +615,7 @@ class TestTimeExitTimeBudget:
         assert "no time left before the deadline" in critical
 
     async def test_strategies_after_the_deadline_make_no_reads(self):
-        from signal_engine import tracker as tracker_mod
+        from signal_engine.engine import tracker as tracker_mod
 
         broker = FakeBroker([_row("A-STOP", "A", "PFC")])
         tracker = _tracker(("PFC", "A"))
@@ -633,7 +633,7 @@ class TestTimeExitTimeBudget:
         assert broker.reads == 0 and broker.detail_reads == 0 and broker.cancel_calls == []
 
     async def test_no_second_close_when_the_budget_is_gone_after_the_exit(self):
-        from signal_engine import tracker as tracker_mod
+        from signal_engine.engine import tracker as tracker_mod
 
         broker = FakeBroker([_row("OWN", "ORB")])
         broker.book = [{"symbol": "PFC", "exchange": "NSE", "product": "MIS", "quantity": 50}]
@@ -663,7 +663,7 @@ class TestBudgetAgainstFailsafe:
     def test_budget_leaves_room_before_the_failsafe_square_off(self):
         # The 14:55 openAlgoSquareOff task is independent of the time exit and still cancels and
         # closes with the broker-wide calls; the time exit's budget must end well before it.
-        from signal_engine import tracker as tracker_mod
+        from signal_engine.engine import tracker as tracker_mod
         from signal_engine.common.config import settings
 
         failsafe_s = 14 * 3600 + 55 * 60
@@ -679,7 +679,7 @@ class TestBudgetAgainstFailsafe:
 
 class TestTrackerHasNoCancelAll:
     def test_tracker_source_never_references_cancel_all_orders(self):
-        path = Path(__file__).resolve().parents[2] / "tracker.py"
+        path = Path(__file__).resolve().parents[2] / "engine" / "tracker.py"
         source = path.read_text(encoding="utf-8")
         assert "cancel_all_orders" not in source
         for node in ast.walk(ast.parse(source)):

@@ -4,9 +4,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import db
-from signal_engine.models import Action, Direction, Order, OrderStatus, TradeResult
-from signal_engine.startup import reconcile_open_positions
+from signal_engine.engine import db
+from signal_engine.engine.models import Action, Direction, Order, OrderStatus, TradeResult
+from signal_engine.engine.startup import reconcile_open_positions
 from signal_engine.tests.conftest import make_signal
 from signal_engine.tests.risk_fixtures import _engine
 from signal_engine.tests.engine.test_startup_reconciliation import _local_position, _tracker
@@ -50,9 +50,9 @@ def _flat_row(pnl):
 
 async def _reconcile(local, engine):
     with (
-        patch("signal_engine.db.fetch_all_open_positions", return_value=local),
-        patch("signal_engine.api_client.fetch_positionbook", new=AsyncMock(return_value=[_flat_row(-100.0)])),
-        patch("signal_engine.db.save_reconciled_exit") as save,
+        patch("signal_engine.engine.db.fetch_all_open_positions", return_value=local),
+        patch("signal_engine.engine.api_client.fetch_positionbook", new=AsyncMock(return_value=[_flat_row(-100.0)])),
+        patch("signal_engine.engine.db.save_reconciled_exit") as save,
     ):
         await reconcile_open_positions(engine, _tracker())
     return save

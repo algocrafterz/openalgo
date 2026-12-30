@@ -7,11 +7,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import executor
-from signal_engine.strategies import ORB
+from signal_engine.engine import executor
+from signal_engine.engine.strategies import ORB
 from signal_engine.tests.log_capture import capturing
 from signal_engine.tests.engine.test_bug084_fix2 import _check, _setup
-from signal_engine.tracker import BookEntry
+from signal_engine.engine.tracker import BookEntry
 
 _AGE = timedelta(minutes=5)
 
@@ -24,10 +24,10 @@ async def _close(tr, a, orderbook, stop_fill=None, entry=None, realised=-1000.0)
     # Round 5: a stop is "not filled" only when positively cancelled; a fill reads as complete.
     stop_status = "complete" if stop_fill is not None else "cancelled"
     with (
-        patch("signal_engine.tracker.fetch_order_status", AsyncMock(return_value=stop_status)),
-        patch("signal_engine.tracker.fetch_order_fill_price", AsyncMock(return_value=stop_fill)),
-        patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=orderbook)),
-        patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=realised)),
+        patch("signal_engine.engine.tracker.fetch_order_status", AsyncMock(return_value=stop_status)),
+        patch("signal_engine.engine.tracker.fetch_order_fill_price", AsyncMock(return_value=stop_fill)),
+        patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=orderbook)),
+        patch("signal_engine.engine.tracker.fetch_realised_pnl", AsyncMock(return_value=realised)),
         patch.object(tr, "_record_closed_trade", AsyncMock()) as rec,
         patch.object(tr, "_release_orphan", AsyncMock()) as orphan,
         patch.object(tr._risk_engine, "record_close") as risk_close,
@@ -104,9 +104,9 @@ async def test_contradiction_critical_is_rate_limited():
     with capturing() as logs:
         for _ in range(3):
             with (
-                patch("signal_engine.tracker.fetch_order_fill_price", AsyncMock(return_value=None)),
-                patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=_ob())),
-                patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=0.0)),
+                patch("signal_engine.engine.tracker.fetch_order_fill_price", AsyncMock(return_value=None)),
+                patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=_ob())),
+                patch("signal_engine.engine.tracker.fetch_realised_pnl", AsyncMock(return_value=0.0)),
             ):
                 assert await tr._book_broker_close(tr._key("RELIANCE", ORB), a, _AGE, MagicMock(), None) is False
     assert logs.count("operator reconciliation", "CRITICAL") == 1
@@ -159,8 +159,8 @@ async def test_guard2_cancelled_zero_fill_seen_open_is_kept():
     a, tr, _book = _setup()
     a.ever_seen_nonzero_qty = True
     with (
-        patch("signal_engine.tracker.fetch_order_status", AsyncMock(return_value="cancelled")),
-        patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=_ob())),
+        patch("signal_engine.engine.tracker.fetch_order_status", AsyncMock(return_value="cancelled")),
+        patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=_ob())),
         patch.object(tr, "_release_orphan", AsyncMock()) as orphan,
         capturing() as logs,
     ):
@@ -173,7 +173,7 @@ async def test_guard2_cancelled_zero_fill_seen_open_is_kept():
 
 @pytest.mark.asyncio
 async def test_abort_exit_zero_fill_seen_open_keeps_the_entry():
-    from signal_engine import main
+    from signal_engine.engine import main
 
     a, tr, _book = _setup()
     a.ever_seen_nonzero_qty = True

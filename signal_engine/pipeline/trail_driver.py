@@ -33,7 +33,7 @@ from typing import Protocol
 import pandas as pd
 from loguru import logger
 
-from signal_engine.models import Direction, Signal
+from signal_engine.engine.models import Direction, Signal
 from signal_engine.pipeline.context import RollingContext
 from signal_engine.strategy_core.ema_vwap_early import (
     FORCE_EXIT,

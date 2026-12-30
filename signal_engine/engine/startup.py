@@ -13,24 +13,24 @@ from datetime import datetime
 
 from loguru import logger
 
-from signal_engine import executor as _executor
+from signal_engine.engine import executor as _executor
 from signal_engine.intake import ingest_outbox
-from signal_engine import mode_guard, order_reconcile
-from signal_engine.api_client import fetch_available_capital, fetch_trading_mode
+from signal_engine.engine import mode_guard, order_reconcile
+from signal_engine.engine.api_client import fetch_available_capital, fetch_trading_mode
 from signal_engine.common.config import eod_time_for, resolved_product, settings
-from signal_engine.db import fetch_last_entry_trade, set_trade_mode
-from signal_engine.executor import (
+from signal_engine.engine.db import fetch_last_entry_trade, set_trade_mode
+from signal_engine.engine.executor import (
     ALLOWED_ORDER_PRODUCTS,
     UNRESOLVED_BROKER_IDENTITIES,
     unresolved_identity_key,
 )
 from signal_engine.intake.listener import drain_inflight, start_listener
 from signal_engine.common.logger_setup import set_mode as set_log_mode
-from signal_engine.models import Direction
+from signal_engine.engine.models import Direction
 from signal_engine.pipeline import service, single_source
-from signal_engine.runtime import apply_trade_mode, log_effective_limits
+from signal_engine.engine.runtime import apply_trade_mode, log_effective_limits
 from signal_engine.common.timeutils import IST
-from signal_engine.tracker import TimeExitScheduler, TrackedPosition
+from signal_engine.engine.tracker import TimeExitScheduler, TrackedPosition
 
 # ---------------------------------------------------------------------------
 # CLI flag handling
@@ -45,7 +45,7 @@ def run_health_check_cli(argv) -> bool:
     if not ("--smoke-test" in argv or "--dry-run" in argv):
         return False
 
-    from signal_engine.smoke_test import run_dry_run, run_smoke_test
+    from signal_engine.engine.smoke_test import run_dry_run, run_smoke_test
 
     is_dry = "--dry-run" in argv
 
@@ -127,7 +127,7 @@ def log_config_problems() -> list:
     Also names every registered strategy that has no engine channel, so "measured, not
     traded" reads as a decision in the log rather than an absence from it.
     """
-    from signal_engine import strategies
+    from signal_engine.engine import strategies
     from signal_engine.common.config import validate_channels
 
     problems = validate_channels(settings.telegram_channels)
@@ -159,7 +159,7 @@ def log_config_problems() -> list:
 
 def log_startup_banner() -> None:
     """Log the effective configuration the engine is about to run with."""
-    from signal_engine import orphan_config
+    from signal_engine.engine import orphan_config
 
     orphan_config.get()  # fail fast: a missing or invalid orphan_watch section stops start-up
     logger.info("Signal Engine starting")
@@ -188,7 +188,7 @@ async def run_startup_health_checks():
     Returns the SmokeTestReport if the engine may start, or None if startup must
     abort (the failure has already been logged).
     """
-    from signal_engine.smoke_test import _CRITICAL_CHECKS, _WARNING_CHECKS, run_startup_checks
+    from signal_engine.engine.smoke_test import _CRITICAL_CHECKS, _WARNING_CHECKS, run_startup_checks
 
     startup_report = await run_startup_checks()
     startup_report.print()
@@ -306,14 +306,14 @@ async def reconcile_open_positions(risk_engine, tracker) -> None:
     at the broker (realized loss -363.80) while trades.db and the daily-loss counter both still
     thought it was open.
     """
-    from signal_engine import db
+    from signal_engine.engine import db
 
     locally_open = db.fetch_all_open_positions()
     nothing_known = risk_engine.total_open_positions() <= 0 and not locally_open
     # Unresolved entry holds come back first (any date), whatever the broker answers below.
     _restore_entry_holds(risk_engine)
 
-    from signal_engine.api_client import fetch_positionbook
+    from signal_engine.engine.api_client import fetch_positionbook
 
     # The positionbook is read even when the risk counters and trades.db show nothing open: a
     # broker position of ours that neither knows about (empty trades.db, CNC or raw product)
@@ -616,8 +616,8 @@ async def _book_legs_hidden_by_another_strategy(
     only on its own completed closing order (same strategy tag, opposite side, full size);
     without one it is alerted, never guessed.
     """
-    from signal_engine import db
-    from signal_engine.api_client import fetch_order_fill_price, fetch_orderbook
+    from signal_engine.engine import db
+    from signal_engine.engine.api_client import fetch_order_fill_price, fetch_orderbook
 
     hidden = [
         leg for leg in locally_open
@@ -702,7 +702,7 @@ async def _recover_sl_order_ids(open_broker_positions) -> dict:
     """
     if not open_broker_positions:
         return {}
-    from signal_engine.api_client import fetch_orderbook
+    from signal_engine.engine.api_client import fetch_orderbook
 
     orderbook = await fetch_orderbook()
     if orderbook is None:
@@ -866,7 +866,7 @@ def _prior_legs_kwargs(symbol: str, strategy: str, found: dict) -> dict:
     leg left, and the entry criteria context. Only values the trades.db rows actually carry are
     set; everything else keeps the restored defaults.
     """
-    from signal_engine import db
+    from signal_engine.engine import db
 
     state = db.fetch_open_position_state(symbol, strategy)
     out: dict = {"realized_pnl": state["pnl"]}
@@ -932,7 +932,7 @@ def _restore_tracker_positions(
 
     Returns the number of positions restored.
     """
-    from signal_engine import db
+    from signal_engine.engine import db
 
     sl_orders = sl_orders or {}
     restored = 0
@@ -1250,8 +1250,8 @@ def _restore_entry_holds(risk_engine) -> list:
     from datetime import datetime as _dt
     from types import SimpleNamespace
 
-    from signal_engine import db
-    from signal_engine.models import Direction
+    from signal_engine.engine import db
+    from signal_engine.engine.models import Direction
 
     restored = []
     for hold in db.fetch_unresolved_timeout_holds():
@@ -1276,7 +1276,7 @@ def _restore_entry_holds(risk_engine) -> list:
         token = order_reconcile.watch_token(strategy, symbol)
         risk_engine.reserve_entry(token, strategy, symbol, since=since.date())
         try:
-            from signal_engine import main as _main
+            from signal_engine.engine import main as _main
 
             direction = Direction(hold.get("direction") or ("LONG" if pending.action == "BUY" else "SHORT"))
             _main._claim_direction_slot(
@@ -1488,7 +1488,7 @@ def _resolve_ambiguous_legs(
 
     Returns [] for genuine ambiguity; the caller leaves the position untracked and flags it.
     """
-    from signal_engine import db
+    from signal_engine.engine import db
 
     open_keys = {
         (str(p.get("strategy", "")).upper(), str(p.get("symbol", "")).upper())
@@ -1561,7 +1561,7 @@ async def runner_config_ok() -> bool:
     runner disabled means nothing generates signals while Pine alerts are dropped. Runs whether
     or not the runner is enabled, so a bad config is caught before any signal is accepted.
     """
-    from signal_engine.strategies import REGISTRY
+    from signal_engine.engine.strategies import REGISTRY
 
     try:
         single_source.check_consistency(settings.runner, REGISTRY.keys())
@@ -1809,7 +1809,7 @@ async def _close_resources(risk_engine, runner_service=None) -> None:
     ownership obvious; each is best-effort because a failure here must not mask whatever
     actually stopped the engine.
     """
-    from signal_engine import api_client, db
+    from signal_engine.engine import api_client, db
 
     try:
         await api_client.close_client()

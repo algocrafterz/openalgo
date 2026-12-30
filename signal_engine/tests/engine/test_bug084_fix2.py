@@ -6,11 +6,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import executor
-from signal_engine.strategies import ORB
+from signal_engine.engine import executor
+from signal_engine.engine.strategies import ORB
 from signal_engine.tests.log_capture import capturing
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
-from signal_engine.tracker import BookEntry, PositionTracker
+from signal_engine.engine.tracker import BookEntry, PositionTracker
 
 
 def _setup():
@@ -32,9 +32,9 @@ def _setup():
 
 async def _check(a, tr, book, orderbook):
     with (
-        patch("signal_engine.tracker.fetch_order_fill_price", AsyncMock(return_value=2480.0)),
-        patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=orderbook)),
-        patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=-1000.0)),
+        patch("signal_engine.engine.tracker.fetch_order_fill_price", AsyncMock(return_value=2480.0)),
+        patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=orderbook)),
+        patch("signal_engine.engine.tracker.fetch_realised_pnl", AsyncMock(return_value=-1000.0)),
         patch.object(tr, "_record_closed_trade", AsyncMock()) as rec,
         patch.object(tr._risk_engine, "record_close") as risk_close,
         capturing() as logs,
@@ -78,8 +78,8 @@ async def test_unreadable_critical_is_rate_limited():
     with capturing() as logs:
         for _ in range(3):
             with (
-                patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=None)),
-                patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=0.0)),
+                patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=None)),
+                patch("signal_engine.engine.tracker.fetch_realised_pnl", AsyncMock(return_value=0.0)),
             ):
                 assert await tr._book_broker_close(tr._key("RELIANCE", ORB), a, timedelta(minutes=5), MagicMock(), None) is False
     assert logs.count("NOT releasing as an orphan", "CRITICAL") == 1
@@ -93,11 +93,11 @@ async def test_exact_zero_releases_an_orphan_and_books_no_pnl():
     # Round 3: a stop fill would now contradict the zero (see test_bug084_fix3), so no stop fill here.
     with (
         # Round 5: the genuine zero needs the stop positively reported cancelled (not just unreadable).
-        patch("signal_engine.tracker.fetch_order_status", AsyncMock(return_value="cancelled")),
-        patch("signal_engine.tracker.fetch_order_fill_price", AsyncMock(return_value=None)),
-        patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=ob)),
-        patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=-1000.0)),
-        patch("signal_engine.tracker.cancel_order", AsyncMock()),
+        patch("signal_engine.engine.tracker.fetch_order_status", AsyncMock(return_value="cancelled")),
+        patch("signal_engine.engine.tracker.fetch_order_fill_price", AsyncMock(return_value=None)),
+        patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=ob)),
+        patch("signal_engine.engine.tracker.fetch_realised_pnl", AsyncMock(return_value=-1000.0)),
+        patch("signal_engine.engine.tracker.cancel_order", AsyncMock()),
         patch.object(tr, "_record_closed_trade", AsyncMock()) as rec,
         patch.object(tr._risk_engine, "record_close") as risk_close,
     ):

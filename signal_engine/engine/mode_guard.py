@@ -37,7 +37,7 @@ from loguru import logger
 #: While this file exists, new entries are refused (exits are not). Lets an operator restart the engine
 #: onto new code and verify it before it takes any signal; deleting the file resumes at once. The file
 #: lives under data/, which is not tracked by git.
-HOLD_FILE = Path(__file__).resolve().parent / "data" / "ENTRY_HOLD"
+HOLD_FILE = Path(__file__).resolve().parent.parent / "data" / "ENTRY_HOLD"
 
 #: How long a checked mode is trusted. Same value and same reasoning as the caches this
 #: replaces: long enough that a burst of signals doesn't hammer OpenAlgo once per message,
@@ -101,7 +101,7 @@ async def current_phase() -> str:
     the moment the API blipped; keeping the last real answer is both more accurate and more
     stable. With nothing known yet it does fall back to "analyze".
     """
-    from signal_engine import api_client
+    from signal_engine.engine import api_client
 
     now = time.monotonic()
     if now - _cache["checked_at"] <= _CACHE_TTL_SECONDS:

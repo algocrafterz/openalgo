@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import startup
+from signal_engine.engine import startup
 from signal_engine.common.config import RunnerSettings, RunnerStrategy
 from signal_engine.pipeline import service
 from signal_engine.pipeline.single_source import SingleSourceError

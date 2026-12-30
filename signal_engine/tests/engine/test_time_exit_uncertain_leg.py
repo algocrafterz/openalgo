@@ -15,12 +15,12 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine import db, order_reconcile
-from signal_engine.models import Direction
-from signal_engine.strategies import BREAKINGTRADE
+from signal_engine.engine import db, order_reconcile
+from signal_engine.engine.models import Direction
+from signal_engine.engine.strategies import BREAKINGTRADE
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
 from signal_engine.common.timeutils import IST
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.tracker import PositionTracker
 
 RI = "BREAKINGTRADE-RI"
 
@@ -66,8 +66,8 @@ def _book(status):
 async def _own_qty(tracker, *, net, book, strategy=RI):
     pos = tracker.find_position("CGPOWER", strategy)
     with (
-        patch("signal_engine.tracker.fetch_net_position", AsyncMock(return_value=net)),
-        patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=book)),
+        patch("signal_engine.engine.tracker.fetch_net_position", AsyncMock(return_value=net)),
+        patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=book)),
     ):
         return await tracker._own_close_qty(tracker._key("CGPOWER", strategy), pos)
 
@@ -178,13 +178,13 @@ class TestALegLeftOpenIsNotExitedAgainOnItsOwn:
             other.fill_price = other.entry_price
         fired = []
         tracker._evaluate_no_progress = lambda *a, **k: fired.append(1) or None
-        with patch("signal_engine.tracker._ladder_owns_exits", return_value=False):
+        with patch("signal_engine.engine.tracker._ladder_owns_exits", return_value=False):
             await tracker._check_no_progress({})
         # the unflagged sibling is evaluated, the flagged leg is not
         assert len(fired) == 1
 
     async def test_a_signal_exit_for_it_is_declined(self):
-        from signal_engine import main
+        from signal_engine.engine import main
 
         tracker, pos = await self._left_open()
         signal = types.SimpleNamespace(symbol="CGPOWER", strategy=BREAKINGTRADE, tp_level="TP1")

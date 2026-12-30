@@ -11,10 +11,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from loguru import logger
 
-from signal_engine import startup
+from signal_engine.engine import startup
 from signal_engine.tests.engine.test_product_restore import A, B, SYM, _entry, _only, _row
 from signal_engine.tests.tracker_fixtures import _make_engine
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.tracker import PositionTracker
 
 RAW = "SBIN-EQ"
 
@@ -64,17 +64,17 @@ async def _run(
     )
     try:
         with (
-            patch("signal_engine.db.fetch_all_open_positions", return_value=list(locally)),
-            patch("signal_engine.db.save_reconciled_exit", exits),
-            patch("signal_engine.api_client.fetch_positionbook", fetch),
-            patch("signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=[])),
-            patch("signal_engine.api_client.cancel_order", _forbidden("cancel_order")),
-            patch("signal_engine.api_client.cancel_all_orders", _forbidden("cancel_all_orders")),
-            patch("signal_engine.api_client.close_all_positions", _forbidden("close_all_positions")),
-            patch("signal_engine.api_client._post_json", _forbidden("_post_json")),
-            patch("signal_engine.api_client._post_tolerant", _forbidden("_post_tolerant")),
-            patch("signal_engine.executor.send_order", _forbidden("send_order")),
-            patch("signal_engine.executor.place_sl_order", _forbidden("place_sl_order")),
+            patch("signal_engine.engine.db.fetch_all_open_positions", return_value=list(locally)),
+            patch("signal_engine.engine.db.save_reconciled_exit", exits),
+            patch("signal_engine.engine.api_client.fetch_positionbook", fetch),
+            patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(return_value=[])),
+            patch("signal_engine.engine.api_client.cancel_order", _forbidden("cancel_order")),
+            patch("signal_engine.engine.api_client.cancel_all_orders", _forbidden("cancel_all_orders")),
+            patch("signal_engine.engine.api_client.close_all_positions", _forbidden("close_all_positions")),
+            patch("signal_engine.engine.api_client._post_json", _forbidden("_post_json")),
+            patch("signal_engine.engine.api_client._post_tolerant", _forbidden("_post_tolerant")),
+            patch("signal_engine.engine.executor.send_order", _forbidden("send_order")),
+            patch("signal_engine.engine.executor.place_sl_order", _forbidden("place_sl_order")),
             patch.object(startup, "fetch_last_entry_trade", side_effect=_fetch_entry),
             patch.object(
                 startup, "settings",

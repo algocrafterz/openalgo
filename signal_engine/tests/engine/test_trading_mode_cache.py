@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from signal_engine import api_client
+from signal_engine.engine import api_client
 
 pytestmark = pytest.mark.asyncio
 

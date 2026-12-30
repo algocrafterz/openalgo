@@ -10,14 +10,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from loguru import logger
 
-from signal_engine import executor
-from signal_engine.executor import (
+from signal_engine.engine import executor
+from signal_engine.engine.executor import (
     ALLOWED_ORDER_EXCHANGE,
     route_refusal,
     send_order,
     validate_order_scope_config,
 )
-from signal_engine.models import Action, Order, OrderStatus
+from signal_engine.engine.models import Action, Order, OrderStatus
 
 
 def _order(exchange="NSE", product="MIS", symbol="SBIN") -> Order:
@@ -201,7 +201,7 @@ class TestSender:
         ("cancel_all_orders", ("BREAKOUT-PY",), "cancelallorder"),
     ])
     async def test_cancels_take_no_exchange_or_product_and_are_never_refused(self, fn, args, endpoint):
-        from signal_engine import api_client
+        from signal_engine.engine import api_client
 
         resp = MagicMock(status_code=200)
         resp.headers = {"content-type": "application/json"}
@@ -219,7 +219,7 @@ class TestRetryWrapper:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("exchange,product", [("BSE", "MIS"), ("NSE", "NRML"), ("BSE", "CNC")])
     async def test_refused_exit_returns_rejected_without_http_or_reconcile(self, exchange, product):
-        from signal_engine import main
+        from signal_engine.engine import main
 
         client_cls = MagicMock(side_effect=AssertionError("an HTTP client was constructed"))
         reconcile = AsyncMock()
@@ -270,7 +270,7 @@ class TestStartupConfigCheck:
         assert "MIS" in str(exc.value) and "CNC" in str(exc.value)
 
     def test_main_aborts_startup_on_bad_config(self):
-        from signal_engine import main
+        from signal_engine.engine import main
 
         bad = MagicMock(exchange="NSE", product="NRML", strategy_profiles={})
         with patch.object(main, "settings", bad), pytest.raises(SystemExit) as exc:
@@ -278,7 +278,7 @@ class TestStartupConfigCheck:
         assert "broker.product='NRML'" in str(exc.value)
 
     def test_main_aborts_startup_on_bse(self):
-        from signal_engine import main
+        from signal_engine.engine import main
 
         bad = MagicMock(exchange="BSE", product="MIS", strategy_profiles={})
         with patch.object(main, "settings", bad), pytest.raises(SystemExit) as exc:
@@ -286,7 +286,7 @@ class TestStartupConfigCheck:
         assert "broker.exchange='BSE'" in str(exc.value)
 
     def test_main_check_passes_on_cnc_config(self):
-        from signal_engine import main
+        from signal_engine.engine import main
 
         good = MagicMock(exchange="NSE", product="CNC",
                          strategy_profiles={"A": {"tp_levels": {}, "product": "CNC"}})
@@ -294,7 +294,7 @@ class TestStartupConfigCheck:
             main._check_order_scope_config()
 
     def test_main_check_passes_on_valid_config(self):
-        from signal_engine import main
+        from signal_engine.engine import main
 
         good = MagicMock(exchange="NSE", product="MIS",
                          strategy_profiles={"A": {"tp_levels": {}, "product": "MIS"},
@@ -303,7 +303,7 @@ class TestStartupConfigCheck:
             main._check_order_scope_config()
 
     def test_main_calls_the_check_before_startup(self):
-        from signal_engine import main
+        from signal_engine.engine import main
 
         order = []
         with patch.object(main, "setup_logger", lambda: order.append("logger")), \

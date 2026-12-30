@@ -13,7 +13,7 @@ import pytest
 
 from signal_engine.analysis import eod_review
 from signal_engine.analysis.breakingtrade import store
-from signal_engine.smoke_test import CheckResult
+from signal_engine.engine.smoke_test import CheckResult
 
 # ---------------------------------------------------------------------------
 # EODReport

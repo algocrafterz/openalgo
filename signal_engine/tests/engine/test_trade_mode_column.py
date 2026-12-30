@@ -14,14 +14,14 @@ import sqlite3
 
 import pytest
 
-from signal_engine.db import (
+from signal_engine.engine.db import (
     DECLINED_ORDER_ID,
     UNKNOWN_TRADE_MODE,
     save,
     save_declined,
     set_trade_mode,
 )
-from signal_engine.models import Direction, Order, OrderStatus, Signal, TradeResult
+from signal_engine.engine.models import Direction, Order, OrderStatus, Signal, TradeResult
 
 
 @pytest.fixture(autouse=True)
@@ -55,7 +55,7 @@ def _rows(path):
 @pytest.fixture
 def db(tmp_path, monkeypatch):
     path = tmp_path / "trades.db"
-    monkeypatch.setattr("signal_engine.db._DB_PATH", str(path))
+    monkeypatch.setattr("signal_engine.engine.db._DB_PATH", str(path))
     return path
 
 

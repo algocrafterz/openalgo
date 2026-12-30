@@ -5,8 +5,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine.strategies import ORB, RSI_TP_MR
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.strategies import ORB, RSI_TP_MR
+from signal_engine.engine.tracker import PositionTracker
 
 _IST = timezone(timedelta(hours=5, minutes=30))
 _AGED = datetime.now(_IST) - timedelta(minutes=5)  # past Guard 1 (30s min age)
@@ -112,7 +112,7 @@ class TestTPMonitoringRemoved:
         tracker.register(pos)
 
         book = [{"symbol": "RELIANCE", "quantity": 50, "ltp": 2600.0}]
-        with patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=book):
+        with patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=book):
             await tracker.check_positions()
 
         assert tracker.tracked_count == 1

@@ -16,10 +16,10 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine.models import Direction
-from signal_engine.strategies import ORB
+from signal_engine.engine.models import Direction
+from signal_engine.engine.strategies import ORB
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
-from signal_engine.tracker import PositionTracker, _poll_close_exit_types
+from signal_engine.engine.tracker import PositionTracker, _poll_close_exit_types
 
 _IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -36,10 +36,10 @@ async def _close(pos, statuses, *, pnl_delta, square_off_order=""):
         return statuses.get(order_id, "")
 
     with (
-        patch("signal_engine.tracker.fetch_order_status", new=AsyncMock(side_effect=status)),
-        patch("signal_engine.tracker.cancel_order", new=AsyncMock(return_value=True)),
+        patch("signal_engine.engine.tracker.fetch_order_status", new=AsyncMock(side_effect=status)),
+        patch("signal_engine.engine.tracker.cancel_order", new=AsyncMock(return_value=True)),
         patch.object(tracker, "_cancel_untracked_stops", new=AsyncMock(return_value=None)),
-        patch("signal_engine.tracker.db.save_tracker_exit") as save,
+        patch("signal_engine.engine.tracker.db.save_tracker_exit") as save,
     ):
         await tracker._record_closed_trade(
             tracker._key(pos.symbol, pos.strategy), pos, timedelta(minutes=20), pnl_delta,

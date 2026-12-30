@@ -1,11 +1,11 @@
 """Pure helpers in main.py."""
 
 
-from signal_engine.main import compute_next_tp
-from signal_engine.models import (
+from signal_engine.engine.main import compute_next_tp
+from signal_engine.engine.models import (
     Direction,
 )
-from signal_engine.tracker import TrackedPosition
+from signal_engine.engine.tracker import TrackedPosition
 
 
 class TestComputeNextTp:

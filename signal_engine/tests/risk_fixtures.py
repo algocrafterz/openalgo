@@ -1,7 +1,7 @@
 """Shared factories for the risk test modules."""
 
 
-from signal_engine.risk import RiskEngine
+from signal_engine.engine.risk import RiskEngine
 
 
 def _engine(**overrides) -> RiskEngine:

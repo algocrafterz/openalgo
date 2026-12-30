@@ -9,7 +9,7 @@ TaskScheduler/Operational event log), the scripts themselves, their logs, and re
 
 | Job | Scheduler | When (IST) | What it runs | Evidence of last run |
 | --- | --- | --- | --- | --- |
-| `openAlgoAutoStart` | Windows task | 08:50 Mon-Fri, WakeToRun, StartWhenAvailable | `openalgoctl.ps1 dailystart` -> `openalgoctl.sh`: app.py, broker login (`openalgoscheduler startup`, which also runs the weekly watchlist screen), `signal_engine.main`, supervisor loop | Ran 2026-10-22 (late: PC woke 10:19) |
+| `openAlgoAutoStart` | Windows task | 08:50 Mon-Fri, WakeToRun, StartWhenAvailable | `openalgoctl.ps1 dailystart` -> `openalgoctl.sh`: app.py, broker login (`openalgoscheduler startup`, which also runs the weekly watchlist screen), `signal_engine.engine.main`, supervisor loop | Ran 2026-10-22 (late: PC woke 10:19) |
 | `openAlgoWatchdog` | Windows task | every 5 min 09:00-16:00 | `openalgoctl.ps1 start` (no-op if healthy) | Missed every run on 10-19, 10-20, 10-22 (event 153); ran 10-15, 10-16, 10-21 |
 | `openAlgoHeartbeatCheck` | Windows task | every 10 min 09:05-16:00 | `heartbeat_check.ps1`: desktop popup if `logs/heartbeat.txt` is older than 10 min (no Telegram dependency) | Same miss pattern as the watchdog |
 | `openAlgoSquareOff` | Windows task | 14:55, WakeToRun | `openalgoctl.ps1 squareoff` -> `openalgoscheduler squareoff` (failsafe MIS close) | Ran 2026-10-22 14:55, result 0 |

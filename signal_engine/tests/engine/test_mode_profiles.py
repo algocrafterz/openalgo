@@ -11,8 +11,8 @@ the engine picks the profile matching whatever OpenAlgo reports at startup.
 import pytest
 
 from signal_engine.common.config import _parse_mode_profiles, resolve_mode_profile
-from signal_engine.risk_store import RiskStore
-from signal_engine.runtime import apply_trade_mode, build_risk_engine
+from signal_engine.engine.risk_store import RiskStore
+from signal_engine.engine.runtime import apply_trade_mode, build_risk_engine
 
 
 class TestProfileResolution:
@@ -58,7 +58,7 @@ class TestApplyTradeMode:
     def test_switching_to_analyze_applies_the_analyze_limits(self, tmp_path, monkeypatch):
         engine, _ = self._engine(tmp_path)
         monkeypatch.setattr(
-            "signal_engine.runtime.settings",
+            "signal_engine.engine.runtime.settings",
             type("S", (), {"mode_profiles": {"analyze": {"max_open_positions": 6}}})(),
         )
         apply_trade_mode(engine, "analyze")
@@ -70,7 +70,7 @@ class TestApplyTradeMode:
         the live row — the exact mixing the store exists to prevent."""
         engine, _ = self._engine(tmp_path)
         monkeypatch.setattr(
-            "signal_engine.runtime.settings", type("S", (), {"mode_profiles": {}})()
+            "signal_engine.engine.runtime.settings", type("S", (), {"mode_profiles": {}})()
         )
         apply_trade_mode(engine, "analyze")
         assert engine._trade_mode == "analyze"
@@ -79,7 +79,7 @@ class TestApplyTradeMode:
         engine, _ = self._engine(tmp_path)
         before = engine.max_open_positions
         monkeypatch.setattr(
-            "signal_engine.runtime.settings",
+            "signal_engine.engine.runtime.settings",
             type("S", (), {"mode_profiles": {"live": {}}})(),
         )
         apply_trade_mode(engine, "live")

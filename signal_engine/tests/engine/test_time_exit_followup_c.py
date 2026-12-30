@@ -25,9 +25,9 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine import executor, order_reconcile
-from signal_engine import tracker as tracker_mod
-from signal_engine.models import Direction, OrderStatus, TradeResult
+from signal_engine.engine import executor, order_reconcile
+from signal_engine.engine import tracker as tracker_mod
+from signal_engine.engine.models import Direction, OrderStatus, TradeResult
 from signal_engine.tests.engine.test_time_exit_followup_a import _left_open_rig
 from signal_engine.tests.engine.test_time_exit_hard_deadline import (
     STRAT,
@@ -37,7 +37,7 @@ from signal_engine.tests.engine.test_time_exit_hard_deadline import (
     _row,
     _tracker,
 )
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.tracker import PositionTracker
 
 IST = tracker_mod.IST
 _REAL_SLEEP = asyncio.sleep
@@ -141,8 +141,8 @@ class TestF1_HeldLegAtTheDeadline:
             return TradeResult(status=OrderStatus.ERROR, message="rejected")  # INFY stays open
 
         with Harness(w, b, tracker), patch(
-            "signal_engine.main._send_exit_with_retries", AsyncMock(side_effect=sent)
-        ), patch("signal_engine.tracker.fetch_order_detail", _detail_for(b)), patch.object(
+            "signal_engine.engine.main._send_exit_with_retries", AsyncMock(side_effect=sent)
+        ), patch("signal_engine.engine.tracker.fetch_order_detail", _detail_for(b)), patch.object(
             PositionTracker, "_book_one_time_exit", spy
         ):
             await tracker.time_exit_all()
@@ -213,7 +213,7 @@ async def _run_real_pass(w, b, tracker):
     tracker.find_position("PFC", STRAT).sl_order_id = None
     tracker.find_position("INFY", STRAT).sl_order_id = "SL2"
     with Harness(w, b, tracker) as h, patch(
-        "signal_engine.tracker.fetch_order_detail", _detail_for(b)
+        "signal_engine.engine.tracker.fetch_order_detail", _detail_for(b)
     ), patch.object(PositionTracker, "_book_time_exit_trades", AsyncMock()):
         await tracker.time_exit_all()
     return h
@@ -288,9 +288,9 @@ class _Book:
 
 
 async def _place(send, book, strategy=STRAT):
-    with patch("signal_engine.executor.send_order", send), patch(
-        "signal_engine.api_client.fetch_orderbook", book
-    ), patch("signal_engine.api_client.cancel_order", AsyncMock(return_value=True)), patch.object(
+    with patch("signal_engine.engine.executor.send_order", send), patch(
+        "signal_engine.engine.api_client.fetch_orderbook", book
+    ), patch("signal_engine.engine.api_client.cancel_order", AsyncMock(return_value=True)), patch.object(
         executor.asyncio, "sleep", AsyncMock()
     ):
         return await executor.place_sl_order(
@@ -304,8 +304,8 @@ def _send_ok():
 
 
 async def _resolve(book):
-    with patch("signal_engine.api_client.fetch_orderbook", book), patch(
-        "signal_engine.api_client.cancel_order", AsyncMock(return_value=True)
+    with patch("signal_engine.engine.api_client.fetch_orderbook", book), patch(
+        "signal_engine.engine.api_client.cancel_order", AsyncMock(return_value=True)
     ), patch.object(executor.asyncio, "sleep", AsyncMock()):
         return await executor.resolve_pending_duplicate_stops(force=True)
 
@@ -373,11 +373,11 @@ class TestF3_ScanBeforeClear:
         w.now = w.at(15, 0, 5)
         from signal_engine.common.config import settings
 
-        with patch("signal_engine.executor.send_order", send), patch(
-            "signal_engine.api_client.fetch_orderbook", book
-        ), patch("signal_engine.api_client.cancel_order", AsyncMock(return_value=True)), patch.object(
+        with patch("signal_engine.engine.executor.send_order", send), patch(
+            "signal_engine.engine.api_client.fetch_orderbook", book
+        ), patch("signal_engine.engine.api_client.cancel_order", AsyncMock(return_value=True)), patch.object(
             executor.asyncio, "sleep", AsyncMock()
-        ), patch("signal_engine.tracker.place_sl_order", executor.place_sl_order), patch.object(
+        ), patch("signal_engine.engine.tracker.place_sl_order", executor.place_sl_order), patch.object(
             tracker_mod, "_now_ist", w.wall, create=True
         ), patch.object(tracker_mod, "_monotonic", w.mono):
             for _ in range(2):

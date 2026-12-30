@@ -5,9 +5,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from signal_engine import db, main
+from signal_engine.engine import db, main
 from signal_engine.common.config import RunnerStrategy
-from signal_engine.models import Direction, Signal
+from signal_engine.engine.models import Direction, Signal
 from signal_engine.pipeline import single_source as ss
 
 PY_ENTRY = RunnerStrategy("python", "tp1_only", "ladder", True, 2, "live", "BREAKOUT")

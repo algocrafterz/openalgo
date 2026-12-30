@@ -31,9 +31,9 @@ def test_verdict_is_the_worst_check(tmp_path):
 
 
 def test_signature_masks_numbers_and_the_symbol():
-    a = logs.signature("signal_engine.executor", "Timeout sending order for KAYNES", "KAYNES")
-    b = logs.signature("signal_engine.executor", "Timeout sending order for JSWENERGY", "JSWENERGY")
-    assert a == b == "signal_engine.executor: Timeout sending order for <SYM>"
+    a = logs.signature("signal_engine.engine.executor", "Timeout sending order for KAYNES", "KAYNES")
+    b = logs.signature("signal_engine.engine.executor", "Timeout sending order for JSWENERGY", "JSWENERGY")
+    assert a == b == "signal_engine.engine.executor: Timeout sending order for <SYM>"
     assert logs.signature("x", "order 26103036923667 at 502.65") == "x: order # at #"
 
 

@@ -5,11 +5,11 @@ import datetime as dt
 import pandas as pd
 import pytest
 
-from signal_engine.models import Direction
+from signal_engine.engine.models import Direction
 from signal_engine.pipeline.exit_driver import ExitDriver, plan_for
 from signal_engine.strategy_core.exits import ExitPlan
 from signal_engine.common.timeutils import IST
-from signal_engine.tracker import TrackedPosition
+from signal_engine.engine.tracker import TrackedPosition
 
 DAY = dt.date(2026, 9, 30)
 

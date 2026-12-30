@@ -4,8 +4,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine.main import handle_message
-from signal_engine.models import (
+from signal_engine.engine.main import handle_message
+from signal_engine.engine.models import (
     Direction,
     OrderStatus,
     TradeResult,
@@ -26,7 +26,7 @@ pytestmark = pytest.mark.usefixtures("instant_backoff")
 class TestPipelineFlow:
     @pytest.mark.asyncio
     async def test_unparseable_message_skipped(self):
-        with patch("signal_engine.main.parse", return_value=None):
+        with patch("signal_engine.engine.main.parse", return_value=None):
             await handle_message("garbage text")
 
     @pytest.mark.asyncio
@@ -35,9 +35,9 @@ class TestPipelineFlow:
             status=ValidationStatus.INVALID, reason="bad"
         )
         with (
-            patch("signal_engine.main.parse", return_value=_mock_signal()),
-            patch("signal_engine.main.validate", return_value=invalid_result),
-            patch("signal_engine.main.send_order") as mock_send,
+            patch("signal_engine.engine.main.parse", return_value=_mock_signal()),
+            patch("signal_engine.engine.main.validate", return_value=invalid_result),
+            patch("signal_engine.engine.main.send_order") as mock_send,
         ):
             await handle_message(_valid_message())
             mock_send.assert_not_called()
@@ -48,9 +48,9 @@ class TestPipelineFlow:
             status=ValidationStatus.IGNORED, reason="dup"
         )
         with (
-            patch("signal_engine.main.parse", return_value=_mock_signal()),
-            patch("signal_engine.main.validate", return_value=ignored_result),
-            patch("signal_engine.main.send_order") as mock_send,
+            patch("signal_engine.engine.main.parse", return_value=_mock_signal()),
+            patch("signal_engine.engine.main.validate", return_value=ignored_result),
+            patch("signal_engine.engine.main.send_order") as mock_send,
         ):
             await handle_message(_valid_message())
             mock_send.assert_not_called()
@@ -59,10 +59,10 @@ class TestPipelineFlow:
     async def test_risk_limit_skipped(self):
         valid_result = ValidationResult(status=ValidationStatus.VALID)
         with (
-            patch("signal_engine.main.parse", return_value=_mock_signal()),
-            patch("signal_engine.main.validate", return_value=valid_result),
-            patch("signal_engine.main.risk_engine") as mock_risk,
-            patch("signal_engine.main.send_order") as mock_send,
+            patch("signal_engine.engine.main.parse", return_value=_mock_signal()),
+            patch("signal_engine.engine.main.validate", return_value=valid_result),
+            patch("signal_engine.engine.main.risk_engine") as mock_risk,
+            patch("signal_engine.engine.main.send_order") as mock_send,
         ):
             mock_risk.check_exposure.return_value = False
             await handle_message(_valid_message())
@@ -80,17 +80,17 @@ class TestPipelineFlow:
         tp_r = TradeResult(order_id="TP001", status=OrderStatus.SUCCESS, message="ok")
 
         with (
-            patch("signal_engine.main.parse", return_value=mock_signal),
-            patch("signal_engine.main.validate", return_value=valid_result),
-            patch("signal_engine.main.risk_engine") as mock_risk,
-            patch("signal_engine.main.fetch_available_capital", new_callable=AsyncMock, return_value=200_000.0),
-            patch("signal_engine.main.fetch_funds_available", new_callable=AsyncMock, return_value=1_000_000.0),
-            patch("signal_engine.main.adjust_qty_for_margin", new_callable=AsyncMock, return_value=50),
-            patch("signal_engine.main.build_order", return_value=mock_order),
-            patch("signal_engine.main.send_order", new_callable=AsyncMock, return_value=mock_trade_result),
-            patch("signal_engine.main.send_bracket_legs", new_callable=AsyncMock, return_value=(sl_r, tp_r)),
-            patch("signal_engine.main.save") as mock_save,
-            patch("signal_engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
+            patch("signal_engine.engine.main.parse", return_value=mock_signal),
+            patch("signal_engine.engine.main.validate", return_value=valid_result),
+            patch("signal_engine.engine.main.risk_engine") as mock_risk,
+            patch("signal_engine.engine.main.fetch_available_capital", new_callable=AsyncMock, return_value=200_000.0),
+            patch("signal_engine.engine.main.fetch_funds_available", new_callable=AsyncMock, return_value=1_000_000.0),
+            patch("signal_engine.engine.main.adjust_qty_for_margin", new_callable=AsyncMock, return_value=50),
+            patch("signal_engine.engine.main.build_order", return_value=mock_order),
+            patch("signal_engine.engine.main.send_order", new_callable=AsyncMock, return_value=mock_trade_result),
+            patch("signal_engine.engine.main.send_bracket_legs", new_callable=AsyncMock, return_value=(sl_r, tp_r)),
+            patch("signal_engine.engine.main.save") as mock_save,
+            patch("signal_engine.engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
         ):
             mock_risk.check_exposure.return_value = True
             mock_risk.max_open_positions = 3
@@ -116,16 +116,16 @@ class TestPipelineFlow:
         )
 
         with (
-            patch("signal_engine.main.parse", return_value=mock_signal),
-            patch("signal_engine.main.validate", return_value=valid_result),
-            patch("signal_engine.main.risk_engine") as mock_risk,
-            patch("signal_engine.main.fetch_available_capital", new_callable=AsyncMock, return_value=50_000.0),
-            patch("signal_engine.main.fetch_funds_available", new_callable=AsyncMock, return_value=1_000_000.0),
-            patch("signal_engine.main.adjust_qty_for_margin", new_callable=AsyncMock, return_value=10),
-            patch("signal_engine.main.build_order", return_value=mock_order),
-            patch("signal_engine.main.send_order", new_callable=AsyncMock, return_value=failed_result),
-            patch("signal_engine.main.save") as mock_save,
-            patch("signal_engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
+            patch("signal_engine.engine.main.parse", return_value=mock_signal),
+            patch("signal_engine.engine.main.validate", return_value=valid_result),
+            patch("signal_engine.engine.main.risk_engine") as mock_risk,
+            patch("signal_engine.engine.main.fetch_available_capital", new_callable=AsyncMock, return_value=50_000.0),
+            patch("signal_engine.engine.main.fetch_funds_available", new_callable=AsyncMock, return_value=1_000_000.0),
+            patch("signal_engine.engine.main.adjust_qty_for_margin", new_callable=AsyncMock, return_value=10),
+            patch("signal_engine.engine.main.build_order", return_value=mock_order),
+            patch("signal_engine.engine.main.send_order", new_callable=AsyncMock, return_value=failed_result),
+            patch("signal_engine.engine.main.save") as mock_save,
+            patch("signal_engine.engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
         ):
             mock_risk.check_exposure.return_value = True
             mock_risk.get_sizing_capital.return_value = 50_000.0
@@ -141,12 +141,12 @@ class TestPipelineFlow:
         valid_result = ValidationResult(status=ValidationStatus.VALID)
 
         with (
-            patch("signal_engine.main.parse", return_value=_mock_signal()),
-            patch("signal_engine.main.validate", return_value=valid_result),
-            patch("signal_engine.main.risk_engine") as mock_risk,
-            patch("signal_engine.main.fetch_available_capital", new_callable=AsyncMock, return_value=0.0),
-            patch("signal_engine.main.fetch_funds_available", new_callable=AsyncMock, return_value=1_000_000.0),
-            patch("signal_engine.main.send_order") as mock_send,
+            patch("signal_engine.engine.main.parse", return_value=_mock_signal()),
+            patch("signal_engine.engine.main.validate", return_value=valid_result),
+            patch("signal_engine.engine.main.risk_engine") as mock_risk,
+            patch("signal_engine.engine.main.fetch_available_capital", new_callable=AsyncMock, return_value=0.0),
+            patch("signal_engine.engine.main.fetch_funds_available", new_callable=AsyncMock, return_value=1_000_000.0),
+            patch("signal_engine.engine.main.send_order") as mock_send,
         ):
             mock_risk.check_exposure.return_value = True
             await handle_message(_valid_message())
@@ -160,13 +160,13 @@ class TestPipelineFlow:
         valid_result = ValidationResult(status=ValidationStatus.VALID)
 
         with (
-            patch("signal_engine.main.parse", return_value=_mock_signal()),
-            patch("signal_engine.main.validate", return_value=valid_result),
-            patch("signal_engine.main.risk_engine") as mock_risk,
-            patch("signal_engine.main.fetch_available_capital", new_callable=AsyncMock, return_value=800.0),
-            patch("signal_engine.main.fetch_funds_available", new_callable=AsyncMock, return_value=1_000_000.0),
-            patch("signal_engine.main.send_order") as mock_send,
-            patch("signal_engine.main.settings") as mock_settings
+            patch("signal_engine.engine.main.parse", return_value=_mock_signal()),
+            patch("signal_engine.engine.main.validate", return_value=valid_result),
+            patch("signal_engine.engine.main.risk_engine") as mock_risk,
+            patch("signal_engine.engine.main.fetch_available_capital", new_callable=AsyncMock, return_value=800.0),
+            patch("signal_engine.engine.main.fetch_funds_available", new_callable=AsyncMock, return_value=1_000_000.0),
+            patch("signal_engine.engine.main.send_order") as mock_send,
+            patch("signal_engine.engine.main.settings") as mock_settings
         ):
             # the entry policy reads the runner strategy table; none listed = no policy here
             # (the policy has its own tests in test_entry_trade_policy.py)
@@ -189,18 +189,18 @@ class TestPipelineFlow:
         entry_result = TradeResult(order_id="E001", status=OrderStatus.SUCCESS, message="ok")
 
         with (
-            patch("signal_engine.main.parse", return_value=_mock_signal()),
-            patch("signal_engine.main.validate", return_value=valid_result),
-            patch("signal_engine.main.risk_engine") as mock_risk,
-            patch("signal_engine.main.fetch_available_capital", new_callable=AsyncMock, return_value=5000.0),
-            patch("signal_engine.main.fetch_funds_available", new_callable=AsyncMock, return_value=1_000_000.0),
-            patch("signal_engine.main.adjust_qty_for_margin", new_callable=AsyncMock, return_value=10),
-            patch("signal_engine.main.build_order", return_value=mock_order),
-            patch("signal_engine.main.send_order", new_callable=AsyncMock, return_value=entry_result) as mock_send,
-            patch("signal_engine.main.send_bracket_legs", new_callable=AsyncMock, return_value=(None, None)),
-            patch("signal_engine.main.save"),
-            patch("signal_engine.main.tracker", new_callable=tracker_mock),
-            patch("signal_engine.main.settings") as mock_settings
+            patch("signal_engine.engine.main.parse", return_value=_mock_signal()),
+            patch("signal_engine.engine.main.validate", return_value=valid_result),
+            patch("signal_engine.engine.main.risk_engine") as mock_risk,
+            patch("signal_engine.engine.main.fetch_available_capital", new_callable=AsyncMock, return_value=5000.0),
+            patch("signal_engine.engine.main.fetch_funds_available", new_callable=AsyncMock, return_value=1_000_000.0),
+            patch("signal_engine.engine.main.adjust_qty_for_margin", new_callable=AsyncMock, return_value=10),
+            patch("signal_engine.engine.main.build_order", return_value=mock_order),
+            patch("signal_engine.engine.main.send_order", new_callable=AsyncMock, return_value=entry_result) as mock_send,
+            patch("signal_engine.engine.main.send_bracket_legs", new_callable=AsyncMock, return_value=(None, None)),
+            patch("signal_engine.engine.main.save"),
+            patch("signal_engine.engine.main.tracker", new_callable=tracker_mock),
+            patch("signal_engine.engine.main.settings") as mock_settings
         ):
             # the entry policy reads the runner strategy table; none listed = no policy here
             # (the policy has its own tests in test_entry_trade_policy.py)
@@ -233,10 +233,10 @@ class TestConcentrationRisk:
         valid_result = ValidationResult(status=ValidationStatus.VALID)
 
         with (
-            patch("signal_engine.main.parse", return_value=_mock_signal()),
-            patch("signal_engine.main.validate", return_value=valid_result),
-            patch("signal_engine.main.risk_engine") as mock_risk,
-            patch("signal_engine.main.send_order") as mock_send,
+            patch("signal_engine.engine.main.parse", return_value=_mock_signal()),
+            patch("signal_engine.engine.main.validate", return_value=valid_result),
+            patch("signal_engine.engine.main.risk_engine") as mock_risk,
+            patch("signal_engine.engine.main.send_order") as mock_send,
         ):
             mock_risk.check_exposure.return_value = True
             mock_risk.can_trade_symbol.return_value = False
@@ -249,10 +249,10 @@ class TestConcentrationRisk:
         valid_result = ValidationResult(status=ValidationStatus.VALID)
 
         with (
-            patch("signal_engine.main.parse", return_value=_mock_signal()),
-            patch("signal_engine.main.validate", return_value=valid_result),
-            patch("signal_engine.main.risk_engine") as mock_risk,
-            patch("signal_engine.main.send_order") as mock_send,
+            patch("signal_engine.engine.main.parse", return_value=_mock_signal()),
+            patch("signal_engine.engine.main.validate", return_value=valid_result),
+            patch("signal_engine.engine.main.risk_engine") as mock_risk,
+            patch("signal_engine.engine.main.send_order") as mock_send,
         ):
             mock_risk.check_exposure.return_value = True
             mock_risk.can_trade_symbol.return_value = True
@@ -275,18 +275,18 @@ class TestCncBracketSkip:
         entry_result = TradeResult(order_id="E001", status=OrderStatus.SUCCESS, message="ok")
 
         with (
-            patch("signal_engine.main.parse", return_value=mock_signal),
-            patch("signal_engine.main.validate", return_value=valid_result),
-            patch("signal_engine.main.risk_engine") as mock_risk,
-            patch("signal_engine.main.fetch_available_capital", new_callable=AsyncMock, return_value=200_000.0),
-            patch("signal_engine.main.fetch_funds_available", new_callable=AsyncMock, return_value=1_000_000.0),
-            patch("signal_engine.main.adjust_qty_for_margin", new_callable=AsyncMock, return_value=50),
-            patch("signal_engine.main.build_order", return_value=mock_order),
-            patch("signal_engine.main.send_order", new_callable=AsyncMock, return_value=entry_result),
-            patch("signal_engine.main.send_bracket_legs", new_callable=AsyncMock) as mock_bracket,
-            patch("signal_engine.main.save"),
-            patch("signal_engine.main.tracker", new_callable=tracker_mock),
-            patch("signal_engine.main.settings") as mock_settings,
+            patch("signal_engine.engine.main.parse", return_value=mock_signal),
+            patch("signal_engine.engine.main.validate", return_value=valid_result),
+            patch("signal_engine.engine.main.risk_engine") as mock_risk,
+            patch("signal_engine.engine.main.fetch_available_capital", new_callable=AsyncMock, return_value=200_000.0),
+            patch("signal_engine.engine.main.fetch_funds_available", new_callable=AsyncMock, return_value=1_000_000.0),
+            patch("signal_engine.engine.main.adjust_qty_for_margin", new_callable=AsyncMock, return_value=50),
+            patch("signal_engine.engine.main.build_order", return_value=mock_order),
+            patch("signal_engine.engine.main.send_order", new_callable=AsyncMock, return_value=entry_result),
+            patch("signal_engine.engine.main.send_bracket_legs", new_callable=AsyncMock) as mock_bracket,
+            patch("signal_engine.engine.main.save"),
+            patch("signal_engine.engine.main.tracker", new_callable=tracker_mock),
+            patch("signal_engine.engine.main.settings") as mock_settings,
         ):
             # the entry policy reads the runner strategy table; none listed = no policy here
             # (the policy has its own tests in test_entry_trade_policy.py)
@@ -324,18 +324,18 @@ class TestCncBracketSkip:
         sl_result = TradeResult(order_id="SL001", status=OrderStatus.SUCCESS, message="ok")
 
         with (
-            patch("signal_engine.main.parse", return_value=mock_signal),
-            patch("signal_engine.main.validate", return_value=valid_result),
-            patch("signal_engine.main.risk_engine") as mock_risk,
-            patch("signal_engine.main.fetch_available_capital", new_callable=AsyncMock, return_value=200_000.0),
-            patch("signal_engine.main.fetch_funds_available", new_callable=AsyncMock, return_value=1_000_000.0),
-            patch("signal_engine.main.adjust_qty_for_margin", new_callable=AsyncMock, return_value=50),
-            patch("signal_engine.main.build_order", return_value=mock_order),
-            patch("signal_engine.main.send_order", new_callable=AsyncMock, return_value=entry_result),
-            patch("signal_engine.main.send_bracket_legs", new_callable=AsyncMock, return_value=(sl_result, None)) as mock_bracket,
-            patch("signal_engine.main.save"),
-            patch("signal_engine.main.tracker", new_callable=tracker_mock),
-            patch("signal_engine.main.settings") as mock_settings,
+            patch("signal_engine.engine.main.parse", return_value=mock_signal),
+            patch("signal_engine.engine.main.validate", return_value=valid_result),
+            patch("signal_engine.engine.main.risk_engine") as mock_risk,
+            patch("signal_engine.engine.main.fetch_available_capital", new_callable=AsyncMock, return_value=200_000.0),
+            patch("signal_engine.engine.main.fetch_funds_available", new_callable=AsyncMock, return_value=1_000_000.0),
+            patch("signal_engine.engine.main.adjust_qty_for_margin", new_callable=AsyncMock, return_value=50),
+            patch("signal_engine.engine.main.build_order", return_value=mock_order),
+            patch("signal_engine.engine.main.send_order", new_callable=AsyncMock, return_value=entry_result),
+            patch("signal_engine.engine.main.send_bracket_legs", new_callable=AsyncMock, return_value=(sl_result, None)) as mock_bracket,
+            patch("signal_engine.engine.main.save"),
+            patch("signal_engine.engine.main.tracker", new_callable=tracker_mock),
+            patch("signal_engine.engine.main.settings") as mock_settings,
         ):
             # the entry policy reads the runner strategy table; none listed = no policy here
             # (the policy has its own tests in test_entry_trade_policy.py)
@@ -372,18 +372,18 @@ class TestBracketOrderFlow:
         sl_result, tp_result = _bracket_trade_results()
 
         with (
-            patch("signal_engine.main.parse", return_value=mock_signal),
-            patch("signal_engine.main.validate", return_value=valid_result),
-            patch("signal_engine.main.risk_engine") as mock_risk,
-            patch("signal_engine.main.fetch_available_capital", new_callable=AsyncMock, return_value=200_000.0),
-            patch("signal_engine.main.fetch_funds_available", new_callable=AsyncMock, return_value=1_000_000.0),
-            patch("signal_engine.main.adjust_qty_for_margin", new_callable=AsyncMock, return_value=50),
-            patch("signal_engine.main.build_order", return_value=mock_order),
-            patch("signal_engine.main.send_order", new_callable=AsyncMock, return_value=entry_result),
-            patch("signal_engine.main.send_bracket_legs", new_callable=AsyncMock, return_value=(sl_result, tp_result)) as mock_bracket,
-            patch("signal_engine.main.save"),
-            patch("signal_engine.main.tracker", new_callable=tracker_mock),
-            patch("signal_engine.main.settings") as mock_settings,
+            patch("signal_engine.engine.main.parse", return_value=mock_signal),
+            patch("signal_engine.engine.main.validate", return_value=valid_result),
+            patch("signal_engine.engine.main.risk_engine") as mock_risk,
+            patch("signal_engine.engine.main.fetch_available_capital", new_callable=AsyncMock, return_value=200_000.0),
+            patch("signal_engine.engine.main.fetch_funds_available", new_callable=AsyncMock, return_value=1_000_000.0),
+            patch("signal_engine.engine.main.adjust_qty_for_margin", new_callable=AsyncMock, return_value=50),
+            patch("signal_engine.engine.main.build_order", return_value=mock_order),
+            patch("signal_engine.engine.main.send_order", new_callable=AsyncMock, return_value=entry_result),
+            patch("signal_engine.engine.main.send_bracket_legs", new_callable=AsyncMock, return_value=(sl_result, tp_result)) as mock_bracket,
+            patch("signal_engine.engine.main.save"),
+            patch("signal_engine.engine.main.tracker", new_callable=tracker_mock),
+            patch("signal_engine.engine.main.settings") as mock_settings,
         ):
             # the entry policy reads the runner strategy table; none listed = no policy here
             # (the policy has its own tests in test_entry_trade_policy.py)
@@ -416,17 +416,17 @@ class TestBracketOrderFlow:
         entry_result = TradeResult(order_id="E001", status=OrderStatus.SUCCESS, message="ok")
 
         with (
-            patch("signal_engine.main.parse", return_value=mock_signal),
-            patch("signal_engine.main.validate", return_value=valid_result),
-            patch("signal_engine.main.risk_engine") as mock_risk,
-            patch("signal_engine.main.fetch_available_capital", new_callable=AsyncMock, return_value=200_000.0),
-            patch("signal_engine.main.fetch_funds_available", new_callable=AsyncMock, return_value=1_000_000.0),
-            patch("signal_engine.main.build_order", return_value=mock_order),
-            patch("signal_engine.main.send_order", new_callable=AsyncMock, return_value=entry_result),
-            patch("signal_engine.main.send_bracket_legs", new_callable=AsyncMock) as mock_bracket,
-            patch("signal_engine.main.save"),
-            patch("signal_engine.main.tracker", new_callable=tracker_mock),
-            patch("signal_engine.main.settings") as mock_settings,
+            patch("signal_engine.engine.main.parse", return_value=mock_signal),
+            patch("signal_engine.engine.main.validate", return_value=valid_result),
+            patch("signal_engine.engine.main.risk_engine") as mock_risk,
+            patch("signal_engine.engine.main.fetch_available_capital", new_callable=AsyncMock, return_value=200_000.0),
+            patch("signal_engine.engine.main.fetch_funds_available", new_callable=AsyncMock, return_value=1_000_000.0),
+            patch("signal_engine.engine.main.build_order", return_value=mock_order),
+            patch("signal_engine.engine.main.send_order", new_callable=AsyncMock, return_value=entry_result),
+            patch("signal_engine.engine.main.send_bracket_legs", new_callable=AsyncMock) as mock_bracket,
+            patch("signal_engine.engine.main.save"),
+            patch("signal_engine.engine.main.tracker", new_callable=tracker_mock),
+            patch("signal_engine.engine.main.settings") as mock_settings,
         ):
             # the entry policy reads the runner strategy table; none listed = no policy here
             # (the policy has its own tests in test_entry_trade_policy.py)
@@ -459,17 +459,17 @@ class TestBracketOrderFlow:
         failed_entry = TradeResult(order_id="", status=OrderStatus.REJECTED, message="margin error")
 
         with (
-            patch("signal_engine.main.parse", return_value=mock_signal),
-            patch("signal_engine.main.validate", return_value=valid_result),
-            patch("signal_engine.main.risk_engine") as mock_risk,
-            patch("signal_engine.main.fetch_available_capital", new_callable=AsyncMock, return_value=200_000.0),
-            patch("signal_engine.main.fetch_funds_available", new_callable=AsyncMock, return_value=1_000_000.0),
-            patch("signal_engine.main.build_order", return_value=mock_order),
-            patch("signal_engine.main.send_order", new_callable=AsyncMock, return_value=failed_entry),
-            patch("signal_engine.main.send_bracket_legs", new_callable=AsyncMock) as mock_bracket,
-            patch("signal_engine.main.save"),
-            patch("signal_engine.main.tracker", new_callable=tracker_mock),
-            patch("signal_engine.main.settings") as mock_settings,
+            patch("signal_engine.engine.main.parse", return_value=mock_signal),
+            patch("signal_engine.engine.main.validate", return_value=valid_result),
+            patch("signal_engine.engine.main.risk_engine") as mock_risk,
+            patch("signal_engine.engine.main.fetch_available_capital", new_callable=AsyncMock, return_value=200_000.0),
+            patch("signal_engine.engine.main.fetch_funds_available", new_callable=AsyncMock, return_value=1_000_000.0),
+            patch("signal_engine.engine.main.build_order", return_value=mock_order),
+            patch("signal_engine.engine.main.send_order", new_callable=AsyncMock, return_value=failed_entry),
+            patch("signal_engine.engine.main.send_bracket_legs", new_callable=AsyncMock) as mock_bracket,
+            patch("signal_engine.engine.main.save"),
+            patch("signal_engine.engine.main.tracker", new_callable=tracker_mock),
+            patch("signal_engine.engine.main.settings") as mock_settings,
         ):
             # the entry policy reads the runner strategy table; none listed = no policy here
             # (the policy has its own tests in test_entry_trade_policy.py)
@@ -503,18 +503,18 @@ class TestBracketOrderFlow:
         tp_result = TradeResult(order_id="TP001", status=OrderStatus.SUCCESS, message="ok")
 
         with (
-            patch("signal_engine.main.parse", return_value=mock_signal),
-            patch("signal_engine.main.validate", return_value=valid_result),
-            patch("signal_engine.main.risk_engine") as mock_risk,
-            patch("signal_engine.main.fetch_available_capital", new_callable=AsyncMock, return_value=200_000.0),
-            patch("signal_engine.main.fetch_funds_available", new_callable=AsyncMock, return_value=1_000_000.0),
-            patch("signal_engine.main.adjust_qty_for_margin", new_callable=AsyncMock, return_value=50),
-            patch("signal_engine.main.build_order", return_value=mock_order),
-            patch("signal_engine.main.send_order", new_callable=AsyncMock, return_value=entry_result),
-            patch("signal_engine.main.send_bracket_legs", new_callable=AsyncMock, return_value=(sl_result, tp_result)),
-            patch("signal_engine.main.save"),
-            patch("signal_engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
-            patch("signal_engine.main.settings") as mock_settings,
+            patch("signal_engine.engine.main.parse", return_value=mock_signal),
+            patch("signal_engine.engine.main.validate", return_value=valid_result),
+            patch("signal_engine.engine.main.risk_engine") as mock_risk,
+            patch("signal_engine.engine.main.fetch_available_capital", new_callable=AsyncMock, return_value=200_000.0),
+            patch("signal_engine.engine.main.fetch_funds_available", new_callable=AsyncMock, return_value=1_000_000.0),
+            patch("signal_engine.engine.main.adjust_qty_for_margin", new_callable=AsyncMock, return_value=50),
+            patch("signal_engine.engine.main.build_order", return_value=mock_order),
+            patch("signal_engine.engine.main.send_order", new_callable=AsyncMock, return_value=entry_result),
+            patch("signal_engine.engine.main.send_bracket_legs", new_callable=AsyncMock, return_value=(sl_result, tp_result)),
+            patch("signal_engine.engine.main.save"),
+            patch("signal_engine.engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
+            patch("signal_engine.engine.main.settings") as mock_settings,
         ):
             # the entry policy reads the runner strategy table; none listed = no policy here
             # (the policy has its own tests in test_entry_trade_policy.py)
@@ -579,21 +579,21 @@ class TestFillOvershotTP:
             return close_result
 
         with (
-            patch("signal_engine.main.parse", return_value=mock_signal),
-            patch("signal_engine.main.validate", return_value=valid_result),
-            patch("signal_engine.main.risk_engine") as mock_risk,
-            patch("signal_engine.main.fetch_available_capital", new_callable=AsyncMock, return_value=15_000.0),
-            patch("signal_engine.main.fetch_funds_available", new_callable=AsyncMock, return_value=1_000_000.0),
-            patch("signal_engine.main.build_order", return_value=MagicMock()),
-            patch("signal_engine.main.send_order", new_callable=AsyncMock, side_effect=[entry_result, close_result]),
-            patch("signal_engine.main.send_bracket_legs", new_callable=AsyncMock,
+            patch("signal_engine.engine.main.parse", return_value=mock_signal),
+            patch("signal_engine.engine.main.validate", return_value=valid_result),
+            patch("signal_engine.engine.main.risk_engine") as mock_risk,
+            patch("signal_engine.engine.main.fetch_available_capital", new_callable=AsyncMock, return_value=15_000.0),
+            patch("signal_engine.engine.main.fetch_funds_available", new_callable=AsyncMock, return_value=1_000_000.0),
+            patch("signal_engine.engine.main.build_order", return_value=MagicMock()),
+            patch("signal_engine.engine.main.send_order", new_callable=AsyncMock, side_effect=[entry_result, close_result]),
+            patch("signal_engine.engine.main.send_bracket_legs", new_callable=AsyncMock,
                   return_value=(sl_result, MagicMock())),
-            patch("signal_engine.main.cancel_order", new_callable=AsyncMock) as mock_cancel,
-            patch("signal_engine.main.fetch_order_fill_price", new_callable=AsyncMock,
+            patch("signal_engine.engine.main.cancel_order", new_callable=AsyncMock) as mock_cancel,
+            patch("signal_engine.engine.main.fetch_order_fill_price", new_callable=AsyncMock,
                   return_value=533.95),  # fill above TP 532.75
-            patch("signal_engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
-            patch("signal_engine.main.save"),
-            patch("signal_engine.main.settings") as mock_settings
+            patch("signal_engine.engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
+            patch("signal_engine.engine.main.save"),
+            patch("signal_engine.engine.main.settings") as mock_settings
         ):
             mock_risk.check_exposure.return_value = True
             mock_risk.get_sizing_capital.return_value = 15_000.0
@@ -633,22 +633,22 @@ class TestFillOvershotTP:
         sl_result = TradeResult(order_id="SL_SHORT", status=OrderStatus.SUCCESS, message="ok")
 
         with (
-            patch("signal_engine.main.parse", return_value=mock_signal),
-            patch("signal_engine.main.validate", return_value=valid_result),
-            patch("signal_engine.main.risk_engine") as mock_risk,
-            patch("signal_engine.main.fetch_available_capital", new_callable=AsyncMock, return_value=15_000.0),
-            patch("signal_engine.main.fetch_funds_available", new_callable=AsyncMock, return_value=1_000_000.0),
-            patch("signal_engine.main.build_order", return_value=MagicMock()),
-            patch("signal_engine.main.send_order", new_callable=AsyncMock,
+            patch("signal_engine.engine.main.parse", return_value=mock_signal),
+            patch("signal_engine.engine.main.validate", return_value=valid_result),
+            patch("signal_engine.engine.main.risk_engine") as mock_risk,
+            patch("signal_engine.engine.main.fetch_available_capital", new_callable=AsyncMock, return_value=15_000.0),
+            patch("signal_engine.engine.main.fetch_funds_available", new_callable=AsyncMock, return_value=1_000_000.0),
+            patch("signal_engine.engine.main.build_order", return_value=MagicMock()),
+            patch("signal_engine.engine.main.send_order", new_callable=AsyncMock,
                   return_value=TradeResult(order_id="E_SHORT", status=OrderStatus.SUCCESS, message="ok")),
-            patch("signal_engine.main.send_bracket_legs", new_callable=AsyncMock,
+            patch("signal_engine.engine.main.send_bracket_legs", new_callable=AsyncMock,
                   return_value=(sl_result, MagicMock())),
-            patch("signal_engine.main.cancel_order", new_callable=AsyncMock),
-            patch("signal_engine.main.fetch_order_fill_price", new_callable=AsyncMock,
+            patch("signal_engine.engine.main.cancel_order", new_callable=AsyncMock),
+            patch("signal_engine.engine.main.fetch_order_fill_price", new_callable=AsyncMock,
                   return_value=407.0),  # fill below TP 408.75 for SHORT
-            patch("signal_engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
-            patch("signal_engine.main.save"),
-            patch("signal_engine.main.settings") as mock_settings
+            patch("signal_engine.engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
+            patch("signal_engine.engine.main.save"),
+            patch("signal_engine.engine.main.settings") as mock_settings
         ):
             mock_risk.check_exposure.return_value = True
             mock_risk.get_sizing_capital.return_value = 15_000.0
@@ -682,21 +682,21 @@ class TestFillOvershotTP:
         sl_result = TradeResult(order_id="SL_NORM", status=OrderStatus.SUCCESS, message="ok")
 
         with (
-            patch("signal_engine.main.parse", return_value=mock_signal),
-            patch("signal_engine.main.validate", return_value=valid_result),
-            patch("signal_engine.main.risk_engine") as mock_risk,
-            patch("signal_engine.main.fetch_available_capital", new_callable=AsyncMock, return_value=15_000.0),
-            patch("signal_engine.main.fetch_funds_available", new_callable=AsyncMock, return_value=1_000_000.0),
-            patch("signal_engine.main.build_order", return_value=MagicMock()),
-            patch("signal_engine.main.send_order", new_callable=AsyncMock, return_value=entry_result),
-            patch("signal_engine.main.send_bracket_legs", new_callable=AsyncMock,
+            patch("signal_engine.engine.main.parse", return_value=mock_signal),
+            patch("signal_engine.engine.main.validate", return_value=valid_result),
+            patch("signal_engine.engine.main.risk_engine") as mock_risk,
+            patch("signal_engine.engine.main.fetch_available_capital", new_callable=AsyncMock, return_value=15_000.0),
+            patch("signal_engine.engine.main.fetch_funds_available", new_callable=AsyncMock, return_value=1_000_000.0),
+            patch("signal_engine.engine.main.build_order", return_value=MagicMock()),
+            patch("signal_engine.engine.main.send_order", new_callable=AsyncMock, return_value=entry_result),
+            patch("signal_engine.engine.main.send_bracket_legs", new_callable=AsyncMock,
                   return_value=(sl_result, MagicMock())),
-            patch("signal_engine.main.cancel_order", new_callable=AsyncMock) as mock_cancel,
-            patch("signal_engine.main.fetch_order_fill_price", new_callable=AsyncMock,
+            patch("signal_engine.engine.main.cancel_order", new_callable=AsyncMock) as mock_cancel,
+            patch("signal_engine.engine.main.fetch_order_fill_price", new_callable=AsyncMock,
                   return_value=529.5),  # fill within TP 532.75 — normal
-            patch("signal_engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
-            patch("signal_engine.main.save"),
-            patch("signal_engine.main.settings") as mock_settings
+            patch("signal_engine.engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
+            patch("signal_engine.engine.main.save"),
+            patch("signal_engine.engine.main.settings") as mock_settings
         ):
             mock_risk.check_exposure.return_value = True
             mock_risk.get_sizing_capital.return_value = 15_000.0

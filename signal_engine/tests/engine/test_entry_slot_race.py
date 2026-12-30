@@ -11,8 +11,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from signal_engine.main import _handle_entry
-from signal_engine.models import OrderStatus, TradeResult
+from signal_engine.engine.main import _handle_entry
+from signal_engine.engine.models import OrderStatus, TradeResult
 from signal_engine.tests.engine.test_main_characterization import _entry_signal, _ok, harness
 
 

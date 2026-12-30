@@ -14,11 +14,11 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine import mode_guard
-from signal_engine.strategies import ORB
+from signal_engine.engine import mode_guard
+from signal_engine.engine.strategies import ORB
 from signal_engine.tests.log_capture import capture
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.tracker import PositionTracker
 
 
 def _row(symbol="RELIANCE", exchange="NSE", product="MIS", quantity=50, **extra):
@@ -62,16 +62,16 @@ class _Poll:
     def __enter__(self):
         s = self.stack
         self.pb = s.enter_context(
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=self.book)
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=self.book)
         )
         self.order_status = s.enter_context(
-            patch("signal_engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value=self.status)
+            patch("signal_engine.engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value=self.status)
         )
         s.enter_context(
-            patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=-200.0)
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=-200.0)
         )
         self.cancel = s.enter_context(
-            patch("signal_engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True)
+            patch("signal_engine.engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True)
         )
         self.logged = capture(s)
         return self
@@ -208,7 +208,7 @@ async def test_absent_row_alert_without_a_stop_id_says_there_is_no_stop():
 @pytest.mark.asyncio
 async def test_alert_repeats_after_ten_minutes():
     tracker = _tracker(_stopped())
-    with _Poll([], status="open") as poll, patch("signal_engine.tracker.time.monotonic") as clock:
+    with _Poll([], status="open") as poll, patch("signal_engine.engine.tracker.time.monotonic") as clock:
         clock.return_value = 1000.0
         for _ in range(6):
             await tracker.check_positions()
@@ -239,7 +239,7 @@ async def test_rejected_entry_with_unknown_fill_is_still_released_as_orphan():
     # The order book must show the dead entry with a readable ZERO fill (a cancelled order can
     # carry a partial fill: see test_late_entry_hold.py for the unreadable / >0 cases).
     book = [{"orderid": "ENTRY_REJ", "filled_quantity": 0}]
-    with patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=book)), _Poll(
+    with patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=book)), _Poll(
         [], status="rejected"
     ) as poll:
         await tracker.check_positions()
@@ -292,7 +292,7 @@ async def test_absent_row_and_a_refused_entry_is_released_as_an_orphan(status):
     pos = _stuck_entry()
     tracker = _tracker(pos)
     book = [{"orderid": "ENTRY1", "filled_quantity": 0}]  # dead with a readable zero fill
-    with patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=book)), _Poll(
+    with patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=book)), _Poll(
         [], status=status
     ) as poll:
         await tracker.check_positions()
@@ -305,7 +305,7 @@ async def test_absent_row_and_a_refused_entry_is_released_as_an_orphan(status):
 async def test_a_cancelled_entry_with_a_fill_or_an_unreadable_fill_is_not_released(book):
     pos = _stuck_entry()
     tracker = _tracker(pos)
-    with patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=book)), _Poll(
+    with patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=book)), _Poll(
         [], status="cancelled"
     ) as poll:
         await tracker.check_positions()
@@ -348,7 +348,7 @@ async def test_stand_down_runs_no_sweep_no_stop_reconcile_no_missing_stop_retry(
     with _Poll([_row()], status="open") as poll, patch.object(
         mode_guard, "mode_halted", return_value=True
     ), patch.object(mode_guard, "check_for_flip", new_callable=AsyncMock, return_value=None), patch(
-        "signal_engine.main.sweep_unresolved_orders", new_callable=AsyncMock
+        "signal_engine.engine.main.sweep_unresolved_orders", new_callable=AsyncMock
     ) as sweep:
         await tracker.check_positions()
     sweep.assert_not_awaited()
@@ -382,7 +382,7 @@ async def test_stand_down_critical_log_is_rate_limited():
     tracker = _tracker(_stopped())
     with _Poll([], status="open"), patch.object(mode_guard, "mode_halted", return_value=True), patch.object(
         mode_guard, "check_for_flip", new_callable=AsyncMock, return_value=None
-    ), patch("signal_engine.tracker.logger") as log, patch("signal_engine.tracker.time.monotonic") as clock:
+    ), patch("signal_engine.engine.tracker.logger") as log, patch("signal_engine.engine.tracker.time.monotonic") as clock:
         clock.return_value = 5000.0
         await tracker.check_positions()
         await tracker.check_positions()

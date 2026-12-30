@@ -14,13 +14,13 @@ from blueprints.not_traded import (
     read_day,
 )
 from limiter import limiter
-from signal_engine import db as engine_db
+from signal_engine.engine import db as engine_db
 
 DAY = "2026-12-01"
 
 
 def _make_db(path, rows=()):
-    """A trades.db with the engine's own table definition (copied from signal_engine/db.py)."""
+    """A trades.db with the engine's own table definition (copied from signal_engine/engine/db.py)."""
     conn = sqlite3.connect(path)
     conn.execute(engine_db._CREATE_TABLE)
     for r in rows:
@@ -695,7 +695,7 @@ def test_a_live_and_a_sandbox_copy_of_one_signal_are_never_one_group():
 
 def test_a_live_decline_written_by_the_engine_is_shown(tmp_path, monkeypatch):
     """End to end over a temporary file: the engine's own save_declined in live mode, then the page."""
-    from signal_engine.models import Direction, Signal
+    from signal_engine.engine.models import Direction, Signal
 
     path = str(tmp_path / "trades.db")
     monkeypatch.setattr(engine_db, "_DB_PATH", path)

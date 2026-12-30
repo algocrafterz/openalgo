@@ -54,7 +54,7 @@ class Comparison:
 
 
 def _default_trades_db() -> str:
-    from signal_engine import db
+    from signal_engine.engine import db
 
     return db._DB_PATH
 

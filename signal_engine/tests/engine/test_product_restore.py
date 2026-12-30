@@ -14,11 +14,11 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from loguru import logger
 
-from signal_engine import startup
-from signal_engine.models import Direction
+from signal_engine.engine import startup
+from signal_engine.engine.models import Direction
 from signal_engine.tests.tracker_fixtures import _make_engine
 from signal_engine.common.timeutils import IST
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.tracker import PositionTracker
 
 SYM = "RELIANCE"
 A = "STRAT-A"
@@ -94,13 +94,13 @@ async def _reconcile(
     )
     try:
         with (
-            patch("signal_engine.db.fetch_all_open_positions", return_value=dummy_local),
-            patch("signal_engine.api_client.fetch_positionbook", AsyncMock(return_value=positions)),
-            patch("signal_engine.api_client.fetch_orderbook",
+            patch("signal_engine.engine.db.fetch_all_open_positions", return_value=dummy_local),
+            patch("signal_engine.engine.api_client.fetch_positionbook", AsyncMock(return_value=positions)),
+            patch("signal_engine.engine.api_client.fetch_orderbook",
                   AsyncMock(return_value=None if book is None else list(book))),
-            patch("signal_engine.api_client.cancel_order", _cancel),
-            patch("signal_engine.api_client.cancel_all_orders", _cancel),
-            patch("signal_engine.api_client.close_all_positions", _cancel),
+            patch("signal_engine.engine.api_client.cancel_order", _cancel),
+            patch("signal_engine.engine.api_client.cancel_all_orders", _cancel),
+            patch("signal_engine.engine.api_client.close_all_positions", _cancel),
             patch.object(startup, "fetch_last_entry_trade", side_effect=_fetch),
             patch.object(
                 startup, "settings",
@@ -324,7 +324,7 @@ class TestUntaggedStopMatchesProduct:
         positions = [_row(10, "MIS")]
         for bad in ("", None, "I", "mis"):
             with patch(
-                "signal_engine.api_client.fetch_orderbook",
+                "signal_engine.engine.api_client.fetch_orderbook",
                 AsyncMock(return_value=[_stop("S-1", bad)]),
             ):
                 found = await startup._recover_sl_order_ids(positions)
@@ -334,7 +334,7 @@ class TestUntaggedStopMatchesProduct:
     async def test_same_product_stop_is_adopted(self):
         positions = [_row(10, "CNC")]
         with patch(
-            "signal_engine.api_client.fetch_orderbook",
+            "signal_engine.engine.api_client.fetch_orderbook",
             AsyncMock(return_value=[_stop("S-1", "CNC")]),
         ):
             found = await startup._recover_sl_order_ids(positions)

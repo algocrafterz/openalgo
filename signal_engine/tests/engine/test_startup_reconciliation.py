@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine.startup import reconcile_open_positions
+from signal_engine.engine.startup import reconcile_open_positions
 from signal_engine.tests.instant_backoff import instant_backoff  # noqa: F401
 from signal_engine.tests.risk_fixtures import _engine
 
@@ -68,12 +68,12 @@ class TestClosedWhileDown:
         }
 
         with (
-            patch("signal_engine.db.fetch_all_open_positions", return_value=[_local_position()]),
+            patch("signal_engine.engine.db.fetch_all_open_positions", return_value=[_local_position()]),
             patch(
-                "signal_engine.api_client.fetch_positionbook",
+                "signal_engine.engine.api_client.fetch_positionbook",
                 new=AsyncMock(return_value=[closed_row]),
             ),
-            patch("signal_engine.db.save_reconciled_exit") as mock_save,
+            patch("signal_engine.engine.db.save_reconciled_exit") as mock_save,
         ):
             await reconcile_open_positions(risk_engine, tracker)
 
@@ -99,12 +99,12 @@ class TestClosedWhileDown:
         }
 
         with (
-            patch("signal_engine.db.fetch_all_open_positions", return_value=[_local_position()]),
+            patch("signal_engine.engine.db.fetch_all_open_positions", return_value=[_local_position()]),
             patch(
-                "signal_engine.api_client.fetch_positionbook",
+                "signal_engine.engine.api_client.fetch_positionbook",
                 new=AsyncMock(return_value=[closed_row]),
             ),
-            patch("signal_engine.db.save_reconciled_exit"),
+            patch("signal_engine.engine.db.save_reconciled_exit"),
         ):
             await reconcile_open_positions(risk_engine, tracker)
 
@@ -127,12 +127,12 @@ class TestClosedWhileDown:
         }
 
         with (
-            patch("signal_engine.db.fetch_all_open_positions", return_value=[_local_position()]),
+            patch("signal_engine.engine.db.fetch_all_open_positions", return_value=[_local_position()]),
             patch(
-                "signal_engine.api_client.fetch_positionbook",
+                "signal_engine.engine.api_client.fetch_positionbook",
                 new=AsyncMock(return_value=[closed_row]),
             ),
-            patch("signal_engine.db.save_reconciled_exit") as mock_save,
+            patch("signal_engine.engine.db.save_reconciled_exit") as mock_save,
         ):
             await reconcile_open_positions(risk_engine, tracker)
 
@@ -146,13 +146,13 @@ class TestClosedWhileDown:
         still_open_row = {"symbol": "HINDALCO", "quantity": 107, "product": "MIS", "ltp": 1030.0}
 
         with (
-            patch("signal_engine.db.fetch_all_open_positions", return_value=[_local_position()]),
+            patch("signal_engine.engine.db.fetch_all_open_positions", return_value=[_local_position()]),
             patch(
-                "signal_engine.api_client.fetch_positionbook",
+                "signal_engine.engine.api_client.fetch_positionbook",
                 new=AsyncMock(return_value=[still_open_row]),
             ),
-            patch("signal_engine.db.save_reconciled_exit") as mock_save,
-            patch("signal_engine.db.fetch_last_entry_trade", return_value=None),
+            patch("signal_engine.engine.db.save_reconciled_exit") as mock_save,
+            patch("signal_engine.engine.db.fetch_last_entry_trade", return_value=None),
         ):
             await reconcile_open_positions(risk_engine, tracker)
 
@@ -166,9 +166,9 @@ class TestClosedWhileDown:
         tracker = _tracker()
 
         with (
-            patch("signal_engine.db.fetch_all_open_positions", return_value=[_local_position()]),
-            patch("signal_engine.api_client.fetch_positionbook", new=AsyncMock(return_value=[])),
-            patch("signal_engine.db.save_reconciled_exit") as mock_save,
+            patch("signal_engine.engine.db.fetch_all_open_positions", return_value=[_local_position()]),
+            patch("signal_engine.engine.api_client.fetch_positionbook", new=AsyncMock(return_value=[])),
+            patch("signal_engine.engine.db.save_reconciled_exit") as mock_save,
         ):
             await reconcile_open_positions(risk_engine, tracker)
 
@@ -182,9 +182,9 @@ class TestClosedWhileDown:
         # Round 2: the positionbook is read even then (a broker position nobody knows of must
         # be reported); a flat book changes nothing and books nothing.
         with (
-            patch("signal_engine.db.fetch_all_open_positions", return_value=[]),
-            patch("signal_engine.db.save_reconciled_exit") as mock_save,
-            patch("signal_engine.api_client.fetch_positionbook", new=AsyncMock(return_value=[])) as mock_fetch,
+            patch("signal_engine.engine.db.fetch_all_open_positions", return_value=[]),
+            patch("signal_engine.engine.db.save_reconciled_exit") as mock_save,
+            patch("signal_engine.engine.api_client.fetch_positionbook", new=AsyncMock(return_value=[])) as mock_fetch,
         ):
             await reconcile_open_positions(risk_engine, tracker)
 
@@ -198,9 +198,9 @@ class TestClosedWhileDown:
         tracker = _tracker()
 
         with (
-            patch("signal_engine.db.fetch_all_open_positions", return_value=[_local_position()]),
-            patch("signal_engine.api_client.fetch_positionbook", new=AsyncMock(return_value=None)),
-            patch("signal_engine.db.save_reconciled_exit") as mock_save,
+            patch("signal_engine.engine.db.fetch_all_open_positions", return_value=[_local_position()]),
+            patch("signal_engine.engine.api_client.fetch_positionbook", new=AsyncMock(return_value=None)),
+            patch("signal_engine.engine.db.save_reconciled_exit") as mock_save,
         ):
             await reconcile_open_positions(risk_engine, tracker)
 

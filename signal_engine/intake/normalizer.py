@@ -22,7 +22,7 @@ The normalizer handles:
 
 import re
 
-from signal_engine.strategies import ORB as _DEFAULT_STRATEGY
+from signal_engine.engine.strategies import ORB as _DEFAULT_STRATEGY
 
 # Emoji and decorative unicode ranges
 _EMOJI_RE = re.compile(

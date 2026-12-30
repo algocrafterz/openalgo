@@ -79,7 +79,7 @@ def test_readiness_broker_check_logs_the_invalid_ip_finding(monkeypatch):
     async def boom():
         raise RuntimeError("Broker auth failed: Invalid Input : INVALID_IP")
 
-    import signal_engine.api_client as api
+    import signal_engine.engine.api_client as api
 
     monkeypatch.setattr(api, "fetch_available_capital", boom)
     checks = readiness._broker_and_mode("2026-11-06")
@@ -91,7 +91,7 @@ def test_readiness_broker_check_does_not_check_the_ip_when_healthy(monkeypatch):
 
     seen = []
     monkeypatch.setattr(readiness.ipalert, "log_invalid_ip", lambda *a, **k: seen.append(a))
-    import signal_engine.api_client as api
+    import signal_engine.engine.api_client as api
 
     async def cap():
         return 1000.0

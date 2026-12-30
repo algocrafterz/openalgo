@@ -7,7 +7,7 @@ import math
 import pandas as pd
 
 from signal_engine.common.config import resolved_product, settings
-from signal_engine.models import Direction, Signal
+from signal_engine.engine.models import Direction, Signal
 from signal_engine.pipeline.strategy import Fire
 from signal_engine.common.timeutils import IST
 

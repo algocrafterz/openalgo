@@ -1,7 +1,7 @@
 """config.yaml `orphan_watch`: the alert-only orphan-position detector and entry-hold escalation.
 
 Fail fast: every key is required, and a missing or invalid value raises ConfigError the first time
-it is read (the engine reads it at startup, signal_engine/startup.py log_startup_banner). There are
+it is read (the engine reads it at startup, signal_engine/engine/startup.py log_startup_banner). There are
 no defaults here; config.yaml is the one source. Nothing configured here can place or cancel an
 order: the detector and the escalation only log and record.
 """

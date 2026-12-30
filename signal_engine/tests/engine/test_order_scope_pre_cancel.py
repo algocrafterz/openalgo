@@ -13,12 +13,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import main as main_module
-from signal_engine import tracker as tracker_module
-from signal_engine.models import Direction, OrderStatus, TradeResult
+from signal_engine.engine import main as main_module
+from signal_engine.engine import tracker as tracker_module
+from signal_engine.engine.models import Direction, OrderStatus, TradeResult
 from signal_engine.tests.log_capture import capturing
 from signal_engine.common.timeutils import IST
-from signal_engine.tracker import PositionTracker, TrackedPosition
+from signal_engine.engine.tracker import PositionTracker, TrackedPosition
 
 INELIGIBLE = [("BSE", "MIS"), ("NSE", "NRML"), ("BSE", "CNC")]  # refused by the sender
 ACCEPTED = [("NSE", "MIS"), ("NSE", "CNC")]  # accepted by the sender

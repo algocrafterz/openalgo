@@ -1,7 +1,7 @@
 """Integration tests for Telegram channel connectivity.
 
 These tests require a valid Telegram session and connect to the real Telegram API.
-The session is created on first engine start (`uv run python -m signal_engine.main`),
+The session is created on first engine start (`uv run python -m signal_engine.engine.main`),
 which prompts for the login code and writes signal_engine/data/telegram.session.
 
 Skip with: pytest -m "not integration"
@@ -31,7 +31,7 @@ if not _has_credentials:
 elif not _has_session:
     skip_reason = (
         "No Telegram session file. Start the engine once to create it: "
-        "PYTHONPATH=. uv run python -m signal_engine.main"
+        "PYTHONPATH=. uv run python -m signal_engine.engine.main"
     )
 elif not _has_channels:
     skip_reason = "No channels configured in config.yaml"
@@ -49,7 +49,7 @@ def _session_copy() -> str:
     engine holds.
 
     Opening it directly meant Telethon's SQLite session raced the engine's own handle:
-    `sqlite3.OperationalError: database is locked` whenever `python -m signal_engine.main`
+    `sqlite3.OperationalError: database is locked` whenever `python -m signal_engine.engine.main`
     was up, so all four tests failed in a full run and passed in isolation — indistinguishable
     from a real regression, every time. It is also exactly what alerts.py's docstring warns
     about ("Two processes sharing one Telethon session file is a good way to corrupt it").

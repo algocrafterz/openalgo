@@ -128,7 +128,7 @@ class TestStartupCheck:
 
     @pytest.mark.asyncio
     async def test_start_up_refuses_on_a_difference_and_passes_on_a_match(self, monkeypatch):
-        from signal_engine import startup
+        from signal_engine.engine import startup
 
         def fake_settings(entry):
             return SimpleNamespace(
@@ -151,7 +151,7 @@ class TestStartupCheck:
 
     @pytest.mark.asyncio
     async def test_a_pine_only_config_needs_no_spec(self, monkeypatch):
-        from signal_engine import startup
+        from signal_engine.engine import startup
 
         pine = SimpleNamespace(runner=SimpleNamespace(strategies={"BREAKOUT": RunnerStrategy("pine", "tp1_only")}))
         monkeypatch.setattr(startup, "settings", pine)

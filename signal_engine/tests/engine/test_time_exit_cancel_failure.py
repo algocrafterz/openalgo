@@ -20,7 +20,7 @@ import pytest
 
 from signal_engine.tests.log_capture import capturing
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.tracker import PositionTracker
 
 STRAT = "EVWAP-EARLY-PY"
 
@@ -68,14 +68,14 @@ async def _time_exit(cancel_results, detail, book_rows, orderbook=(), sl_id="SL1
     cancel_one = AsyncMock(side_effect=list(cancel_results) + [True] * 10)  # cancels go by order id
     close = _recording_close(tracker)
     with (
-        patch("signal_engine.api_client.cancel_all_orders", cancel),
-        patch("signal_engine.tracker.cancel_order", cancel_one),
-        patch("signal_engine.tracker.fetch_order_detail", new_callable=AsyncMock, return_value=detail) as read_stop,
+        patch("signal_engine.engine.api_client.cancel_all_orders", cancel),
+        patch("signal_engine.engine.tracker.cancel_order", cancel_one),
+        patch("signal_engine.engine.tracker.fetch_order_detail", new_callable=AsyncMock, return_value=detail) as read_stop,
         patch.object(PositionTracker, "_close_strategy", close),
-        patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=book_rows),
-        patch("signal_engine.tracker.fetch_net_position", new_callable=AsyncMock, return_value=50),
-        patch("signal_engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=list(orderbook)),
-        patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
+        patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=book_rows),
+        patch("signal_engine.engine.tracker.fetch_net_position", new_callable=AsyncMock, return_value=50),
+        patch("signal_engine.engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=list(orderbook)),
+        patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
         patch("asyncio.sleep", new_callable=AsyncMock),
         capturing() as logs,
     ):
@@ -193,14 +193,14 @@ class TestCancelAllSkipsTriggerPending:
         cancel_all = AsyncMock(return_value=True)  # "success", but cancels nothing (the core bug)
         cancel_one = AsyncMock(side_effect=cancel_by_id)
         with (
-            patch("signal_engine.api_client.cancel_all_orders", cancel_all),
-            patch("signal_engine.tracker.cancel_order", cancel_one),
-            patch("signal_engine.tracker.fetch_order_detail", AsyncMock(side_effect=stop_state)),
+            patch("signal_engine.engine.api_client.cancel_all_orders", cancel_all),
+            patch("signal_engine.engine.tracker.cancel_order", cancel_one),
+            patch("signal_engine.engine.tracker.fetch_order_detail", AsyncMock(side_effect=stop_state)),
             patch.object(PositionTracker, "_close_strategy", _recording_close(tracker)),
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
-            patch("signal_engine.tracker.fetch_net_position", new_callable=AsyncMock, return_value=0),
-            patch("signal_engine.tracker.fetch_orderbook", side_effect=fetch_book),
-            patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
+            patch("signal_engine.engine.tracker.fetch_net_position", new_callable=AsyncMock, return_value=0),
+            patch("signal_engine.engine.tracker.fetch_orderbook", side_effect=fetch_book),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
             patch("asyncio.sleep", new_callable=AsyncMock),
             capturing() as logs,
         ):
@@ -234,14 +234,14 @@ class TestNoCloseBesideAnUnconfirmedStop:
         tracker = PositionTracker(engine)
         tracker.register(_make_position(symbol="PFC", strategy=STRAT, product="MIS", sl_order_id="SL1"))
         with (
-            patch("signal_engine.api_client.cancel_all_orders", AsyncMock(return_value=True)),
-            patch("signal_engine.tracker.cancel_order", AsyncMock(side_effect=cancel_by_id)),
-            patch("signal_engine.tracker.fetch_order_detail", AsyncMock(side_effect=stop_state)),
+            patch("signal_engine.engine.api_client.cancel_all_orders", AsyncMock(return_value=True)),
+            patch("signal_engine.engine.tracker.cancel_order", AsyncMock(side_effect=cancel_by_id)),
+            patch("signal_engine.engine.tracker.fetch_order_detail", AsyncMock(side_effect=stop_state)),
             patch.object(PositionTracker, "_close_strategy", _recording_close(tracker, calls)),
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
-            patch("signal_engine.tracker.fetch_net_position", new_callable=AsyncMock, return_value=0),
-            patch("signal_engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[]),
-            patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
+            patch("signal_engine.engine.tracker.fetch_net_position", new_callable=AsyncMock, return_value=0),
+            patch("signal_engine.engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[]),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
             patch("asyncio.sleep", new_callable=AsyncMock),
         ):
             await tracker.time_exit_all()
@@ -271,14 +271,14 @@ class TestNoCloseBesideAnUnconfirmedStop:
             return _stop("open", 0) if order_id == "SL1" else _stop("cancelled", 0)  # only SL1 is stuck
 
         with (
-            patch("signal_engine.api_client.cancel_all_orders", AsyncMock(return_value=True)),
-            patch("signal_engine.tracker.cancel_order", AsyncMock(return_value=True)),
-            patch("signal_engine.tracker.fetch_order_detail", AsyncMock(side_effect=stop_state)),
+            patch("signal_engine.engine.api_client.cancel_all_orders", AsyncMock(return_value=True)),
+            patch("signal_engine.engine.tracker.cancel_order", AsyncMock(return_value=True)),
+            patch("signal_engine.engine.tracker.fetch_order_detail", AsyncMock(side_effect=stop_state)),
             patch.object(PositionTracker, "_close_strategy", close),
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[_row("PFC", 50)]),
-            patch("signal_engine.tracker.fetch_net_position", new_callable=AsyncMock, return_value=50),
-            patch("signal_engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[_order()]),
-            patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[_row("PFC", 50)]),
+            patch("signal_engine.engine.tracker.fetch_net_position", new_callable=AsyncMock, return_value=50),
+            patch("signal_engine.engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[_order()]),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
             patch("asyncio.sleep", new_callable=AsyncMock),
         ):
             await tracker.time_exit_all()

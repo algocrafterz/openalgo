@@ -76,7 +76,7 @@ EXECUTION-3 (LOW; FIXED 2026-10-28 17:17, per-leg close orders). The 14:45 time 
 3. Logic review
 
 BUG-1 (HIGH; FIXED 2026-10-28 17:17, STRATEGY-LOG). A restored leg takes the broker's netted average price as its entry fill.
-- Evidence: signal_engine/startup.py:523 sets `fill_price=float(bp.get("average_price"))` from the
+- Evidence: signal_engine/engine/startup.py:523 sets `fill_price=float(bp.get("average_price"))` from the
   broker positionbook for every restored leg, although trades.db holds the leg's own fill.
   - HDFCBANK: this strategy bought 131 @675.15 (order 10:30). EVWAP-EARLY-PY held a short on the
     same symbol, and its stop bought 259 @678.6 at 11:05:21. The netted position then showed an

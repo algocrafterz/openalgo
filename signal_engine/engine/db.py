@@ -9,10 +9,10 @@ from typing import Optional
 
 from loguru import logger
 
-from signal_engine.models import Direction, Order, Signal, TradeResult
+from signal_engine.engine.models import Direction, Order, Signal, TradeResult
 from signal_engine.common.timeutils import IST
 
-_DB_PATH = os.path.join(os.path.dirname(__file__), "data", "trades.db")
+_DB_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "trades.db")
 
 _CREATE_TABLE = """
 CREATE TABLE IF NOT EXISTS trades (

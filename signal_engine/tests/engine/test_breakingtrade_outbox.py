@@ -23,13 +23,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 
-from signal_engine import db
+from signal_engine.engine import db
 from signal_engine.intake import freshness, ingest_outbox, listener
 from signal_engine.analysis.breakingtrade import alerts, store, tp_watch
 from signal_engine.common.config import TelegramChannel
 from signal_engine.common.config import settings as real_settings
 from signal_engine.intake.ingest_outbox import OutboxDrain
-from signal_engine.models import (
+from signal_engine.engine.models import (
     Direction,
     OrderStatus,
     TradeResult,
@@ -82,7 +82,7 @@ def _unwrap(fn):
 def _restore_send_order():
     """The drain wraps main.send_order and executor.send_order once per process. Put the real
     functions back after every test so no wrapper outlives the test that installed it."""
-    from signal_engine import executor, main
+    from signal_engine.engine import executor, main
 
     before = {m: _unwrap(m.send_order) for m in (main, executor)}
     yield
@@ -249,7 +249,7 @@ async def test_a_tail_entry_in_live_phase_is_refused_by_the_disabled_live_entry(
 
 def test_each_message_maps_to_its_own_strategy_profile():
     """BREAKINGTRADE and BREAKINGTRADE-RI each resolve to their own strategy_profiles entry."""
-    from signal_engine import strategies
+    from signal_engine.engine import strategies
 
     for strategy in ("BREAKINGTRADE", "BREAKINGTRADE-RI", "BREAKINGTRADE-TAIL"):
         text = alerts.build_trade_signal_message(_plan(), strategy, "Runaway")
@@ -312,7 +312,7 @@ def test_outbox_kinds_match_the_poller_signal_kinds():
 
 @pytest.mark.asyncio
 async def test_a_stale_entry_is_refused_by_the_engine_and_recorded_expired(env):
-    from signal_engine import main
+    from signal_engine.engine import main
 
     rid = _queue_entry(age=LIMIT + 120)
     with (
@@ -329,7 +329,7 @@ async def test_a_stale_entry_is_refused_by_the_engine_and_recorded_expired(env):
 
 @pytest.mark.asyncio
 async def test_a_fresh_entry_reaches_the_entry_path(env):
-    from signal_engine import main
+    from signal_engine.engine import main
 
     rid = _queue_entry(age=5)
     with (
@@ -350,27 +350,27 @@ async def test_a_fresh_entry_reaches_the_entry_path(env):
 @pytest.mark.usefixtures("instant_backoff")
 async def test_a_stale_tp_exit_is_still_processed_and_sells_only_its_slice(env):
     """EXIT is exempt from staleness, and the position-safety path still sizes it to the position."""
-    from signal_engine import main
+    from signal_engine.engine import main
 
     rid = _queue_exit("TP1", 50.0, age=3600)
     exit_result = TradeResult(order_id="EXIT001", status=OrderStatus.SUCCESS, message="ok")
     with (
         patch(
-            "signal_engine.main.validate",
+            "signal_engine.engine.main.validate",
             return_value=ValidationResult(status=ValidationStatus.VALID),
         ),
-        patch("signal_engine.main.tracker", new_callable=tracker_mock) as tracker,
-        patch("signal_engine.main.risk_engine"),
-        patch("signal_engine.main.build_exit_order", return_value=MagicMock()) as build_exit,
+        patch("signal_engine.engine.main.tracker", new_callable=tracker_mock) as tracker,
+        patch("signal_engine.engine.main.risk_engine"),
+        patch("signal_engine.engine.main.build_exit_order", return_value=MagicMock()) as build_exit,
         patch(
-            "signal_engine.main.send_order", new_callable=AsyncMock, return_value=exit_result
+            "signal_engine.engine.main.send_order", new_callable=AsyncMock, return_value=exit_result
         ) as send,
-        patch("signal_engine.main.cancel_order", new_callable=AsyncMock, return_value=True),
-        patch("signal_engine.main.fetch_realised_pnl", new_callable=AsyncMock, return_value=1500.0),
+        patch("signal_engine.engine.main.cancel_order", new_callable=AsyncMock, return_value=True),
+        patch("signal_engine.engine.main.fetch_realised_pnl", new_callable=AsyncMock, return_value=1500.0),
         patch(
-            "signal_engine.main.fetch_order_status", new_callable=AsyncMock, return_value="complete"
+            "signal_engine.engine.main.fetch_order_status", new_callable=AsyncMock, return_value="complete"
         ),
-        patch("signal_engine.main.save"),
+        patch("signal_engine.engine.main.save"),
     ):
         pos = MagicMock()
         pos.symbol, pos.strategy, pos.exchange, pos.product = "TCS", "BREAKINGTRADE", "NSE", "MIS"
@@ -391,19 +391,19 @@ async def test_a_stale_tp_exit_is_still_processed_and_sells_only_its_slice(env):
 @pytest.mark.parametrize("age", [3600, 2])
 async def test_an_exit_for_a_symbol_the_engine_does_not_hold_sends_no_order(env, age):
     """Stale or fresh, an exit with no tracked position and nothing at the broker sells nothing."""
-    from signal_engine import main
+    from signal_engine.engine import main
 
     rid = _queue_exit("TP2", 100.0, age=age)
     with (
         patch(
-            "signal_engine.main.validate",
+            "signal_engine.engine.main.validate",
             return_value=ValidationResult(status=ValidationStatus.VALID),
         ),
-        patch("signal_engine.main.tracker", new_callable=tracker_mock),
-        patch("signal_engine.main.risk_engine"),
+        patch("signal_engine.engine.main.tracker", new_callable=tracker_mock),
+        patch("signal_engine.engine.main.risk_engine"),
         patch.object(main, "_recover_position_from_broker", AsyncMock(return_value=None)),
         patch.object(main, "_decline", AsyncMock()),
-        patch("signal_engine.main.send_order", new_callable=AsyncMock) as send,
+        patch("signal_engine.engine.main.send_order", new_callable=AsyncMock) as send,
     ):
         await OutboxDrain(main.handle_message).drain_once()
     send.assert_not_awaited()
@@ -414,18 +414,18 @@ async def test_an_exit_for_a_symbol_the_engine_does_not_hold_sends_no_order(env,
 async def test_a_stale_exit_sent_before_the_position_was_opened_is_refused_by_the_engine(env):
     """Position safety: a late exit that belongs to an earlier position of the same name must not
     close the new one. The drain still hands it over; the engine's own guard refuses it."""
-    from signal_engine import main
+    from signal_engine.engine import main
 
     _queue_exit("TP2", 100.0, age=3600)
     with (
         patch(
-            "signal_engine.main.validate",
+            "signal_engine.engine.main.validate",
             return_value=ValidationResult(status=ValidationStatus.VALID),
         ),
-        patch("signal_engine.main.tracker", new_callable=tracker_mock) as tracker,
-        patch("signal_engine.main.risk_engine"),
+        patch("signal_engine.engine.main.tracker", new_callable=tracker_mock) as tracker,
+        patch("signal_engine.engine.main.risk_engine"),
         patch.object(main, "_decline", AsyncMock()) as decline,
-        patch("signal_engine.main.send_order", new_callable=AsyncMock) as send,
+        patch("signal_engine.engine.main.send_order", new_callable=AsyncMock) as send,
     ):
         pos = MagicMock()
         pos.entry_time = datetime.now(UTC) - timedelta(minutes=10)  # opened AFTER the exit was sent
@@ -440,7 +440,7 @@ async def test_a_stale_exit_sent_before_the_position_was_opened_is_refused_by_th
 async def test_sandbox_entry_lifecycle_places_one_order_and_tracks_the_position(env):
     """Existing pipeline helpers: one signal in the outbox becomes one order, one tracked position,
     one ledger row carrying the outbox sig_id, and a second drain pass sends nothing more."""
-    from signal_engine import main
+    from signal_engine.engine import main
 
     rid = _queue_entry("BREAKINGTRADE-RI", "trade_signal_ri", age=3)
     order_result = TradeResult(order_id="123", status=OrderStatus.SUCCESS, message="ok")
@@ -448,32 +448,32 @@ async def test_sandbox_entry_lifecycle_places_one_order_and_tracks_the_position(
     tp_r = TradeResult(order_id="TP001", status=OrderStatus.SUCCESS, message="ok")
     with (
         patch(
-            "signal_engine.main.validate",
+            "signal_engine.engine.main.validate",
             return_value=ValidationResult(status=ValidationStatus.VALID),
         ),
-        patch("signal_engine.main.risk_engine") as risk,
+        patch("signal_engine.engine.main.risk_engine") as risk,
         patch(
-            "signal_engine.main.fetch_available_capital",
+            "signal_engine.engine.main.fetch_available_capital",
             new_callable=AsyncMock,
             return_value=200_000.0,
         ),
         patch(
-            "signal_engine.main.fetch_funds_available",
+            "signal_engine.engine.main.fetch_funds_available",
             new_callable=AsyncMock,
             return_value=1_000_000.0,
         ),
-        patch("signal_engine.main.adjust_qty_for_margin", new_callable=AsyncMock, return_value=50),
-        patch("signal_engine.main.build_order", return_value=MagicMock()),
+        patch("signal_engine.engine.main.adjust_qty_for_margin", new_callable=AsyncMock, return_value=50),
+        patch("signal_engine.engine.main.build_order", return_value=MagicMock()),
         patch(
-            "signal_engine.main.send_order", new_callable=AsyncMock, return_value=order_result
+            "signal_engine.engine.main.send_order", new_callable=AsyncMock, return_value=order_result
         ) as send,
         patch(
-            "signal_engine.main.send_bracket_legs",
+            "signal_engine.engine.main.send_bracket_legs",
             new_callable=AsyncMock,
             return_value=(sl_r, tp_r),
         ),
-        patch("signal_engine.main.save") as save,
-        patch("signal_engine.main.tracker", new_callable=tracker_mock) as tracker,
+        patch("signal_engine.engine.main.save") as save,
+        patch("signal_engine.engine.main.tracker", new_callable=tracker_mock) as tracker,
     ):
         risk.check_exposure.return_value = True
         risk.max_open_positions = 3
@@ -973,7 +973,7 @@ async def test_run_drains_in_the_background_and_stops_on_cancel(env):
 
 @pytest.mark.asyncio
 async def test_the_engine_starts_the_drain_beside_the_listener_and_stops_it(monkeypatch):
-    from signal_engine import startup
+    from signal_engine.engine import startup
 
     started = []
 
@@ -1421,7 +1421,7 @@ def real_exit(env, monkeypatch):
     Only the broker and order layer is patched (below the validator). build_exit_order is the
     first call after the exit qty is decided, so making it raise means no order and no ledger row.
     """
-    from signal_engine import main
+    from signal_engine.engine import main
     from signal_engine.intake import validator
 
     validator._recent_signals.clear()
@@ -1486,7 +1486,7 @@ def real_exit(env, monkeypatch):
     async def orderbook(*args, **kwargs):
         return None if state.book is None else list(state.book)
 
-    from signal_engine import main as _main
+    from signal_engine.engine import main as _main
 
     real_sweep = _main._sweep_protective_orders
 
@@ -1520,19 +1520,19 @@ def real_exit(env, monkeypatch):
         )
 
     with (
-        patch("signal_engine.main.tracker", new_callable=tracker_mock) as tracker,
-        patch("signal_engine.main.risk_engine"),
-        patch("signal_engine.main.build_exit_order", side_effect=build_exit),
-        patch("signal_engine.main.send_order", side_effect=send),
-        patch("signal_engine.main.cancel_order", new_callable=AsyncMock, return_value=True),
-        patch("signal_engine.main.fetch_realised_pnl", new_callable=AsyncMock, return_value=1.0),
+        patch("signal_engine.engine.main.tracker", new_callable=tracker_mock) as tracker,
+        patch("signal_engine.engine.main.risk_engine"),
+        patch("signal_engine.engine.main.build_exit_order", side_effect=build_exit),
+        patch("signal_engine.engine.main.send_order", side_effect=send),
+        patch("signal_engine.engine.main.cancel_order", new_callable=AsyncMock, return_value=True),
+        patch("signal_engine.engine.main.fetch_realised_pnl", new_callable=AsyncMock, return_value=1.0),
         patch(
-            "signal_engine.main.fetch_order_status", new_callable=AsyncMock, return_value="complete"
+            "signal_engine.engine.main.fetch_order_status", new_callable=AsyncMock, return_value="complete"
         ),
-        patch("signal_engine.main.fetch_order_fill_price", side_effect=fill_price),
-        patch("signal_engine.main.fetch_orderbook", side_effect=orderbook),
-        patch("signal_engine.main._sweep_protective_orders", side_effect=sweep),
-        patch("signal_engine.main.save", side_effect=save),
+        patch("signal_engine.engine.main.fetch_order_fill_price", side_effect=fill_price),
+        patch("signal_engine.engine.main.fetch_orderbook", side_effect=orderbook),
+        patch("signal_engine.engine.main._sweep_protective_orders", side_effect=sweep),
+        patch("signal_engine.engine.main.save", side_effect=save),
     ):
 
         def find_position(symbol, strategy):
@@ -1828,7 +1828,7 @@ async def test_the_send_probe_belongs_to_its_own_dispatch_when_two_exits_run_tog
     env, monkeypatch
 ):
     """One exit fails before the order step and one after it, at the same time."""
-    from signal_engine import main
+    from signal_engine.engine import main
 
     sent = []
 
@@ -2070,7 +2070,7 @@ class _Flight:
     """A handle_message stand-in for an exit that is in flight and can be held there."""
 
     def __init__(self, reach_send: bool):
-        from signal_engine import main
+        from signal_engine.engine import main
 
         self.reach_send = reach_send
         self.started = asyncio.Event()
@@ -2090,7 +2090,7 @@ class _Flight:
 
 
 async def _cancel_exit_in_flight(reach_send: bool):
-    from signal_engine import main
+    from signal_engine.engine import main
 
     rid = _queue_exit("TP2", 100.0)
     flight = _Flight(reach_send)
@@ -2294,7 +2294,7 @@ async def test_the_wrapper_sets_the_probe_before_the_call_even_when_the_call_rai
 async def test_a_send_through_executor_send_order_sets_the_probe_and_never_double_wraps(
     monkeypatch,
 ):
-    from signal_engine import executor, main
+    from signal_engine.engine import executor, main
 
     calls = []
 
@@ -2336,7 +2336,7 @@ def test_the_autouse_fixture_unwraps_back_to_the_real_function():
 
 @pytest.fixture
 def real_entry(env):
-    from signal_engine import main
+    from signal_engine.engine import main
     from signal_engine.intake import validator
 
     validator._recent_signals.clear()
@@ -2378,20 +2378,20 @@ def real_entry(env):
         return None
 
     with (
-        patch("signal_engine.main.risk_engine") as risk,
-        patch("signal_engine.main.fetch_available_capital", new_callable=AsyncMock) as cap,
-        patch("signal_engine.main.fetch_funds_available", new_callable=AsyncMock) as funds,
-        patch("signal_engine.main.adjust_qty_for_margin", new_callable=AsyncMock) as margin,
-        patch("signal_engine.main.build_order", side_effect=build_order),
-        patch("signal_engine.main.send_order", side_effect=send),
+        patch("signal_engine.engine.main.risk_engine") as risk,
+        patch("signal_engine.engine.main.fetch_available_capital", new_callable=AsyncMock) as cap,
+        patch("signal_engine.engine.main.fetch_funds_available", new_callable=AsyncMock) as funds,
+        patch("signal_engine.engine.main.adjust_qty_for_margin", new_callable=AsyncMock) as margin,
+        patch("signal_engine.engine.main.build_order", side_effect=build_order),
+        patch("signal_engine.engine.main.send_order", side_effect=send),
         patch(
-            "signal_engine.main.send_bracket_legs",
+            "signal_engine.engine.main.send_bracket_legs",
             new_callable=AsyncMock,
             return_value=(sl_r, tp_r),
         ),
-        patch("signal_engine.main.fetch_order_fill_price", side_effect=fill),
-        patch("signal_engine.main.save", side_effect=save),
-        patch("signal_engine.main.tracker", new_callable=tracker_mock),
+        patch("signal_engine.engine.main.fetch_order_fill_price", side_effect=fill),
+        patch("signal_engine.engine.main.save", side_effect=save),
+        patch("signal_engine.engine.main.tracker", new_callable=tracker_mock),
     ):
         cap.return_value, funds.return_value, margin.return_value = 200_000.0, 1_000_000.0, 50
         risk.check_exposure.return_value = True

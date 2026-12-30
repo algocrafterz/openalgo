@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine import mode_guard
+from signal_engine.engine import mode_guard
 
 
 @pytest.fixture(autouse=True)
@@ -54,7 +54,7 @@ def test_sticky_reason_is_reported_ahead_of_the_feed_reason():
 async def test_mode_flip_is_still_detected_while_the_feed_is_down():
     mode_guard._startup_phase = "analyze"
     mode_guard.halt_feed("telegram down")
-    with patch("signal_engine.api_client.fetch_trading_mode", AsyncMock(return_value=("live", False))):
+    with patch("signal_engine.engine.api_client.fetch_trading_mode", AsyncMock(return_value=("live", False))):
         flipped = await mode_guard.check_for_flip()
 
     assert flipped == "live"

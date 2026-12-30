@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine.models import OrderStatus, TradeResult
+from signal_engine.engine.models import OrderStatus, TradeResult
 from signal_engine.tests.log_capture import capturing
 from signal_engine.tests.engine.test_exit_status_verification import _np_tracker
 
@@ -15,10 +15,10 @@ async def _run(send_result, status=""):
     pos.exit_types.append("TP1")  # an earlier label that must survive
     stop = TradeResult(order_id="SL_NEW", status=OrderStatus.SUCCESS, message="ok")
     with (
-        patch("signal_engine.main._send_exit_with_retries", new_callable=AsyncMock, return_value=send_result),
-        patch("signal_engine.tracker.fetch_order_fill_price", new_callable=AsyncMock, return_value=None),
-        patch("signal_engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value=status),
-        patch("signal_engine.tracker.place_sl_order", new_callable=AsyncMock, return_value=stop),
+        patch("signal_engine.engine.main._send_exit_with_retries", new_callable=AsyncMock, return_value=send_result),
+        patch("signal_engine.engine.tracker.fetch_order_fill_price", new_callable=AsyncMock, return_value=None),
+        patch("signal_engine.engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value=status),
+        patch("signal_engine.engine.tracker.place_sl_order", new_callable=AsyncMock, return_value=stop),
         capturing() as logged,
     ):
         await tracker._no_progress_market_exit(pos, timedelta(minutes=40), 2490.0, 2500.0, 0.1)

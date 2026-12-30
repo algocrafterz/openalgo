@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine import mode_guard
+from signal_engine.engine import mode_guard
 
 
 @pytest.fixture(autouse=True)
@@ -31,7 +31,7 @@ class TestCurrentPhase:
     @pytest.mark.asyncio
     async def test_reads_openalgo_and_caches(self):
         fetch = _fetch("live")
-        with patch("signal_engine.api_client.fetch_trading_mode", fetch):
+        with patch("signal_engine.engine.api_client.fetch_trading_mode", fetch):
             assert await mode_guard.current_phase() == "live"
             assert await mode_guard.current_phase() == "live"
         assert fetch.await_count == 1
@@ -39,13 +39,13 @@ class TestCurrentPhase:
     @pytest.mark.asyncio
     async def test_unknown_mode_falls_back_to_the_last_known_phase(self):
         mode_guard.prime("live")
-        with patch("signal_engine.api_client.fetch_trading_mode", _fetch("unknown")):
+        with patch("signal_engine.engine.api_client.fetch_trading_mode", _fetch("unknown")):
             mode_guard._cache["checked_at"] = 0.0
             assert await mode_guard.current_phase() == "live"
 
     @pytest.mark.asyncio
     async def test_unknown_with_no_prior_knowledge_defaults_to_analyze(self):
-        with patch("signal_engine.api_client.fetch_trading_mode", _fetch("unknown")):
+        with patch("signal_engine.engine.api_client.fetch_trading_mode", _fetch("unknown")):
             assert await mode_guard.current_phase() == "analyze"
 
 
@@ -54,7 +54,7 @@ class TestFlipDetection:
     async def test_no_flip_when_the_mode_is_unchanged(self):
         mode_guard.set_startup_phase("analyze")
         mode_guard.prime("analyze")
-        with patch("signal_engine.api_client.fetch_trading_mode", _fetch("analyze")):
+        with patch("signal_engine.engine.api_client.fetch_trading_mode", _fetch("analyze")):
             mode_guard._cache["checked_at"] = 0.0
             assert await mode_guard.check_for_flip() is None
         assert mode_guard.is_halted() is False
@@ -63,7 +63,7 @@ class TestFlipDetection:
     async def test_flip_halts_and_reports_the_new_phase(self):
         mode_guard.set_startup_phase("analyze")
         mode_guard.prime("analyze")
-        with patch("signal_engine.api_client.fetch_trading_mode", _fetch("live")):
+        with patch("signal_engine.engine.api_client.fetch_trading_mode", _fetch("live")):
             mode_guard._cache["checked_at"] = 0.0
             assert await mode_guard.check_for_flip() == "live"
         assert mode_guard.is_halted() is True
@@ -74,7 +74,7 @@ class TestFlipDetection:
     async def test_flip_is_reported_once_not_on_every_poll(self):
         mode_guard.set_startup_phase("analyze")
         mode_guard.prime("analyze")
-        with patch("signal_engine.api_client.fetch_trading_mode", _fetch("live")):
+        with patch("signal_engine.engine.api_client.fetch_trading_mode", _fetch("live")):
             mode_guard._cache["checked_at"] = 0.0
             assert await mode_guard.check_for_flip() == "live"
             mode_guard._cache["checked_at"] = 0.0
@@ -87,14 +87,14 @@ class TestFlipDetection:
         engine on a transient network blip."""
         mode_guard.set_startup_phase("live")
         mode_guard.prime("live")
-        with patch("signal_engine.api_client.fetch_trading_mode", _fetch("unknown")):
+        with patch("signal_engine.engine.api_client.fetch_trading_mode", _fetch("unknown")):
             mode_guard._cache["checked_at"] = 0.0
             assert await mode_guard.check_for_flip() is None
         assert mode_guard.is_halted() is False
 
     @pytest.mark.asyncio
     async def test_no_startup_phase_means_nothing_to_compare(self):
-        with patch("signal_engine.api_client.fetch_trading_mode", _fetch("live")):
+        with patch("signal_engine.engine.api_client.fetch_trading_mode", _fetch("live")):
             assert await mode_guard.check_for_flip() is None
         assert mode_guard.is_halted() is False
 
@@ -153,7 +153,7 @@ class TestModeHalted:
     async def test_a_mode_flip_halts_exits_too(self):
         mode_guard.set_startup_phase("analyze")
         mode_guard.prime("analyze")
-        with patch("signal_engine.api_client.fetch_trading_mode", _fetch("live")):
+        with patch("signal_engine.engine.api_client.fetch_trading_mode", _fetch("live")):
             mode_guard._cache["checked_at"] = 0.0
             await mode_guard.check_for_flip()
         assert mode_guard.mode_halted() is True
@@ -178,7 +178,7 @@ class TestModeHalted:
         mode_guard.set_startup_phase("analyze")
         mode_guard.prime("analyze")
         mode_guard.halt("Telegram listener stopped")
-        with patch("signal_engine.api_client.fetch_trading_mode", _fetch("live")):
+        with patch("signal_engine.engine.api_client.fetch_trading_mode", _fetch("live")):
             mode_guard._cache["checked_at"] = 0.0
             assert await mode_guard.check_for_flip() == "live"
         assert mode_guard.mode_halted() is True

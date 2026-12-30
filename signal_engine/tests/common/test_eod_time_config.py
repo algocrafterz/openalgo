@@ -8,10 +8,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from signal_engine.common import config as cfgmod
-from signal_engine import tracker as tracker_mod
+from signal_engine.engine import tracker as tracker_mod
 from signal_engine.common.config import ConfigError, eod_time_for
 from signal_engine.common.timeutils import IST
-from signal_engine.tracker import TimeExitScheduler
+from signal_engine.engine.tracker import TimeExitScheduler
 
 
 def _yml(time_exit=None, profiles=None):

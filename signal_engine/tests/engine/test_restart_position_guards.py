@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import startup
+from signal_engine.engine import startup
 from signal_engine.tests.conftest import make_signal
 from signal_engine.tests.risk_fixtures import _engine
 from signal_engine.common.timeutils import IST
@@ -36,7 +36,7 @@ class TestSeedConcentration:
 @pytest.mark.asyncio
 class TestEntryGateOnATrackedSymbol:
     async def test_a_strategy_already_tracking_the_symbol_is_declined(self):
-        from signal_engine import main
+        from signal_engine.engine import main
 
         signal = make_signal(strategy="EVWAP-EARLY-PY", symbol="BEL")
         tracker = MagicMock(find_position=MagicMock(return_value=object()))
@@ -68,9 +68,9 @@ async def _book(rows, fill=678.6):
     tracker = MagicMock(find_position=MagicMock(return_value=None))
     risk = MagicMock()
     with (
-        patch("signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=rows)),
-        patch("signal_engine.api_client.fetch_order_fill_price", AsyncMock(return_value=fill)),
-        patch("signal_engine.db.save_reconciled_exit") as save,
+        patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(return_value=rows)),
+        patch("signal_engine.engine.api_client.fetch_order_fill_price", AsyncMock(return_value=fill)),
+        patch("signal_engine.engine.db.save_reconciled_exit") as save,
     ):
         await startup._book_legs_hidden_by_another_strategy(
             [_hdfcbank_leg()], {"HDFCBANK"}, tracker, risk

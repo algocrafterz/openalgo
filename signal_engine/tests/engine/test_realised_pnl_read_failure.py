@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from signal_engine.tests.tracker_fixtures import _make_engine
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.tracker import PositionTracker
 
 
 def _tracker(baseline: float) -> PositionTracker:
@@ -23,20 +23,20 @@ def _tracker(baseline: float) -> PositionTracker:
 class TestTrackerSnapshot:
     async def test_good_read_books_the_delta_and_moves_the_baseline(self):
         tracker = _tracker(1000.0)
-        with patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=1250.0)):
+        with patch("signal_engine.engine.tracker.fetch_realised_pnl", AsyncMock(return_value=1250.0)):
             assert await tracker._advance_realised_baseline() == (250.0, 1250.0)
         assert tracker._last_realised_pnl == 1250.0
 
     async def test_failed_read_books_nothing_and_keeps_the_baseline(self):
         tracker = _tracker(1000.0)
-        with patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=None)):
+        with patch("signal_engine.engine.tracker.fetch_realised_pnl", AsyncMock(return_value=None)):
             assert await tracker._advance_realised_baseline() == (0.0, 1000.0)
         assert tracker._last_realised_pnl == 1000.0
 
     async def test_time_exit_booking_survives_a_failed_read(self):
         tracker = _tracker(1000.0)
         with (
-            patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=None)),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", AsyncMock(return_value=None)),
             patch.object(tracker, "_time_exit_leg_pnls", AsyncMock(return_value={})),
         ):
             await tracker._book_time_exit_trades({}, None, None)
@@ -50,8 +50,8 @@ class TestStartupBaseline:
         tracker = _tracker(0.0)
         reads = AsyncMock(side_effect=[None, None, 730.0])
         with (
-            patch("signal_engine.tracker.fetch_realised_pnl", reads),
-            patch("signal_engine.tracker.asyncio.sleep", AsyncMock()),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", reads),
+            patch("signal_engine.engine.tracker.asyncio.sleep", AsyncMock()),
         ):
             await tracker._load_realised_baseline()
         assert tracker._last_realised_pnl == 730.0
@@ -60,12 +60,12 @@ class TestStartupBaseline:
 @pytest.mark.asyncio
 class TestMainSnapshot:
     async def test_failed_read_books_nothing_and_keeps_the_baseline(self):
-        from signal_engine import main
+        from signal_engine.engine import main
 
         tracker = _tracker(1000.0)
         with (
-            patch("signal_engine.main.tracker", tracker),
-            patch("signal_engine.main.fetch_realised_pnl", AsyncMock(return_value=None)),
+            patch("signal_engine.engine.main.tracker", tracker),
+            patch("signal_engine.engine.main.fetch_realised_pnl", AsyncMock(return_value=None)),
         ):
             assert await main._book_realised_pnl_delta() == (0.0, 1000.0)
         assert tracker._last_realised_pnl == 1000.0

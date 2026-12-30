@@ -17,7 +17,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from signal_engine.risk_store import LEGACY_STRATEGY, RiskStore
+from signal_engine.engine.risk_store import LEGACY_STRATEGY, RiskStore
 
 MODE = "live"
 TODAY = date(2026, 9, 11)

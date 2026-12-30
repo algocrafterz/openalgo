@@ -17,10 +17,10 @@ from signal_engine.common.config import (
     settings,
     tp2_r_for,
 )
-from signal_engine.main import _finalize_partial_exit, _replace_runner_sl, _resolve_exit_qty
-from signal_engine.models import Direction, OrderStatus, TradeResult
+from signal_engine.engine.main import _finalize_partial_exit, _replace_runner_sl, _resolve_exit_qty
+from signal_engine.engine.models import Direction, OrderStatus, TradeResult
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
-from signal_engine.tracker import BookEntry, PositionTracker
+from signal_engine.engine.tracker import BookEntry, PositionTracker
 
 _IST = timezone(timedelta(hours=5, minutes=30))
 TAIL = "BREAKINGTRADE-TAIL"
@@ -115,8 +115,8 @@ class TestRunnerStop:
     async def _run(pos, strategy_profiles=None):
         res = TradeResult(order_id="SL9", status=OrderStatus.SUCCESS, message="m")
         with (
-            patch("signal_engine.main.place_sl_order", new_callable=AsyncMock, return_value=res) as place,
-            patch("signal_engine.main.settings") as st,
+            patch("signal_engine.engine.main.place_sl_order", new_callable=AsyncMock, return_value=res) as place,
+            patch("signal_engine.engine.main.settings") as st,
         ):
             st.bracket_enabled = True
             st.tp1_runner_sl_buffer = settings.tp1_runner_sl_buffer
@@ -150,8 +150,8 @@ class TestRunnerStop:
         pos = _pos(5)
         res = TradeResult(order_id="SL9", status=OrderStatus.SUCCESS, message="m")
         with (
-            patch("signal_engine.main.place_sl_order", new_callable=AsyncMock, return_value=res) as place,
-            patch("signal_engine.main.settings") as st,
+            patch("signal_engine.engine.main.place_sl_order", new_callable=AsyncMock, return_value=res) as place,
+            patch("signal_engine.engine.main.settings") as st,
         ):
             st.bracket_enabled = True
             st.tp1_runner_sl_buffer = settings.tp1_runner_sl_buffer
@@ -171,7 +171,7 @@ class TestRemainderExitsAtTimeExit:
         pos = _make_position(symbol="SBIN", strategy=TAIL, quantity=5)
         tracker.register(pos)
         pos.quantity = 3  # after the 2-share partial at TP1
-        with patch("signal_engine.tracker.fetch_net_position", new_callable=AsyncMock, return_value=3):
+        with patch("signal_engine.engine.tracker.fetch_net_position", new_callable=AsyncMock, return_value=3):
             qty = await tracker._own_close_qty(tracker._key(pos.symbol, pos.strategy), pos)
         assert qty == 3
 
@@ -302,18 +302,18 @@ class TestMultiTpSwitchFalse:
     @pytest.mark.parametrize("pct", [0.5, None, 1.0])
     def test_every_quantity_is_a_full_exit(self, qty, pct):
         signal = SimpleNamespace(exit_qty_pct=pct, strategy=TAIL, tp_level="TP1")
-        with patch("signal_engine.main.settings", _cfg(multi_tp_enabled=False)):
+        with patch("signal_engine.engine.main.settings", _cfg(multi_tp_enabled=False)):
             assert _resolve_exit_qty(signal, _pos(qty)) == (qty, True)
 
     def test_true_still_halves_and_keeps_qty_1_whole(self):
         signal = SimpleNamespace(exit_qty_pct=None, strategy=TAIL, tp_level="TP1")  # config fallback
-        with patch("signal_engine.main.settings", _cfg(multi_tp_enabled=True)):
+        with patch("signal_engine.engine.main.settings", _cfg(multi_tp_enabled=True)):
             assert _resolve_exit_qty(signal, _pos(5)) == (2, False)
             assert _resolve_exit_qty(signal, _pos(1)) == (1, True)
 
     def test_other_strategy_partial_unaffected(self):
         signal = SimpleNamespace(exit_qty_pct=0.5, strategy="ORB", tp_level="TP1")
-        with patch("signal_engine.main.settings", _cfg(multi_tp_enabled=False)):
+        with patch("signal_engine.engine.main.settings", _cfg(multi_tp_enabled=False)):
             assert _resolve_exit_qty(signal, _pos(5, strategy="ORB")) == (2, False)
 
     @pytest.mark.asyncio
@@ -321,8 +321,8 @@ class TestMultiTpSwitchFalse:
         res = TradeResult(order_id="SL9", status=OrderStatus.SUCCESS, message="m")
         pos = _pos(3)
         with (
-            patch("signal_engine.main.place_sl_order", new_callable=AsyncMock, return_value=res) as place,
-            patch("signal_engine.main.settings", _cfg(multi_tp_enabled=False)),
+            patch("signal_engine.engine.main.place_sl_order", new_callable=AsyncMock, return_value=res) as place,
+            patch("signal_engine.engine.main.settings", _cfg(multi_tp_enabled=False)),
         ):
             await _replace_runner_sl(pos, 3, "TP1")
             await _replace_runner_sl(pos, 3, "TP1", override_sl=501.0)
@@ -333,8 +333,8 @@ class TestMultiTpSwitchFalse:
         res = TradeResult(order_id="SL9", status=OrderStatus.SUCCESS, message="m")
         pos = _pos(3)
         with (
-            patch("signal_engine.main.place_sl_order", new_callable=AsyncMock, return_value=res) as place,
-            patch("signal_engine.main.settings", _cfg(multi_tp_enabled=True)),
+            patch("signal_engine.engine.main.place_sl_order", new_callable=AsyncMock, return_value=res) as place,
+            patch("signal_engine.engine.main.settings", _cfg(multi_tp_enabled=True)),
         ):
             await _replace_runner_sl(pos, 3, "TP1")
         assert place.call_args.kwargs["sl_price"] == pytest.approx(500.0)
@@ -355,7 +355,7 @@ class TestMultiTpSwitchFalse:
             pos.entry_time = datetime.now(_IST) - timedelta(minutes=100)
             gates = tracker._no_progress_gates(settings)
             real = _cfg(multi_tp_enabled=flag)
-            with patch("signal_engine.tracker.no_progress_main_gate_applies") as applies:
+            with patch("signal_engine.engine.tracker.no_progress_main_gate_applies") as applies:
                 applies.side_effect = lambda _s, strat, real=real: no_progress_main_gate_applies(real, strat)
                 fired = tracker._evaluate_no_progress(
                     pos, datetime.now(_IST), gates, {pos.symbol: BookEntry(1, 500.5)}, settings

@@ -12,8 +12,8 @@ import threading
 
 import pytest
 
-from signal_engine import db
-from signal_engine.models import Action, Direction, Order, OrderStatus, Signal, TradeResult
+from signal_engine.engine import db
+from signal_engine.engine.models import Action, Direction, Order, OrderStatus, Signal, TradeResult
 
 
 @pytest.fixture(autouse=True)

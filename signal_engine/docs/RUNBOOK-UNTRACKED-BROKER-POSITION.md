@@ -75,7 +75,7 @@ quantity (`startup._lookup_entry_legs`). Write that row with the engine's own wr
    ```bash
    cd /home/anand/github/openalgo && PYTHONPATH=. uv run python - <<'PY'
    from signal_engine import db
-   from signal_engine.models import Action, Direction, Order, OrderStatus, Signal, TradeResult
+   from signal_engine.engine.models import Action, Direction, Order, OrderStatus, Signal, TradeResult
    db.set_trade_mode("analyze")          # or "live": must match OpenAlgo's mode
    sig = Signal(strategy="<STRATEGY>", direction=Direction.LONG, symbol="<SYM>",
                 entry=<SIGNAL_ENTRY>, sl=<STOP_TRIGGER>, tp=<TARGET_OR_0>,

@@ -12,11 +12,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine.main import _recover_position_from_broker
-from signal_engine.models import Direction, Signal
-from signal_engine.risk import RiskEngine
+from signal_engine.engine.main import _recover_position_from_broker
+from signal_engine.engine.models import Direction, Signal
+from signal_engine.engine.risk import RiskEngine
 from signal_engine.common.timeutils import IST
-from signal_engine.tracker import PositionTracker, TrackedPosition
+from signal_engine.engine.tracker import PositionTracker, TrackedPosition
 
 
 def _today_stamp() -> str:
@@ -70,20 +70,20 @@ class TestRecoveryReplay:
         # Net already 0 (the SELL 320 filled); tracker still holds +320 and is mid-exit.
         t = _tracker_with_py_position(exit_pending=True)
         with (
-            patch("signal_engine.main.tracker", t),
-            patch("signal_engine.main.settings", SimpleNamespace(exchange="NSE", product="MIS")),
-            patch("signal_engine.executor.UNRESOLVED_REGISTRY_READY", True),
-            patch("signal_engine.main.fetch_positionbook", AsyncMock(return_value=[{**_HIND_ROW, "quantity": 0}]))
+            patch("signal_engine.engine.main.tracker", t),
+            patch("signal_engine.engine.main.settings", SimpleNamespace(exchange="NSE", product="MIS")),
+            patch("signal_engine.engine.executor.UNRESOLVED_REGISTRY_READY", True),
+            patch("signal_engine.engine.main.fetch_positionbook", AsyncMock(return_value=[{**_HIND_ROW, "quantity": 0}]))
         ):
             assert await _recover_position_from_broker(_exit_signal()) is None
 
     async def test_after_the_other_strategy_unregisters_recovery_sees_a_flat_book(self):
         t = PositionTracker(MagicMock(spec=RiskEngine))
         with (
-            patch("signal_engine.main.tracker", t),
-            patch("signal_engine.main.settings", SimpleNamespace(exchange="NSE", product="MIS")),
-            patch("signal_engine.executor.UNRESOLVED_REGISTRY_READY", True),
-            patch("signal_engine.main.fetch_positionbook", AsyncMock(return_value=[{**_HIND_ROW, "quantity": 0}]))
+            patch("signal_engine.engine.main.tracker", t),
+            patch("signal_engine.engine.main.settings", SimpleNamespace(exchange="NSE", product="MIS")),
+            patch("signal_engine.engine.executor.UNRESOLVED_REGISTRY_READY", True),
+            patch("signal_engine.engine.main.fetch_positionbook", AsyncMock(return_value=[{**_HIND_ROW, "quantity": 0}]))
         ):
             assert await _recover_position_from_broker(_exit_signal()) is None
 
@@ -92,12 +92,12 @@ class TestRecoveryReplay:
         entry = {"entry": 890.0, "sl": 880.0, "tp": 0.0, "quantity": 320, "order_id": "E1",
                  "direction": Direction.LONG, "executed_at": _today_stamp()}
         with (
-            patch("signal_engine.main.tracker", t),
-            patch("signal_engine.main.settings", SimpleNamespace(exchange="NSE", product="MIS")),
-            patch("signal_engine.executor.UNRESOLVED_REGISTRY_READY", True),
-            patch("signal_engine.main.fetch_positionbook", AsyncMock(return_value=[{**_HIND_ROW, "quantity": 320}])),
-            patch("signal_engine.main.fetch_last_entry_trade", return_value=entry),
-            patch("signal_engine.main.fetch_all_open_positions", return_value=[]),
+            patch("signal_engine.engine.main.tracker", t),
+            patch("signal_engine.engine.main.settings", SimpleNamespace(exchange="NSE", product="MIS")),
+            patch("signal_engine.engine.executor.UNRESOLVED_REGISTRY_READY", True),
+            patch("signal_engine.engine.main.fetch_positionbook", AsyncMock(return_value=[{**_HIND_ROW, "quantity": 320}])),
+            patch("signal_engine.engine.main.fetch_last_entry_trade", return_value=entry),
+            patch("signal_engine.engine.main.fetch_all_open_positions", return_value=[]),
         ):
             pos = await _recover_position_from_broker(_exit_signal())
         assert pos is not None and pos.quantity == 320 and pos.direction == Direction.LONG

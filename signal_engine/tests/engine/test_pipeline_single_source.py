@@ -99,7 +99,7 @@ class TestHandleMessageDropsPineAlertsForPythonStrategies:
     MSG = "BREAKOUT LONG\nSymbol: TCS\nEntry: 100\nSL: 99\nTP: 101.5"
 
     def test_entry_and_exit_alerts_are_dropped_and_counted(self):
-        from signal_engine import main
+        from signal_engine.engine import main
 
         exit_msg = "BREAKOUT EXIT\nSymbol: TCS\nTP HIT: TP1"
         with (
@@ -118,8 +118,8 @@ class TestHandleMessageDropsPineAlertsForPythonStrategies:
         assert ss.dropped_count("BREAKOUT") >= 1
 
     def test_pine_source_still_flows_to_validation(self):
-        from signal_engine import main
-        from signal_engine.models import ValidationResult, ValidationStatus
+        from signal_engine.engine import main
+        from signal_engine.engine.models import ValidationResult, ValidationStatus
 
         with (
             patch.object(main, "settings", SimpleNamespace(runner=cfg("pine"))),

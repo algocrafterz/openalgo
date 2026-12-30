@@ -16,12 +16,12 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine import api_client, db, executor, main, order_reconcile, orphan_config, orphan_watch
+from signal_engine.engine import api_client, db, executor, main, order_reconcile, orphan_config, orphan_watch
 from signal_engine.intake import ingest_outbox
 from signal_engine.common import config
-from signal_engine.models import Action, Direction, Order, OrderStatus, Signal, TradeResult
+from signal_engine.engine.models import Action, Direction, Order, OrderStatus, Signal, TradeResult
 from signal_engine.common.timeutils import IST
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.tracker import PositionTracker
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
 
 NOW = datetime(2026, 12, 30, 10, 30, 0, tzinfo=IST)

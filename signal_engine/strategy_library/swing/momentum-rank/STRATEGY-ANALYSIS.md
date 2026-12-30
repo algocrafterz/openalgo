@@ -285,7 +285,7 @@ check against `portfolio.py`'s `build_factor("mom_skip", ...)`), running the fin
 config (lookback 300, skip 21, top_n 12, rebal 30) against the full universe via
 OpenAlgo's own `history` API, uploadable through the existing `/python` Strategy Host.
 
-**Deliberately still manual execution, by design.** `signal_engine/main.py` resolves
+**Deliberately still manual execution, by design.** `signal_engine/engine/main.py` resolves
 strategy config via `strategy_profiles.get(tag, {})` — an unregistered strategy tag
 silently falls through to global defaults rather than erroring, and `momentum-rank` is
 registered nowhere. If a Python job posted machine-parseable "STRATEGY DIRECTION" alerts

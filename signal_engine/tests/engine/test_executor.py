@@ -7,14 +7,14 @@ import httpx
 import pytest
 
 from signal_engine.common.config import settings as _real_settings
-from signal_engine.executor import (
+from signal_engine.engine.executor import (
     build_exit_order,
     build_order,
     place_sl_order,
     send_bracket_legs,
     send_order,
 )
-from signal_engine.models import Action, Direction, OrderStatus, TradeResult
+from signal_engine.engine.models import Action, Direction, OrderStatus, TradeResult
 from signal_engine.tests.conftest import make_signal as _make_signal
 
 
@@ -181,7 +181,7 @@ class TestPlaceSlOrder:
             captured["order"] = order
             return TradeResult(order_id="SL1", status=OrderStatus.SUCCESS, message="ok")
 
-        with patch("signal_engine.executor.send_order", side_effect=_send):
+        with patch("signal_engine.engine.executor.send_order", side_effect=_send):
             await place_sl_order(
                 symbol="RELIANCE",
                 exchange="NSE",
@@ -240,7 +240,7 @@ class TestPlaceSlOrder:
             captured["order"] = order
             return TradeResult(order_id="SL1", status=OrderStatus.SUCCESS, message="ok")
 
-        with patch("signal_engine.executor.send_order", side_effect=_send):
+        with patch("signal_engine.engine.executor.send_order", side_effect=_send):
             await place_sl_order(
                 symbol="RELIANCE",
                 exchange="NSE",
@@ -294,10 +294,10 @@ class TestPlaceSlOrderAmbiguousTimeout:
             sl_timeout_settle_seconds=0.0,
         )
         with (
-            patch("signal_engine.executor.send_order", send_mock),
-            patch("signal_engine.executor.settings", test_settings),
+            patch("signal_engine.engine.executor.send_order", send_mock),
+            patch("signal_engine.engine.executor.settings", test_settings),
             patch(
-                "signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=[matching_order])
+                "signal_engine.engine.api_client.fetch_orderbook", AsyncMock(return_value=[matching_order])
             ),
         ):
             result = await place_sl_order(
@@ -325,7 +325,7 @@ class TestPlaceSlOrderAmbiguousTimeout:
         failures still retry to exhaustion, the next cycle sends again after the grace window,
         and the tracker keeps recovering an exhausted position (test_tracker_stop_recovery.py).
         """
-        from signal_engine import executor
+        from signal_engine.engine import executor
 
         timeout_result = TradeResult(status=OrderStatus.TIMEOUT, message="Request timed out")
         send_mock = AsyncMock(return_value=timeout_result)
@@ -336,9 +336,9 @@ class TestPlaceSlOrderAmbiguousTimeout:
             sl_timeout_settle_seconds=0.0,
         )
         with (
-            patch("signal_engine.executor.send_order", send_mock),
-            patch("signal_engine.executor.settings", test_settings),
-            patch("signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=[])),
+            patch("signal_engine.engine.executor.send_order", send_mock),
+            patch("signal_engine.engine.executor.settings", test_settings),
+            patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(return_value=[])),
         ):
             result = await place_sl_order(
                 symbol="RELIANCE",
@@ -374,10 +374,10 @@ class TestPlaceSlOrderAmbiguousTimeout:
             sl_timeout_settle_seconds=0.0,
         )
         with (
-            patch("signal_engine.executor.send_order", send_mock),
-            patch("signal_engine.executor.settings", test_settings),
+            patch("signal_engine.engine.executor.send_order", send_mock),
+            patch("signal_engine.engine.executor.settings", test_settings),
             patch(
-                "signal_engine.api_client.fetch_orderbook",
+                "signal_engine.engine.api_client.fetch_orderbook",
                 AsyncMock(return_value=[wrong_qty_order]),
             ),
         ):
@@ -411,7 +411,7 @@ class TestSendBracketLegs:
         signal = _make_signal()
         sl_result = self._success_result("SL001")
 
-        with patch("signal_engine.executor.send_order", new_callable=AsyncMock) as mock_send:
+        with patch("signal_engine.engine.executor.send_order", new_callable=AsyncMock) as mock_send:
             mock_send.return_value = sl_result
             result_sl, result_tp = await send_bracket_legs(
                 signal, quantity=10, entry_order_id="E001"
@@ -427,8 +427,8 @@ class TestSendBracketLegs:
         failure = self._failure_result()
 
         with (
-            patch("signal_engine.executor.send_order", new_callable=AsyncMock) as mock_send,
-            patch("signal_engine.executor.settings", self._no_retry_wait_settings()),
+            patch("signal_engine.engine.executor.send_order", new_callable=AsyncMock) as mock_send,
+            patch("signal_engine.engine.executor.settings", self._no_retry_wait_settings()),
         ):
             mock_send.return_value = failure
             result_sl, result_tp = await send_bracket_legs(
@@ -446,8 +446,8 @@ class TestSendBracketLegs:
         failure = self._failure_result()
 
         with (
-            patch("signal_engine.executor.send_order", new_callable=AsyncMock) as mock_send,
-            patch("signal_engine.executor.settings", self._no_retry_wait_settings()),
+            patch("signal_engine.engine.executor.send_order", new_callable=AsyncMock) as mock_send,
+            patch("signal_engine.engine.executor.settings", self._no_retry_wait_settings()),
         ):
             mock_send.return_value = failure
             result_sl, result_tp = await send_bracket_legs(
@@ -468,7 +468,7 @@ class TestSendBracketLegs:
             orders_placed.append(order.order_type)
             return self._success_result(f"ID{len(orders_placed)}")
 
-        with patch("signal_engine.executor.send_order", side_effect=record_order):
+        with patch("signal_engine.engine.executor.send_order", side_effect=record_order):
             await send_bracket_legs(signal, quantity=10, entry_order_id="E001")
 
         assert len(orders_placed) == 1

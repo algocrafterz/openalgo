@@ -11,9 +11,9 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from signal_engine.models import Direction
+from signal_engine.engine.models import Direction
 from signal_engine.tests.tracker_fixtures import _make_position
-from signal_engine.tracker import (
+from signal_engine.engine.tracker import (
     _STALE_PRICE_SECONDS,
     BookEntry,
     PositionTracker,

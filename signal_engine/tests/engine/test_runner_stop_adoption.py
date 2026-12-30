@@ -20,8 +20,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine import executor, main, mode_guard
-from signal_engine.models import Direction, OrderStatus, TradeResult
+from signal_engine.engine import executor, main, mode_guard
+from signal_engine.engine.models import Direction, OrderStatus, TradeResult
 from signal_engine.tests.engine.test_stop_pending_duplicates import _FakeClock
 from signal_engine.tests.engine.test_stop_reentry_episodes import (
     ShapeVenue,
@@ -72,7 +72,7 @@ def _positionbook(qty):
 
 class _Replay:
     def __init__(self, clock, venue):
-        from signal_engine.tracker import PositionTracker
+        from signal_engine.engine.tracker import PositionTracker
 
         engine = _make_engine()
         engine._state(STRAT).open_positions = 1
@@ -83,9 +83,9 @@ class _Replay:
 
     def contexts(self):
         return (
-            patch("signal_engine.tracker.fetch_orderbook", self.venue.book),
+            patch("signal_engine.engine.tracker.fetch_orderbook", self.venue.book),
             patch(
-                "signal_engine.tracker.fetch_positionbook",
+                "signal_engine.engine.tracker.fetch_positionbook",
                 AsyncMock(side_effect=lambda: list(self.positionbook)),
             ),
             patch.object(
@@ -319,7 +319,7 @@ class TestOldStopStillLive:
             _enter(s, r, v, clock)
             # The guard's read at the runner move fails, so the send goes out as before.
             s.enter_context(
-                patch("signal_engine.api_client.fetch_orderbook", _unreadable_first_read(v))
+                patch("signal_engine.engine.api_client.fetch_orderbook", _unreadable_first_read(v))
             )
             _old_stop_row(v, status="trigger pending")
             pos = _runner_pos()
@@ -353,7 +353,7 @@ class TestOldStopStillLive:
         with ExitStack() as s:
             _enter(s, r, v, clock)
             s.enter_context(
-                patch("signal_engine.api_client.fetch_orderbook", _unreadable_first_read(v))
+                patch("signal_engine.engine.api_client.fetch_orderbook", _unreadable_first_read(v))
             )
             _old_stop_row(v, status="trigger pending", qty=104)
             pos = _runner_pos()
@@ -384,7 +384,7 @@ class TestOldStopStillLive:
             _enter(s, r, v, clock)
             if not readable_first:
                 s.enter_context(
-                    patch("signal_engine.api_client.fetch_orderbook", _unreadable_first_read(v))
+                    patch("signal_engine.engine.api_client.fetch_orderbook", _unreadable_first_read(v))
                 )
             _old_stop_row(v, status="trigger pending")
             pos = _runner_pos()
@@ -643,7 +643,7 @@ class TestLiveUnchanged:
         clock = _FakeClock()
         v = ShapeVenue(clock, strategy=STRAT)
         reads = AsyncMock(side_effect=v.book)
-        with _stack(v, clock), patch("signal_engine.api_client.fetch_orderbook", reads):
+        with _stack(v, clock), patch("signal_engine.engine.api_client.fetch_orderbook", reads):
             res = await executor.place_sl_order(
                 symbol=SYM,
                 exchange="NSE",
@@ -770,7 +770,7 @@ class TestQuantityGuard:
         v = ShapeVenue(clock, strategy=STRAT)
         with (
             _stack(v, clock),
-            patch("signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=None)),
+            patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(return_value=None)),
         ):
             res = await executor.place_sl_order(
                 symbol=SYM,
@@ -791,7 +791,7 @@ class TestQuantityGuard:
         executor._UNCONFIRMED_SL.add(KEY)
         with (
             _stack(v, clock),
-            patch("signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=None)),
+            patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(return_value=None)),
         ):
             res = await executor.place_sl_order(
                 symbol=SYM,
@@ -812,7 +812,7 @@ class TestQuantityGuard:
         v = ShapeVenue(clock, strategy=STRAT)
         v._row(OTHER_ID, SYM, QTY, OTHER_TRIGGER, "SELL")
         reads = AsyncMock(side_effect=v.book)
-        with _stack(v, clock), patch("signal_engine.api_client.fetch_orderbook", reads):
+        with _stack(v, clock), patch("signal_engine.engine.api_client.fetch_orderbook", reads):
             res = await executor.place_sl_order(
                 symbol=SYM,
                 exchange="NSE",
@@ -832,10 +832,10 @@ class TestQuantityGuard:
 
 
 def test_close_row_sl_is_the_stop_at_close_after_a_moved_runner():
-    from signal_engine.tracker import PositionTracker, _compute_r
+    from signal_engine.engine.tracker import PositionTracker, _compute_r
 
     pos = _runner_pos(sl=NEW_SL)  # the runner stop was moved from 517.034 to 530.79
-    with patch("signal_engine.tracker.db.save_tracker_exit") as save:
+    with patch("signal_engine.engine.tracker.db.save_tracker_exit") as save:
         PositionTracker._save_close_row(
             pos, exit_price=530.8, total_pnl=158.6, exit_types=["SL"], order_id=LATE_ID
         )

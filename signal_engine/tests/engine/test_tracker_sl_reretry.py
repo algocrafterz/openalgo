@@ -8,11 +8,11 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine.models import OrderStatus, TradeResult
-from signal_engine.strategies import ORB
+from signal_engine.engine.models import OrderStatus, TradeResult
+from signal_engine.engine.strategies import ORB
 from signal_engine.tests.log_capture import capturing
 from signal_engine.tests.tracker_fixtures import _AGED, _make_engine, _make_position
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.tracker import PositionTracker
 
 
 def _book(qty: int = 50) -> list:
@@ -31,12 +31,12 @@ class TestSlReretry:
         success = TradeResult(order_id="SL123", status=OrderStatus.SUCCESS)
         with (
             patch(
-                "signal_engine.tracker.fetch_positionbook",
+                "signal_engine.engine.tracker.fetch_positionbook",
                 new_callable=AsyncMock,
                 return_value=_book(),
             ),
             patch(
-                "signal_engine.tracker.place_sl_order", new_callable=AsyncMock, return_value=success
+                "signal_engine.engine.tracker.place_sl_order", new_callable=AsyncMock, return_value=success
             ) as mock_sl,
         ):
             await tracker.check_positions()
@@ -56,12 +56,12 @@ class TestSlReretry:
         failure = TradeResult(status=OrderStatus.TIMEOUT, message="Request timed out")
         with (
             patch(
-                "signal_engine.tracker.fetch_positionbook",
+                "signal_engine.engine.tracker.fetch_positionbook",
                 new_callable=AsyncMock,
                 return_value=_book(),
             ),
             patch(
-                "signal_engine.tracker.place_sl_order", new_callable=AsyncMock, return_value=failure
+                "signal_engine.engine.tracker.place_sl_order", new_callable=AsyncMock, return_value=failure
             ) as mock_sl,
         ):
             await tracker.check_positions()  # attempt 1
@@ -87,12 +87,12 @@ class TestSlReretry:
         failure = TradeResult(status=OrderStatus.TIMEOUT, message="Request timed out")
         with (
             patch(
-                "signal_engine.tracker.fetch_positionbook",
+                "signal_engine.engine.tracker.fetch_positionbook",
                 new_callable=AsyncMock,
                 return_value=_book(),
             ),
             patch(
-                "signal_engine.tracker.place_sl_order", new_callable=AsyncMock, return_value=failure
+                "signal_engine.engine.tracker.place_sl_order", new_callable=AsyncMock, return_value=failure
             ),
             capturing() as logs,
         ):
@@ -114,11 +114,11 @@ class TestSlReretry:
 
         with (
             patch(
-                "signal_engine.tracker.fetch_positionbook",
+                "signal_engine.engine.tracker.fetch_positionbook",
                 new_callable=AsyncMock,
                 return_value=_book(),
             ),
-            patch("signal_engine.tracker.place_sl_order", new_callable=AsyncMock) as mock_sl,
+            patch("signal_engine.engine.tracker.place_sl_order", new_callable=AsyncMock) as mock_sl,
         ):
             await tracker.check_positions()
 
@@ -134,14 +134,14 @@ class TestSlReretry:
 
         with (
             patch(
-                "signal_engine.tracker.fetch_positionbook",
+                "signal_engine.engine.tracker.fetch_positionbook",
                 new_callable=AsyncMock,
                 return_value=_book(qty=0),
             ),
             patch(
-                "signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0
+                "signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0
             ),
-            patch("signal_engine.tracker.place_sl_order", new_callable=AsyncMock) as mock_sl,
+            patch("signal_engine.engine.tracker.place_sl_order", new_callable=AsyncMock) as mock_sl,
         ):
             await tracker.check_positions()
 
@@ -156,9 +156,9 @@ class TestInflightHeldStopDoesNotUseUpReretries:
     async def test_held_polls_send_nothing_then_the_landed_stop_is_adopted(self):
         import dataclasses
 
-        from signal_engine import executor
+        from signal_engine.engine import executor
         from signal_engine.common.config import settings as real_settings
-        from signal_engine.models import Direction
+        from signal_engine.engine.models import Direction
 
         for reg in (
             executor._UNCONFIRMED_SL,
@@ -201,9 +201,9 @@ class TestInflightHeldStopDoesNotUseUpReretries:
             patch.object(executor, "settings", cfg),
             patch.object(executor, "send_order", send),
             patch.object(executor.asyncio, "sleep", AsyncMock()),
-            patch("signal_engine.api_client.fetch_orderbook", book),
-            patch("signal_engine.api_client.cancel_order", AsyncMock(return_value=True)),
-            patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=_book())),
+            patch("signal_engine.engine.api_client.fetch_orderbook", book),
+            patch("signal_engine.engine.api_client.cancel_order", AsyncMock(return_value=True)),
+            patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=_book())),
         ):
             # The initial bracket: attempt 1 timed out, attempt 2 was refused as in flight.
             first = await executor.place_sl_order(
@@ -254,7 +254,7 @@ class _Replay:
     def __init__(self, landed_id: str, twin_id: str):
         import dataclasses
 
-        from signal_engine import executor
+        from signal_engine.engine import executor
         from signal_engine.common.config import settings as real_settings
 
         self.executor = executor
@@ -299,13 +299,13 @@ class _Replay:
             patch.object(ex, "settings", self.cfg),
             patch.object(ex, "send_order", self._send),
             patch.object(ex.asyncio, "sleep", AsyncMock()),
-            patch("signal_engine.api_client.fetch_orderbook", self._book),
-            patch("signal_engine.api_client.cancel_order", AsyncMock(return_value=True)),
-            patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=_book())),
+            patch("signal_engine.engine.api_client.fetch_orderbook", self._book),
+            patch("signal_engine.engine.api_client.cancel_order", AsyncMock(return_value=True)),
+            patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=_book())),
         )
 
     async def first_bracket(self):
-        from signal_engine.models import Direction
+        from signal_engine.engine.models import Direction
 
         p = self.pos
         res = await self.executor.place_sl_order(

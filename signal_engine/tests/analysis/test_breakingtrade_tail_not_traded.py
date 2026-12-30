@@ -15,7 +15,7 @@ import sqlite3
 from datetime import timedelta
 
 import signal_engine.tests.engine.test_breakingtrade_tail as _tail
-from signal_engine import db as engine_db
+from signal_engine.engine import db as engine_db
 from signal_engine.analysis.breakingtrade import alerts, tail_watch
 from signal_engine.tests.engine.test_breakingtrade_tail import (
     B_ROWS,

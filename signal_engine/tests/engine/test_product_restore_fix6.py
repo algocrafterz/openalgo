@@ -14,10 +14,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import executor as executor_module
-from signal_engine import main as main_module
-from signal_engine import startup
-from signal_engine.models import Direction
+from signal_engine.engine import executor as executor_module
+from signal_engine.engine import main as main_module
+from signal_engine.engine import startup
+from signal_engine.engine.models import Direction
 from signal_engine.tests.engine.test_product_restore import A, SYM, _entry, _row
 from signal_engine.tests.engine.test_product_restore_fix3 import _local, _run
 from signal_engine.tests.engine.test_product_restore_fix5 import (  # noqa: F401 - _clean_state autouse

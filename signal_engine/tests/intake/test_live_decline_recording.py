@@ -14,10 +14,10 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine import db as engine_db
-from signal_engine import mode_guard
+from signal_engine.engine import db as engine_db
+from signal_engine.engine import mode_guard
 from signal_engine.intake.listener import _make_handler, _record_phase_decline
-from signal_engine.main import _handle_entry
+from signal_engine.engine.main import _handle_entry
 from signal_engine.tests.engine.test_main_characterization import _entry_signal, harness
 
 RI_LIVE_ALERT = (

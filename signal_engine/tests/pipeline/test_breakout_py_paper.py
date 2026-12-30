@@ -13,9 +13,9 @@ import pandas as pd
 import pytest
 from loguru import logger
 
-from signal_engine import mode_guard
+from signal_engine.engine import mode_guard
 from signal_engine.common.config import RunnerSettings, RunnerStrategy, settings
-from signal_engine.models import Direction, Signal
+from signal_engine.engine.models import Direction, Signal
 from signal_engine.pipeline import service, single_source
 from signal_engine.pipeline.cycle import CycleDeps, run_cycle
 from signal_engine.pipeline.exit_driver import ExitDriver, plan_for
@@ -23,7 +23,7 @@ from signal_engine.pipeline.signals import fire_to_signal, sig_id
 from signal_engine.pipeline.sink import DispatchSink
 from signal_engine.pipeline.state import RunnerStateStore
 from signal_engine.pipeline.strategies.breakout import BreakoutStrategy
-from signal_engine.strategies import BREAKOUT, BREAKOUT_PY, REGISTRY, channel_base, channelled
+from signal_engine.engine.strategies import BREAKOUT, BREAKOUT_PY, REGISTRY, channel_base, channelled
 from signal_engine.tests.pipeline.test_pipeline_cycle import (
     ALL_TIMES,
     DAY,
@@ -364,7 +364,7 @@ class TestShippedConfig:
         assert settings.strategy_profiles["BREAKOUT"]["min_sl_pct"] == 0.002
 
     def test_validator_rejects_a_stop_the_spec_cannot_produce_for_the_python_tag_only(self):
-        from signal_engine.models import Direction, Signal
+        from signal_engine.engine.models import Direction, Signal
         from signal_engine.intake.validator import _check_sl_distance
 
         def sig(tag):
@@ -375,7 +375,7 @@ class TestShippedConfig:
         assert _check_sl_distance(sig("BREAKOUT")) is None
 
     def test_only_the_python_tag_is_ladder_owned(self):
-        from signal_engine.tracker import _ladder_owns_exits
+        from signal_engine.engine.tracker import _ladder_owns_exits
 
         restored = dataclasses.replace(settings, runner=with_archived_breakout_py(settings.runner))
         assert _ladder_owns_exits(restored, PY) is True

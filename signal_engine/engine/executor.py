@@ -11,10 +11,10 @@ from typing import Optional
 import httpx
 from loguru import logger
 
-from signal_engine import mode_guard
+from signal_engine.engine import mode_guard
 from signal_engine.common.config import resolved_product, settings
 from signal_engine.features.instruments import safe_tick
-from signal_engine.models import Action, Direction, Order, OrderStatus, Signal, TradeResult
+from signal_engine.engine.models import Action, Direction, Order, OrderStatus, Signal, TradeResult
 from signal_engine.common.timeutils import IST
 
 # Float noise allowance when dividing a price by its tick (2079.7 / 0.1 is 20796.999999999996).
@@ -567,7 +567,7 @@ def _matching_retired(key, owner: str, quantity: int, trigger: float) -> Retired
 
 
 def _row_after(row: dict, start: datetime) -> bool:
-    from signal_engine.order_reconcile import parse_broker_stamp
+    from signal_engine.engine.order_reconcile import parse_broker_stamp
 
     stamp = parse_broker_stamp(row.get("timestamp") or row.get("order_timestamp"))
     return stamp is not None and (start - stamp).total_seconds() <= _STAMP_SKEW_S
@@ -660,7 +660,7 @@ def _record_carry_over(
         f"stop {order_id} placed for entry {retired.owner} was carried over to protect this entry"
     )
     try:
-        from signal_engine import db
+        from signal_engine.engine import db
 
         db.flag_data_quality(owner, db.DATA_QUALITY_EXECUTION_ISSUE, reason)
     except Exception:  # noqa: BLE001 - bookkeeping must never break the stop path
@@ -981,7 +981,7 @@ def build_exit_order(
     For LONG positions: SELL to close.
     For SHORT positions: BUY to cover.
     """
-    from signal_engine.models import Direction as _Direction
+    from signal_engine.engine.models import Direction as _Direction
 
     if direction is None:
         direction = _Direction.LONG
@@ -1027,7 +1027,7 @@ async def place_sl_order(
 
     Returns TradeResult — caller must check .status == OrderStatus.SUCCESS.
     """
-    from signal_engine.models import Direction as _Direction
+    from signal_engine.engine.models import Direction as _Direction
 
     action = Action.SELL if direction == _Direction.LONG else Action.BUY
     # Conservative rounding: trigger SL before the stated price to minimise loss
@@ -1115,7 +1115,7 @@ async def _place_sl_order_locked(
     guard = reconcile and sandbox_stop_rules()
     guard_book = None
     if guard:
-        from signal_engine import api_client
+        from signal_engine.engine import api_client
 
         guard_book = await api_client.fetch_orderbook()
 
@@ -1450,7 +1450,7 @@ async def _adopt_carried_over(
     Returns the adopted stop, or None when it cannot be proved to be that copy (nothing adopted).
     """
     if fetch_book is None:
-        from signal_engine.api_client import fetch_orderbook as fetch_book
+        from signal_engine.engine.api_client import fetch_orderbook as fetch_book
 
     book = await fetch_book()
     retired = _carry_over_source(
@@ -1489,7 +1489,7 @@ async def adopt_resting_stop(
     `reconcile=True` applies the BUG-059 rules in the sandbox only (see place_sl_order): a stop
     of the position's quantity already working is kept, at its own level, over a late copy.
     """
-    from signal_engine.models import Direction as _Direction
+    from signal_engine.engine.models import Direction as _Direction
 
     action = Action.SELL if direction == _Direction.LONG else Action.BUY
     trigger_price = round_to_tick(sl_price, "up" if direction == _Direction.LONG else "down")
@@ -1506,7 +1506,7 @@ async def adopt_resting_stop(
         # Keep the one book read for the BUG-059 rules below.
         inner = fetch_book
         if inner is None:
-            from signal_engine.api_client import fetch_orderbook as inner
+            from signal_engine.engine.api_client import fetch_orderbook as inner
 
         async def fetch_book():
             book = await inner()
@@ -1661,7 +1661,7 @@ async def resolve_stray_stops(
     if not (any(not w.settled for ws in _STRAY_WATCH.values() for w in ws) or flat):
         return []
     if fetch_book is None or cancel is None:
-        from signal_engine import api_client
+        from signal_engine.engine import api_client
 
         fetch_book = fetch_book or api_client.fetch_orderbook
         cancel = cancel or api_client.cancel_order
@@ -1827,7 +1827,7 @@ async def resolve_pending_duplicate_stops(force: bool = False, only: tuple | Non
     """
     if not _PENDING_DUPLICATE_STOPS:
         return []
-    from signal_engine import api_client
+    from signal_engine.engine import api_client
 
     settled: list = []
     for key in _PENDING_DUPLICATE_STOPS.keys():
@@ -2016,7 +2016,7 @@ def _filled_since(row: dict, since: datetime) -> bool:
     """
     # The shared parser reads the sandbox stamp and Flattrade's day-first stamps (and ISO with an
     # offset, converted to IST); a sandbox-only parse rejected every live Flattrade row.
-    from signal_engine.order_reconcile import parse_broker_stamp
+    from signal_engine.engine.order_reconcile import parse_broker_stamp
 
     stamp = parse_broker_stamp(row.get("timestamp") or row.get("order_timestamp"))
     return stamp is not None and stamp >= since
@@ -2032,7 +2032,7 @@ async def _scan_resting_sl_order(
     could not be read at all (an empty book is readable).
     """
     if fetch_book is None:
-        from signal_engine.api_client import fetch_orderbook as fetch_book
+        from signal_engine.engine.api_client import fetch_orderbook as fetch_book
 
     book = await fetch_book()
     if book is None:
@@ -2150,7 +2150,7 @@ async def cancel_live_protective_orders(
     order still live after the cancel, returns clear=False.
     """
     if fetch_book is None or cancel is None:
-        from signal_engine import api_client
+        from signal_engine.engine import api_client
 
         fetch_book = fetch_book or api_client.fetch_orderbook
         cancel = cancel or api_client.cancel_order

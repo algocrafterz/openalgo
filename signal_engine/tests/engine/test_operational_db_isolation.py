@@ -1,6 +1,6 @@
 """No test may be able to reach an operational file under signal_engine/data/.
 
-signal_engine.main builds RiskStore(RISK_DB_PATH) at import and its risk engine defaults to
+signal_engine.engine.main builds RiskStore(RISK_DB_PATH) at import and its risk engine defaults to
 mode "live", so a test that imports main and reaches an unpatched record_trade() or
 record_close() writes a PORTFOLIO/live row for today into the operational risk.db. This file
 pins that the suite cannot reach the real files, whichever test runs first.
@@ -8,10 +8,10 @@ pins that the suite cannot reach the real files, whichever test runs first.
 
 import os
 
-from signal_engine import db, main, risk_store
+from signal_engine.engine import db, main, risk_store
 from signal_engine.pipeline.state import RunnerStateStore
 
-DATA_DIR = os.path.realpath(os.path.join(os.path.dirname(risk_store.__file__), "data"))
+DATA_DIR = os.path.realpath(os.path.join(os.path.dirname(os.path.dirname(risk_store.__file__)), "data"))
 
 
 def _inside_data_dir(path: str) -> bool:

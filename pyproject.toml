@@ -239,7 +239,7 @@ ignore = [
 # "Direction.LONG"), and these values are formatted into Telegram alert text, written to
 # trades.db and compared against PineScript alert headers. A silent change in any of those
 # is a trading bug, not a style upgrade. Revisit only with tests covering the round trip.
-"signal_engine/models.py" = ["UP042"]
+"signal_engine/engine/models.py" = ["UP042"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["broker", "blueprints", "database", "services", "utils", "restx_api", "extensions", "limiter", "cors", "csp"]

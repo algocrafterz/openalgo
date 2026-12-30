@@ -107,7 +107,7 @@ broken shape still fails so it cannot be reintroduced.
 
 Three files must agree or the engine rejects or mis-routes every signal:
 
-1. `signal_engine/strategies.py` — add the tag constant.
+1. `signal_engine/engine/strategies.py` — add the tag constant.
 2. `signal_engine/config.yaml` `strategy_profiles.<TAG>` — `product` (`MIS` for intraday)
    and `min_sl_pct` calibrated to the script's real stop geometry.
    **`product: MIS` is what puts the strategy in the 15:02 squareoff failsafe**

@@ -27,11 +27,11 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from loguru import logger
 
-from signal_engine import db
-from signal_engine import tracker as tracker_mod
-from signal_engine.models import Direction, OrderStatus, TradeResult
+from signal_engine.engine import db
+from signal_engine.engine import tracker as tracker_mod
+from signal_engine.engine.models import Direction, OrderStatus, TradeResult
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.tracker import PositionTracker
 
 IST = tracker_mod.IST
 STRAT = "EVWAP-EARLY-PY"
@@ -206,22 +206,22 @@ class Harness:
         if self.budget is not None:
             s.enter_context(patch.object(tracker_mod, "_TIME_EXIT_BUDGET_S", self.budget))
         s.enter_context(patch("asyncio.sleep", AsyncMock(side_effect=self._sleep)))
-        s.enter_context(patch("signal_engine.tracker.fetch_orderbook", AsyncMock(side_effect=b.orderbook)))
-        s.enter_context(patch("signal_engine.tracker.cancel_order", AsyncMock(side_effect=b.cancel)))
-        s.enter_context(patch("signal_engine.tracker.fetch_order_status", AsyncMock(side_effect=b.status)))
-        s.enter_context(patch("signal_engine.tracker.fetch_order_detail", AsyncMock(side_effect=b.detail)))
-        s.enter_context(patch("signal_engine.tracker.fetch_net_position", AsyncMock(side_effect=b.net)))
-        s.enter_context(patch("signal_engine.tracker.fetch_positionbook", AsyncMock(side_effect=b.positionbook)))
-        s.enter_context(patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=0.0)))
-        s.enter_context(patch("signal_engine.tracker.fetch_order_fill_price", AsyncMock(return_value=100.0)))
-        s.enter_context(patch("signal_engine.tracker.place_sl_order", self.place))
-        s.enter_context(patch("signal_engine.main._send_exit_with_retries", AsyncMock(side_effect=self._send)))
+        s.enter_context(patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(side_effect=b.orderbook)))
+        s.enter_context(patch("signal_engine.engine.tracker.cancel_order", AsyncMock(side_effect=b.cancel)))
+        s.enter_context(patch("signal_engine.engine.tracker.fetch_order_status", AsyncMock(side_effect=b.status)))
+        s.enter_context(patch("signal_engine.engine.tracker.fetch_order_detail", AsyncMock(side_effect=b.detail)))
+        s.enter_context(patch("signal_engine.engine.tracker.fetch_net_position", AsyncMock(side_effect=b.net)))
+        s.enter_context(patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(side_effect=b.positionbook)))
+        s.enter_context(patch("signal_engine.engine.tracker.fetch_realised_pnl", AsyncMock(return_value=0.0)))
+        s.enter_context(patch("signal_engine.engine.tracker.fetch_order_fill_price", AsyncMock(return_value=100.0)))
+        s.enter_context(patch("signal_engine.engine.tracker.place_sl_order", self.place))
+        s.enter_context(patch("signal_engine.engine.main._send_exit_with_retries", AsyncMock(side_effect=self._send)))
         if self.close is not None:
             s.enter_context(patch.object(PositionTracker, "_close_strategy", self.close))
         self._sink_id = logger.add(
             lambda m: self._records.append((m.record["level"].no, m.record["message"])),
             level="WARNING",
-            filter=lambda r: r["name"] in ("signal_engine.tracker", "signal_engine.main"),
+            filter=lambda r: r["name"] in ("signal_engine.engine.tracker", "signal_engine.engine.main"),
         )
         return self
 
@@ -447,7 +447,7 @@ class TestEverySiteIsBounded:
     async def test_exit_lock_wait(self):
         import asyncio
 
-        from signal_engine.main import _get_exit_lock
+        from signal_engine.engine.main import _get_exit_lock
 
         tracker = _tracker(("PFC", STRAT))
         lock = _get_exit_lock("PFC", STRAT)
@@ -462,7 +462,7 @@ class TestEverySiteIsBounded:
         assert tracker._deadline_unclosed == {STRAT}
 
     async def test_send_exit_with_retries_stops_new_attempts(self):
-        from signal_engine import main as main_mod
+        from signal_engine.engine import main as main_mod
 
         w = World(14, 54, 0)  # 30 s left; a send times out after 20 s
         hard_mono = w.t + 30
@@ -643,7 +643,7 @@ class TestSquareoffCounting:
         db.reset_connection()
 
     def _file(self):
-        from signal_engine.models import Action, Order, Signal
+        from signal_engine.engine.models import Action, Order, Signal
 
         for sym, types, pnl in _four_rows():
             db.save(

@@ -319,7 +319,7 @@ The file sink is INFO by default to keep a trading day readable. For poll-level
 detail (per-cycle position checks, guard decisions, throttled debug lines):
 
 ```bash
-SIGNAL_ENGINE_LOG_LEVEL=DEBUG uv run python -m signal_engine.main
+SIGNAL_ENGINE_LOG_LEVEL=DEBUG uv run python -m signal_engine.engine.main
 ```
 
 ### One caveat

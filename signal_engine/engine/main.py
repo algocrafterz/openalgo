@@ -7,12 +7,12 @@ import os
 import sqlite3
 import sys
 
-# `python -m signal_engine.main` loads this file as `__main__` and nothing registers it under its own
-# name, so tracker.py's lazy `from signal_engine.main import ...` would load a SECOND copy of it with
+# `python -m signal_engine.engine.main` loads this file as `__main__` and nothing registers it under its own
+# name, so tracker.py's lazy `from signal_engine.engine.main import ...` would load a SECOND copy of it with
 # its own empty tracker, exit locks and risk engine (2026-11-25). Alias it before any import below
 # can reach back into this module.
 if __name__ == "__main__":
-    sys.modules["signal_engine.main"] = sys.modules["__main__"]
+    sys.modules["signal_engine.engine.main"] = sys.modules["__main__"]
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -20,10 +20,10 @@ from types import SimpleNamespace
 
 from loguru import logger
 
-from signal_engine import executor as _executor
+from signal_engine.engine import executor as _executor
 from signal_engine.intake import freshness
-from signal_engine import order_reconcile, orphan_config, orphan_watch, startup
-from signal_engine.api_client import (
+from signal_engine.engine import order_reconcile, orphan_config, orphan_watch, startup
+from signal_engine.engine.api_client import (
     MarginAPIError,
     cancel_order,
     entry_mode_max_age,
@@ -44,8 +44,8 @@ from signal_engine.common.config import (
     runner_sl_buffer,
     settings,
 )
-from signal_engine import db as _db
-from signal_engine.db import (
+from signal_engine.engine import db as _db
+from signal_engine.engine.db import (
     EXIT_ENTRY_REJECTED_SLIPPAGE,
     EXIT_ENTRY_REJECTED_STOP_BREACHED,
     EXIT_ENTRY_REJECTED_TP_OVERSHOT,
@@ -58,7 +58,7 @@ from signal_engine.db import (
     save_execution_exit,
     update_entry_fill,
 )
-from signal_engine.executor import (
+from signal_engine.engine.executor import (
     UNRESOLVED_BROKER_IDENTITIES,
     UNRESOLVED_STARTUP_KEYS,
     unresolved_identity_key,
@@ -77,15 +77,15 @@ from signal_engine.executor import (
     validate_order_scope_config,
 )
 from signal_engine.common.logger_setup import setup_logger
-from signal_engine.models import Direction, OrderStatus, Signal, TradeResult, ValidationStatus
+from signal_engine.engine.models import Direction, OrderStatus, Signal, TradeResult, ValidationStatus
 from signal_engine.intake.normalizer import normalize
 from signal_engine.intake.parser import parse
 from signal_engine.pipeline import single_source
-from signal_engine.risk_store import RISK_DB_PATH, RiskStore
-from signal_engine.runtime import build_risk_engine
+from signal_engine.engine.risk_store import RISK_DB_PATH, RiskStore
+from signal_engine.engine.runtime import build_risk_engine
 from signal_engine.strategy_core import trade_policy
 from signal_engine.common.timeutils import IST
-from signal_engine.tracker import (
+from signal_engine.engine.tracker import (
     PositionTracker,
     TrackedPosition,
     _compute_r,
@@ -96,7 +96,7 @@ from signal_engine.tracker import (
 )
 from signal_engine.intake.validator import validate
 
-_OPENALGO_DB = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "db", "openalgo.db"))
+_OPENALGO_DB = os.path.abspath(os.path.join(os.path.dirname(os.path.dirname(__file__)), "..", "db", "openalgo.db"))
 
 
 def _is_be_series(symbol: str, exchange: str) -> bool:
@@ -1492,7 +1492,7 @@ async def _find_recent_market_exit_fill(order, since: datetime) -> TradeResult |
     unreadable"); the caller must hold, not adopt or resend.
     None: the book was read and holds no copy.
     """
-    from signal_engine.api_client import fetch_orderbook, match_recent_complete_order
+    from signal_engine.engine.api_client import fetch_orderbook, match_recent_complete_order
 
     book = await fetch_orderbook()
     if book is None:
@@ -2450,7 +2450,7 @@ async def _entry_halted(signal) -> bool:
     evaluating further. EXIT signals never come through here — closing an open position must
     always stay possible.
     """
-    from signal_engine import mode_guard
+    from signal_engine.engine import mode_guard
 
     if not mode_guard.is_halted():
         return False

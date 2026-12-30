@@ -12,11 +12,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import executor as executor_module
-from signal_engine import main as main_module
-from signal_engine import tracker as tracker_module
+from signal_engine.engine import executor as executor_module
+from signal_engine.engine import main as main_module
+from signal_engine.engine import tracker as tracker_module
 from signal_engine.common.config import no_progress_applies, resolved_product
-from signal_engine.models import Direction, OrderStatus, Signal, TradeResult
+from signal_engine.engine.models import Direction, OrderStatus, Signal, TradeResult
 from signal_engine.tests.log_capture import capturing
 from signal_engine.tests.engine.test_order_scope_pre_cancel import (
     _FakeBroker,
@@ -28,7 +28,7 @@ from signal_engine.tests.engine.test_order_scope_pre_cancel import (
     _tracker,
 )
 from signal_engine.common.timeutils import IST
-from signal_engine.tracker import PositionTracker, _entry_for_position
+from signal_engine.engine.tracker import PositionTracker, _entry_for_position
 
 
 @pytest.fixture(autouse=True)
@@ -215,7 +215,7 @@ class TestUnknownProductSites:
         sig = MagicMock(symbol="SBIN", strategy="X", exchange="NSE", product=None)
         fetch = AsyncMock(return_value=100)
         with patch.object(main_module, "settings", _cfg("")), \
-             patch("signal_engine.executor.UNRESOLVED_REGISTRY_READY", True), \
+             patch("signal_engine.engine.executor.UNRESOLVED_REGISTRY_READY", True), \
              patch.object(main_module, "tracker", MagicMock(fetch_own_position=fetch)), capturing() as found:
             assert await main_module._recover_position_from_broker(sig) is None
         fetch.assert_not_called()
@@ -235,7 +235,7 @@ class TestUnknownProductSites:
              patch.object(main_module, "fetch_positionbook", book), \
              patch.object(main_module, "fetch_last_entry_trade", lambda *a, **k: entry), \
              patch.object(main_module, "fetch_all_open_positions", lambda: []), \
-             patch("signal_engine.executor.UNRESOLVED_REGISTRY_READY", True):
+             patch("signal_engine.engine.executor.UNRESOLVED_REGISTRY_READY", True):
             pos = await main_module._recover_position_from_broker(
                 MagicMock(symbol="SBIN", strategy="CNCSTRAT", exchange="NSE", product=None))
             assert pos.product == "CNC"
@@ -246,7 +246,7 @@ class TestUnknownProductSites:
 
     @pytest.mark.asyncio
     async def test_net_position_unknown_product_is_none_not_zero(self):
-        from signal_engine import api_client
+        from signal_engine.engine import api_client
         post = AsyncMock(return_value={"status": "success", "quantity": 0})
         with patch.object(api_client, "_post_json", post):
             assert await api_client.fetch_net_position("SBIN", "X", "NSE", "") is None

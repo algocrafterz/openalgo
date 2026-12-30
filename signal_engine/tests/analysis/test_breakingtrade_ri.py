@@ -12,7 +12,7 @@ import pandas as pd
 import pytest
 
 import signal_engine.common.config as _se_config
-from signal_engine import strategies
+from signal_engine.engine import strategies
 from signal_engine.analysis.breakingtrade import alerts, entry_watch, store, tp_watch, trigger
 from signal_engine.analysis.breakingtrade.__main__ import _emit_trade_signals
 from signal_engine.common.config import TelegramChannel

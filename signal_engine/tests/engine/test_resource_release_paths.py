@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from signal_engine.intake import listener
-from signal_engine import main, mode_guard
+from signal_engine.engine import main, mode_guard
 
 
 @pytest.fixture(autouse=True)
@@ -160,8 +160,8 @@ class TestUnregisterReleasesTheLock:
     def test_tracker_unregister_frees_the_exit_lock(self):
         """unregister() is where a position's per-position state is already purged
         (_last_debug_log), so it is where the lock belongs too."""
-        from signal_engine.models import Direction
-        from signal_engine.tracker import PositionTracker, TrackedPosition
+        from signal_engine.engine.models import Direction
+        from signal_engine.engine.tracker import PositionTracker, TrackedPosition
 
         main._exit_locks.clear()
         tracker = PositionTracker(MagicMock())

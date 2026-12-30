@@ -3,7 +3,7 @@
 import time
 
 from signal_engine.common.config import has_no_take_profit, settings
-from signal_engine.models import Direction, Signal, ValidationResult, ValidationStatus
+from signal_engine.engine.models import Direction, Signal, ValidationResult, ValidationStatus
 
 # Float noise allowance on the stop-distance ratio. A stop placed at exactly close x floor
 # computes to a ratio a few ULPs below the floor (0.0029999999999999615 for a 0.30% floor), so a

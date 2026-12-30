@@ -5,8 +5,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine.strategies import ORB
-from signal_engine.tracker import PositionTracker, TrackedPosition
+from signal_engine.engine.strategies import ORB
+from signal_engine.engine.tracker import PositionTracker, TrackedPosition
 
 _IST = timezone(timedelta(hours=5, minutes=30))
 _AGED = datetime.now(_IST) - timedelta(minutes=5)  # past Guard 1 (30s min age)
@@ -24,7 +24,7 @@ class TestTrackerCheckPositions:
         tracker.register(_make_position())
 
         book = [{"symbol": "RELIANCE", "exchange": "NSE", "product": "MIS", "quantity": 50, "pnl": 0}]
-        with patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=book):
+        with patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=book):
             await tracker.check_positions()
             assert tracker.tracked_count == 1
             assert engine.open_positions_for(ORB) == 1
@@ -38,8 +38,8 @@ class TestTrackerCheckPositions:
         tracker.register(_make_position())
 
         with (
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[{"symbol": "RELIANCE", "exchange": "NSE", "product": "MIS", "quantity": 0}]),
-            patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=1500.0),
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[{"symbol": "RELIANCE", "exchange": "NSE", "product": "MIS", "quantity": 0}]),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=1500.0),
         ):
             await tracker.check_positions()
             assert tracker.tracked_count == 0
@@ -55,8 +55,8 @@ class TestTrackerCheckPositions:
         tracker.register(_make_position())
 
         with (
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[{"symbol": "RELIANCE", "exchange": "NSE", "product": "MIS", "quantity": 0}]),
-            patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=500.0),
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[{"symbol": "RELIANCE", "exchange": "NSE", "product": "MIS", "quantity": 0}]),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=500.0),
         ):
             await tracker.check_positions()
             assert tracker.tracked_count == 0
@@ -70,7 +70,7 @@ class TestTrackerCheckPositions:
         tracker = PositionTracker(engine)
         tracker.register(_make_position())
 
-        with patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=None):
+        with patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=None):
             await tracker.check_positions()
             assert tracker.tracked_count == 1  # not removed
             assert engine.open_positions_for(ORB) == 1  # unchanged
@@ -94,9 +94,9 @@ class TestTrackerCheckPositions:
         tracker.send_day_summary = AsyncMock()
 
         with (
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
-            patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=1500.0),
-            patch("signal_engine.tracker.datetime") as mock_dt,
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=1500.0),
+            patch("signal_engine.engine.tracker.datetime") as mock_dt,
         ):
             mock_dt.now.return_value = fake_now
             await tracker.check_positions()
@@ -118,9 +118,9 @@ class TestTrackerCheckPositions:
         tracker.send_day_summary = AsyncMock()
 
         with (
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[{"symbol": "RELIANCE", "exchange": "NSE", "product": "MIS", "quantity": 0}]),
-            patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=1500.0),
-            patch("signal_engine.tracker.datetime") as mock_dt,
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[{"symbol": "RELIANCE", "exchange": "NSE", "product": "MIS", "quantity": 0}]),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=1500.0),
+            patch("signal_engine.engine.tracker.datetime") as mock_dt,
         ):
             mock_dt.now.return_value = fake_now
             await tracker.check_positions()
@@ -162,7 +162,7 @@ class TestMaybeSendDaySummarySharedGate:
         tracker = PositionTracker(engine)
         tracker.send_day_summary = AsyncMock()
 
-        with patch("signal_engine.tracker.datetime") as mock_dt:
+        with patch("signal_engine.engine.tracker.datetime") as mock_dt:
             mock_dt.now.return_value = fake_now
             await tracker.maybe_send_day_summary()
 
@@ -176,7 +176,7 @@ class TestMaybeSendDaySummarySharedGate:
         tracker = PositionTracker(engine)
         tracker.send_day_summary = AsyncMock()
 
-        with patch("signal_engine.tracker.datetime") as mock_dt:
+        with patch("signal_engine.engine.tracker.datetime") as mock_dt:
             mock_dt.now.return_value = fake_now
             await tracker.maybe_send_day_summary()
 
@@ -222,8 +222,8 @@ class TestOCOCancellation:
         tracker.register(pos)
 
         with (
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[{"symbol": "RELIANCE", "exchange": "NSE", "product": "MIS", "quantity": 0}]),
-            patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=-500.0),
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[{"symbol": "RELIANCE", "exchange": "NSE", "product": "MIS", "quantity": 0}]),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=-500.0),
         ):
             await tracker.check_positions()
 
@@ -241,8 +241,8 @@ class TestOCOCancellation:
         tracker.register(pos)
 
         with (
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[{"symbol": "RELIANCE", "exchange": "NSE", "product": "MIS", "quantity": 0}]),
-            patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=2000.0),
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[{"symbol": "RELIANCE", "exchange": "NSE", "product": "MIS", "quantity": 0}]),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=2000.0),
         ):
             await tracker.check_positions()
 
@@ -260,9 +260,9 @@ class TestOCOCancellation:
         tracker.register(pos)
 
         with (
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[{"symbol": "RELIANCE", "exchange": "NSE", "product": "MIS", "quantity": 0}]),
-            patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=2000.0),
-            patch("signal_engine.tracker.cancel_order", new_callable=AsyncMock, return_value=False),
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[{"symbol": "RELIANCE", "exchange": "NSE", "product": "MIS", "quantity": 0}]),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=2000.0),
+            patch("signal_engine.engine.tracker.cancel_order", new_callable=AsyncMock, return_value=False),
         ):
             # Must not raise
             await tracker.check_positions()
@@ -280,9 +280,9 @@ class TestOCOCancellation:
         tracker.register(pos)
 
         with (
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
-            patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
-            patch("signal_engine.tracker.cancel_order", new_callable=AsyncMock) as mock_cancel,
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
+            patch("signal_engine.engine.tracker.cancel_order", new_callable=AsyncMock) as mock_cancel,
         ):
             await tracker.check_positions()
 
@@ -299,9 +299,9 @@ class TestOCOCancellation:
         tracker.register(pos)
 
         with (
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[{"symbol": "RELIANCE", "exchange": "NSE", "product": "MIS", "quantity": 0}]),
-            patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=2000.0),
-            patch("signal_engine.tracker.cancel_order", new_callable=AsyncMock, side_effect=Exception("network down")),
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[{"symbol": "RELIANCE", "exchange": "NSE", "product": "MIS", "quantity": 0}]),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=2000.0),
+            patch("signal_engine.engine.tracker.cancel_order", new_callable=AsyncMock, side_effect=Exception("network down")),
         ):
             # Must not raise
             await tracker.check_positions()
@@ -328,10 +328,10 @@ class TestBatchPositionCheck:
         tracker.register(pos)
 
         with (
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
-            patch("signal_engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value="open"),
-            patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=-200.0),
-            patch("signal_engine.tracker.cancel_order", new_callable=AsyncMock) as mock_cancel,
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
+            patch("signal_engine.engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value="open"),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=-200.0),
+            patch("signal_engine.engine.tracker.cancel_order", new_callable=AsyncMock) as mock_cancel,
         ):
             await tracker.check_positions()
 
@@ -352,9 +352,9 @@ class TestBatchPositionCheck:
         tracker.register(pos)
 
         with (
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
-            patch("signal_engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value="complete"),
-            patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=-200.0),
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
+            patch("signal_engine.engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value="complete"),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=-200.0),
         ):
             await tracker.check_positions()
 
@@ -372,7 +372,7 @@ class TestBatchPositionCheck:
         positionbook = [
             {"symbol": "RELIANCE", "exchange": "NSE", "product": "MIS", "quantity": 50, "pnl": 100.0},
         ]
-        with patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=positionbook):
+        with patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=positionbook):
             await tracker.check_positions()
 
         assert tracker.tracked_count == 1
@@ -394,8 +394,8 @@ class TestBatchPositionCheck:
             {"symbol": "RELIANCE", "exchange": "NSE", "product": "MIS", "quantity": 0},
         ]
         with (
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=positionbook),
-            patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=-100.0),
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=positionbook),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=-100.0),
         ):
             await tracker.check_positions()
 
@@ -410,7 +410,7 @@ class TestBatchPositionCheck:
         tracker = PositionTracker(engine)
         tracker.register(_make_position())
 
-        with patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=None):
+        with patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=None):
             await tracker.check_positions()
 
         assert tracker.tracked_count == 1  # nothing removed
@@ -429,8 +429,8 @@ class TestBatchPositionCheck:
             {"symbol": "RELIANCE", "exchange": "NSE", "product": "MIS", "quantity": 0, "pnl": -150.0},
         ]
         with (
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=positionbook),
-            patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=-150.0),
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=positionbook),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=-150.0),
         ):
             await tracker.check_positions()
 
@@ -452,7 +452,7 @@ class TestBatchPositionCheck:
             {"symbol": "INFY", "exchange": "NSE", "product": "MIS", "quantity": 20, "pnl": 0},
         ]
         mock_pb = AsyncMock(return_value=positionbook)
-        with patch("signal_engine.tracker.fetch_positionbook", mock_pb):
+        with patch("signal_engine.engine.tracker.fetch_positionbook", mock_pb):
             await tracker.check_positions()
 
         # Exactly 1 API call, not 3
@@ -473,10 +473,10 @@ class TestOrphanSlCancel:
         tracker.register(pos)
 
         with (
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
-            patch("signal_engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value="rejected"),
-            patch("signal_engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[{"orderid": "ENTRY_REJ", "filled_quantity": 0}]),
-            patch("signal_engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True) as mock_cancel
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
+            patch("signal_engine.engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value="rejected"),
+            patch("signal_engine.engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[{"orderid": "ENTRY_REJ", "filled_quantity": 0}]),
+            patch("signal_engine.engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True) as mock_cancel
         ):
             await tracker.check_positions()
 
@@ -494,10 +494,10 @@ class TestOrphanSlCancel:
         tracker.register(pos)
 
         with (
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
-            patch("signal_engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value="rejected"),
-            patch("signal_engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[{"orderid": "ENTRY_LOG", "filled_quantity": 0}]),
-            patch("signal_engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True),
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
+            patch("signal_engine.engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value="rejected"),
+            patch("signal_engine.engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[{"orderid": "ENTRY_LOG", "filled_quantity": 0}]),
+            patch("signal_engine.engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True),
             capturing() as logs,
         ):
             await tracker.check_positions()
@@ -513,7 +513,7 @@ class TestOrphanSlCancel:
         to read the filled quantity of, the fill is UNKNOWN, never zero: the position stays
         tracked, its stop is NOT cancelled, CRITICAL is logged and the registry key is kept.
         The readable-zero release is in test_bug084_corrections.py."""
-        from signal_engine import executor
+        from signal_engine.engine import executor
 
         engine = _make_engine()
         engine._state(ORB).open_positions = 1
@@ -524,10 +524,10 @@ class TestOrphanSlCancel:
         tracker.register(pos)
 
         with (
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
-            patch("signal_engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value="complete"),
-            patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
-            patch("signal_engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True) as mock_cancel,
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
+            patch("signal_engine.engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value="complete"),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
+            patch("signal_engine.engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True) as mock_cancel,
             capturing() as logs,
         ):
             await tracker.check_positions()
@@ -553,11 +553,11 @@ class TestOrphanSlCancel:
         tracker.register(pos)
 
         with (
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
-            patch("signal_engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value="complete"),
-            patch("signal_engine.tracker.fetch_order_fill_price", new_callable=AsyncMock, return_value=None),
-            patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
-            patch("signal_engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True),
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
+            patch("signal_engine.engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value="complete"),
+            patch("signal_engine.engine.tracker.fetch_order_fill_price", new_callable=AsyncMock, return_value=None),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
+            patch("signal_engine.engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True),
             capturing() as logs,
         ):
             await tracker.check_positions()
@@ -577,10 +577,10 @@ class TestOrphanSlCancel:
         tracker.register(pos)
 
         with (
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
-            patch("signal_engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value="rejected"),
-            patch("signal_engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[{"orderid": "ENTRY_NOSL", "filled_quantity": 0}]),
-            patch("signal_engine.tracker.cancel_order", new_callable=AsyncMock) as mock_cancel
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
+            patch("signal_engine.engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value="rejected"),
+            patch("signal_engine.engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[{"orderid": "ENTRY_NOSL", "filled_quantity": 0}]),
+            patch("signal_engine.engine.tracker.cancel_order", new_callable=AsyncMock) as mock_cancel
         ):
             await tracker.check_positions()
 
@@ -603,8 +603,8 @@ class TestGuard2Timeout:
         tracker.register(pos)
 
         with (
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
-            patch("signal_engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value=""),
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
+            patch("signal_engine.engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value=""),
         ):
             await tracker.check_positions()
 
@@ -627,9 +627,9 @@ class TestGuard2Timeout:
         tracker.register(pos)
 
         with (
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
-            patch("signal_engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value=""),
-            patch("signal_engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True) as mock_cancel
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
+            patch("signal_engine.engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value=""),
+            patch("signal_engine.engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True) as mock_cancel
         ):
             await tracker.check_positions()
 
@@ -655,10 +655,10 @@ class TestGuard2Timeout:
         tracker.register(pos)
 
         with (
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[{"symbol": "RELIANCE", "exchange": "NSE", "product": "MIS", "quantity": 0}]),
-            patch("signal_engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value=""),
-            patch("signal_engine.tracker.cancel_order", new_callable=AsyncMock) as mock_cancel,
-            patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=1200.0),
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[{"symbol": "RELIANCE", "exchange": "NSE", "product": "MIS", "quantity": 0}]),
+            patch("signal_engine.engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value=""),
+            patch("signal_engine.engine.tracker.cancel_order", new_callable=AsyncMock) as mock_cancel,
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=1200.0),
             capturing() as logs,
         ):
             await tracker.check_positions()
@@ -696,10 +696,10 @@ class TestSLCancelledOnBrokerDetectedClose:
         book = [{"symbol": "SBIN", "quantity": 0, "ltp": 810.0, "today_realized_pnl": 100.0}]
 
         with (
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=book),
-            patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=100.0),
-            patch("signal_engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True) as mock_cancel,
-            patch("signal_engine.tracker.db.save_tracker_exit"),
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=book),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=100.0),
+            patch("signal_engine.engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True) as mock_cancel,
+            patch("signal_engine.engine.tracker.db.save_tracker_exit"),
             patch.object(tracker, "_position_too_young", return_value=False),
             patch.object(tracker, "_maybe_send_day_summary", new_callable=AsyncMock),
         ):
@@ -727,11 +727,11 @@ class TestFilledSLIsNotCancelled:
         book = [{"symbol": "SBIN", "quantity": 0, "ltp": 790.0, "today_realized_pnl": -100.0}]
 
         with (
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=book),
-            patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=-100.0),
-            patch("signal_engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value=status),
-            patch("signal_engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True) as mock_cancel,
-            patch("signal_engine.tracker.db.save_tracker_exit"),
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=book),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=-100.0),
+            patch("signal_engine.engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value=status),
+            patch("signal_engine.engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True) as mock_cancel,
+            patch("signal_engine.engine.tracker.db.save_tracker_exit"),
             patch.object(tracker, "_position_too_young", return_value=False),
             patch.object(tracker, "_maybe_send_day_summary", new_callable=AsyncMock),
         ):

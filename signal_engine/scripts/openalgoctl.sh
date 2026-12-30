@@ -179,7 +179,7 @@ signal_engine_running() {
     if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
         return 0
     fi
-    pgrep -f "$PROJECT_DIR/.venv/bin/python3 -m signal_engine.main" >/dev/null 2>&1
+    pgrep -f "$PROJECT_DIR/.venv/bin/python3 -m signal_engine.engine.main" >/dev/null 2>&1
 }
 
 kill_from_pidfile() {
@@ -207,7 +207,7 @@ kill_from_pidfile() {
     # a completely separate process the user started by hand. Match the exact
     # entrypoint this script itself starts instead.
     log "Killing Python processes (venv)..."
-    pkill -TERM -f "$venv_python -m signal_engine.main" 2>/dev/null || true
+    pkill -TERM -f "$venv_python -m signal_engine.engine.main" 2>/dev/null || true
 
     # signal_engine finishes its own shutdown after TERM (it drains orders still in flight, then
     # closes its connections), which takes longer than 2 s. A -9 in the middle of that leaves an
@@ -250,7 +250,7 @@ kill_from_pidfile() {
         [ -n "$old_signal" ] && kill -9 "$old_signal" 2>/dev/null || true
         [ -n "$old_app" ]    && kill -9 "$old_app"    2>/dev/null || true
     fi
-    pkill -9 -f "$venv_python -m signal_engine.main" 2>/dev/null || true
+    pkill -9 -f "$venv_python -m signal_engine.engine.main" 2>/dev/null || true
     pkill -9 -f "$venv_python app.py"                2>/dev/null || true
 
     rm -f "$PID_FILE"
@@ -429,7 +429,7 @@ bootstrap() {
 
     # Start Signal Engine
     log "Starting Signal Engine..."
-    "$UV_BIN" run python -m signal_engine.main &
+    "$UV_BIN" run python -m signal_engine.engine.main &
     SIGNAL_PID=$!
 
     # Update PID file with both PIDs
@@ -626,7 +626,7 @@ cmd_run() {
         log "Restarting signal engine (attempt $_RESTART_COUNT/$_MAX_RESTARTS)..."
         sleep 5
 
-        "$UV_BIN" run python -m signal_engine.main &
+        "$UV_BIN" run python -m signal_engine.engine.main &
         SIGNAL_PID=$!
         _last_start=$SECONDS
 

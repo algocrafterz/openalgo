@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import startup
+from signal_engine.engine import startup
 from signal_engine.tests.instant_backoff import instant_backoff  # noqa: F401
 
 pytestmark = pytest.mark.usefixtures("instant_backoff")
@@ -79,9 +79,9 @@ class TestCncPositionIsNotBookedAsClosed:
 
         with (
             _settings(strategy_profiles={"RSI-TP-MR": {"product": "CNC"}}),
-            patch("signal_engine.db.fetch_all_open_positions", return_value=locally_open),
-            patch("signal_engine.db.save_reconciled_exit") as save_exit,
-            patch("signal_engine.api_client.fetch_positionbook", AsyncMock(return_value=book)),
+            patch("signal_engine.engine.db.fetch_all_open_positions", return_value=locally_open),
+            patch("signal_engine.engine.db.save_reconciled_exit") as save_exit,
+            patch("signal_engine.engine.api_client.fetch_positionbook", AsyncMock(return_value=book)),
             patch.object(startup, "_recover_sl_order_ids", AsyncMock(return_value={})),
             patch.object(startup, "_restore_tracker_positions", return_value=0),
         ):
@@ -117,8 +117,8 @@ class TestIdleStrategyCountersAreCorrected:
 
         with (
             _settings(),
-            patch("signal_engine.db.fetch_all_open_positions", return_value=locally_open),
-            patch("signal_engine.api_client.fetch_positionbook", AsyncMock(return_value=book)),
+            patch("signal_engine.engine.db.fetch_all_open_positions", return_value=locally_open),
+            patch("signal_engine.engine.api_client.fetch_positionbook", AsyncMock(return_value=book)),
             patch.object(startup, "_recover_sl_order_ids", AsyncMock(return_value={})),
             patch.object(startup, "_restore_tracker_positions", return_value=0),
         ):
@@ -152,7 +152,7 @@ class TestEntryTradeAttribution:
         with (
             _settings(strategy_profiles={"ORB": {}, "BREAKOUT": {}}),
             patch(
-                "signal_engine.startup.fetch_last_entry_trade",
+                "signal_engine.engine.startup.fetch_last_entry_trade",
                 side_effect=lambda sym, strat: rows.get((sym, strat)),
             ),
         ):
@@ -184,7 +184,7 @@ class TestEntryTradeAttribution:
         with (
             _settings(strategy_profiles={"ORB": {}, "BREAKOUT": {}}),
             patch(
-                "signal_engine.startup.fetch_last_entry_trade",
+                "signal_engine.engine.startup.fetch_last_entry_trade",
                 side_effect=lambda sym, strat: rows.get((sym, strat)),
             ),
         ):
@@ -215,7 +215,7 @@ class TestEntryTradeAttribution:
         with (
             _settings(strategy_profiles={"ORB": {}, "BREAKOUT": {}}),
             patch(
-                "signal_engine.startup.fetch_last_entry_trade",
+                "signal_engine.engine.startup.fetch_last_entry_trade",
                 side_effect=lambda sym, strat: rows.get((sym, strat)),
             ),
         ):
@@ -225,7 +225,7 @@ class TestEntryTradeAttribution:
     def test_no_rows_at_all_returns_none(self):
         with (
             _settings(strategy_profiles={"ORB": {}}),
-            patch("signal_engine.startup.fetch_last_entry_trade", return_value=None),
+            patch("signal_engine.engine.startup.fetch_last_entry_trade", return_value=None),
         ):
             found, _ = startup._lookup_entry_trade("SBIN", broker_qty=100, is_long=True)
         assert found is None
@@ -268,7 +268,7 @@ class TestMultiLegRestoreSplitsEachEntry:
         with (
             _settings(strategy_profiles={"BREAKINGTRADE": {}, "BREAKINGTRADE-WATCHLIST": {}}),
             patch(
-                "signal_engine.startup.fetch_last_entry_trade",
+                "signal_engine.engine.startup.fetch_last_entry_trade",
                 side_effect=lambda sym, strat: self._APLAPOLLO_ROWS.get((sym, strat)),
             ),
         ):
@@ -291,7 +291,7 @@ class TestMultiLegRestoreSplitsEachEntry:
         with (
             _settings(strategy_profiles={}),
             patch(
-                "signal_engine.startup.fetch_last_entry_trade",
+                "signal_engine.engine.startup.fetch_last_entry_trade",
                 side_effect=lambda sym, strat: rows.get((sym, strat)),
             ),
         ):
@@ -326,7 +326,7 @@ class TestMultiLegRestoreSplitsEachEntry:
         with (
             _settings(strategy_profiles={"ORB": {}, "BREAKOUT": {}}),
             patch(
-                "signal_engine.startup.fetch_last_entry_trade",
+                "signal_engine.engine.startup.fetch_last_entry_trade",
                 side_effect=lambda sym, strat: rows.get((sym, strat)),
             ),
         ):
@@ -334,7 +334,7 @@ class TestMultiLegRestoreSplitsEachEntry:
         assert len(legs) == 1  # 50 + 40 != 999 — no clean split, single best match instead
 
     def test_restore_registers_one_tracked_position_per_leg_with_its_own_quantity(self):
-        from signal_engine.startup import _restore_tracker_positions
+        from signal_engine.engine.startup import _restore_tracker_positions
 
         class _Tracker:
             def __init__(self):
@@ -374,7 +374,7 @@ class TestMultiLegRestoreSplitsEachEntry:
                 },
             ),
         ]
-        with patch("signal_engine.startup._lookup_entry_legs", return_value=legs):
+        with patch("signal_engine.engine.startup._lookup_entry_legs", return_value=legs):
             restored = _restore_tracker_positions(
                 tracker,
                 broker_positions,
@@ -428,7 +428,7 @@ class TestRestoredLegKeepsItsOwnFill:
 
     def _restore(self, broker_positions, legs):
         tracker = self._Tracker()
-        with patch("signal_engine.startup._lookup_entry_legs", return_value=legs):
+        with patch("signal_engine.engine.startup._lookup_entry_legs", return_value=legs):
             startup._restore_tracker_positions(tracker, broker_positions, "MIS", sl_orders={})
         return {p.strategy: p for p in tracker.registered}
 
@@ -458,7 +458,7 @@ class TestRestoredLegKeepsItsOwnFill:
 def test_fetch_last_entry_trade_returns_the_recorded_fill(tmp_path, monkeypatch):
     import sqlite3
 
-    from signal_engine import db
+    from signal_engine.engine import db
 
     path = tmp_path / "trades.db"
     conn = sqlite3.connect(path)

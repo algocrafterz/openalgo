@@ -894,7 +894,7 @@ api:
   sl_timeout_settle_seconds: 3.0
 
 # ── Orphan-position detector and entry-hold escalation (2026-12-30) ─────────
-# Read by signal_engine/orphan_config.py. Every key is required; a missing or invalid key stops the
+# Read by signal_engine/engine/orphan_config.py. Every key is required; a missing or invalid key stops the
 # engine at start-up (no silent default). ALERT ONLY: nothing here places or cancels an order. An
 # alert is a CRITICAL log line (the engine has no outgoing push channel since November 2026).
 orphan_watch:

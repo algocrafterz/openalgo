@@ -16,9 +16,9 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine import runtime, startup
-from signal_engine.risk_store import RiskStore
-from signal_engine.runtime import build_risk_engine
+from signal_engine.engine import runtime, startup
+from signal_engine.engine.risk_store import RiskStore
+from signal_engine.engine.runtime import build_risk_engine
 from signal_engine.tests.pipeline.test_breakout_py_paper import with_archived_breakout_py
 from signal_engine.tests.pipeline.test_startup_runner import _engine_patches
 

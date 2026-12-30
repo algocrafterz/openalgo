@@ -45,7 +45,7 @@ def test_a_past_day_without_a_saved_snapshot_is_reported_not_fetched_and_writes_
 def test_the_funds_reconciliation_is_not_applicable_for_a_past_day_and_calls_no_broker(
     monkeypatch,
 ):
-    from signal_engine import reconcile
+    from signal_engine.engine import reconcile
 
     monkeypatch.setattr(eod_review, "ist_today", lambda: TODAY)
 
@@ -58,7 +58,7 @@ def test_the_funds_reconciliation_is_not_applicable_for_a_past_day_and_calls_no_
 
 
 def test_the_funds_reconciliation_still_runs_for_today(monkeypatch):
-    from signal_engine import reconcile
+    from signal_engine.engine import reconcile
 
     monkeypatch.setattr(eod_review, "ist_today", lambda: TODAY)
     called = []

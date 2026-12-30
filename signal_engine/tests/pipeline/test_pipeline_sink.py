@@ -2,7 +2,7 @@
 
 import asyncio
 
-from signal_engine.models import Direction, Signal
+from signal_engine.engine.models import Direction, Signal
 from signal_engine.pipeline.sink import RecordingSink
 
 
@@ -31,7 +31,7 @@ class TestDispatchSink:
         import asyncio
         from unittest.mock import AsyncMock
 
-        from signal_engine.models import Direction, Signal
+        from signal_engine.engine.models import Direction, Signal
         from signal_engine.pipeline.sink import DispatchSink
 
         dispatch = AsyncMock()
@@ -49,7 +49,7 @@ class TestDispatchSink:
 
         import pytest
 
-        from signal_engine.models import Direction, Signal
+        from signal_engine.engine.models import Direction, Signal
         from signal_engine.pipeline.sink import DispatchSink
 
         sink = DispatchSink(AsyncMock(side_effect=RuntimeError("boom")))

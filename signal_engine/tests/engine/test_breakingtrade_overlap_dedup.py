@@ -13,9 +13,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import db
-from signal_engine.models import Action, Direction, Order, OrderStatus, Signal, TradeResult
-from signal_engine.tracker import TradeRecord, _dedupe_breakingtrade_overlap
+from signal_engine.engine import db
+from signal_engine.engine.models import Action, Direction, Order, OrderStatus, Signal, TradeResult
+from signal_engine.engine.tracker import TradeRecord, _dedupe_breakingtrade_overlap
 
 
 @pytest.fixture(autouse=True)
@@ -99,7 +99,7 @@ class TestDedupeAppliesToTheDaySummary:
     Telegram notifications were removed in November 2026)."""
 
     def _tracker(self):
-        from signal_engine.tracker import PositionTracker
+        from signal_engine.engine.tracker import PositionTracker
 
         risk = MagicMock()
         risk.total_last_known_capital.return_value = 100_000.0
@@ -108,9 +108,9 @@ class TestDedupeAppliesToTheDaySummary:
 
     async def _summary(self, tracker):
         """Run the summary step; return the trade count it marked the day with."""
-        with patch("signal_engine.tracker._summary_already_sent_today", return_value=False), \
-             patch("signal_engine.tracker._mark_summary_sent") as mark, \
-             patch("signal_engine.reconcile.check_and_alert", AsyncMock()):
+        with patch("signal_engine.engine.tracker._summary_already_sent_today", return_value=False), \
+             patch("signal_engine.engine.tracker._mark_summary_sent") as mark, \
+             patch("signal_engine.engine.reconcile.check_and_alert", AsyncMock()):
             await tracker.send_day_summary()
         mark.assert_called_once()
         return mark.call_args.args[0]

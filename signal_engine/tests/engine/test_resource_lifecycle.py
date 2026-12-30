@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import api_client, db, startup
+from signal_engine.engine import api_client, db, startup
 
 
 @pytest.fixture(autouse=True)

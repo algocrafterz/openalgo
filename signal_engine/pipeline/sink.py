@@ -17,7 +17,7 @@ from typing import Protocol
 import pandas as pd
 from loguru import logger
 
-from signal_engine.models import Signal
+from signal_engine.engine.models import Signal
 
 
 class ExecutionSink(Protocol):
@@ -85,7 +85,7 @@ class DispatchSink:
         self._phase = phase
 
     async def _paper_allowed(self, signal: Signal) -> bool:
-        from signal_engine import mode_guard
+        from signal_engine.engine import mode_guard
 
         try:
             phase = await (self._phase or mode_guard.current_phase)()

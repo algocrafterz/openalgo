@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine import main, mode_guard
+from signal_engine.engine import main, mode_guard
 from signal_engine.tests.conftest import make_signal as _make_signal
 
 

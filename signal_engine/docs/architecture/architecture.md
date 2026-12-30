@@ -11,7 +11,7 @@ Related: [execution-flow.md](execution-flow.md) (runtime lifecycle),
 
 ## What it is
 
-One long-running asyncio process (`python -m signal_engine.main`) that turns trade signals into
+One long-running asyncio process (`python -m signal_engine.engine.main`) that turns trade signals into
 OpenAlgo orders and manages the resulting positions. Signals come from two sources:
 
 1. **Telegram alerts** (TradingView Pine strategies, and the BreakingTrade poller's bot posts),

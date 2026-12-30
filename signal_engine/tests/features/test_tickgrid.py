@@ -17,7 +17,7 @@ class TestRoundingParityWithTheExecutor:
 
     @pytest.mark.parametrize("direction", ["nearest", "down", "up"])
     def test_pure_rounding_equals_executor_round_to_tick(self, direction):
-        from signal_engine.executor import round_to_tick
+        from signal_engine.engine.executor import round_to_tick
 
         for price in self.PRICES:
             assert round_to_safe_tick(price, direction) == round_to_tick(price, direction), price

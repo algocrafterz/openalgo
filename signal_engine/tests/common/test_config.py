@@ -240,7 +240,7 @@ class TestRiskEngineRejectsUnknownMode:
     """RiskEngine must fail fast on unknown sizing mode, not silently default to qty=1."""
 
     def test_unknown_mode_raises(self):
-        from signal_engine.risk import RiskEngine
+        from signal_engine.engine.risk import RiskEngine
         from signal_engine.tests.conftest import make_signal
 
         engine = RiskEngine(

@@ -8,15 +8,15 @@ import pytest
 import yaml
 
 from signal_engine.common.config import ConfigError, _build_settings, settings
-from signal_engine.models import Direction
+from signal_engine.engine.models import Direction
 from signal_engine.pipeline import single_source
 from signal_engine.pipeline.exit_driver import ExitDriver, TargetExitDriver, plan_for
 from signal_engine.pipeline.service import STRATEGY_FACTORIES, build_exits
 from signal_engine.pipeline.signals import fire_to_signal
 from signal_engine.pipeline.strategies.orb import TAG, OrbStrategy
-from signal_engine.strategies import REGISTRY
+from signal_engine.engine.strategies import REGISTRY
 from signal_engine.common.timeutils import IST
-from signal_engine.tracker import TrackedPosition
+from signal_engine.engine.tracker import TrackedPosition
 
 from signal_engine.tests.common.test_config import RUNNER_CFG, TestValidConfigLoadsSuccessfully
 from signal_engine.tests.strategy_core.test_orb_core import DAY, _breakout_day, _frame
@@ -45,7 +45,7 @@ class TestStrategyAdapter:
 
     def test_trigger_family_names_no_key_level(self):
         # main.structural_runner_sl must fall back to the TP1 buffer rule, as for a Pine ORB alert
-        from signal_engine.main import _LEVEL_CONTEXT_KEYS
+        from signal_engine.engine.main import _LEVEL_CONTEXT_KEYS
 
         assert "ORB15" not in _LEVEL_CONTEXT_KEYS
 
@@ -163,7 +163,7 @@ class TestExitPlanAndOwner:
         assert len(e.universe) == 24 and "BHEL" not in e.universe
 
     def test_the_tracker_keeps_its_exits_for_orb_py(self):
-        from signal_engine.tracker import _ladder_owns_exits
+        from signal_engine.engine.tracker import _ladder_owns_exits
 
         assert _ladder_owns_exits(settings, "ORB-PY") is False
         assert _ladder_owns_exits(settings, "EVWAP-EARLY-PY") is True

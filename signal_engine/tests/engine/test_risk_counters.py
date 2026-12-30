@@ -4,7 +4,7 @@ from datetime import datetime as _dt
 from datetime import timedelta as _td
 from unittest.mock import patch
 
-from signal_engine.risk_store import RiskStore
+from signal_engine.engine.risk_store import RiskStore
 from signal_engine.tests.risk_fixtures import _engine
 
 STRATEGY = "ORB"
@@ -233,7 +233,7 @@ class TestRestartSafeCounters:
         # finds the row this test wrote a moment ago under the still-current date.
         tomorrow = _dt.now() + _td(days=1)
         engine._current_day = -1
-        with patch("signal_engine.risk.datetime") as mock_dt:
+        with patch("signal_engine.engine.risk.datetime") as mock_dt:
             mock_dt.now.return_value = tomorrow
             engine.check_exposure(STRATEGY)
             row = store.load(STRATEGY, "live", tomorrow.date())
@@ -285,7 +285,7 @@ class TestRestartSafeCounters:
         # forward alongside the `_current_day` flip.
         tomorrow = _dt.now() + _td(days=1)
         engine._current_day = -1
-        with patch("signal_engine.risk.datetime") as mock_dt:
+        with patch("signal_engine.engine.risk.datetime") as mock_dt:
             mock_dt.now.return_value = tomorrow
             engine.check_exposure(STRATEGY)
             assert engine._state(STRATEGY).day_start_capital == 0.0

@@ -26,9 +26,9 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine import executor
+from signal_engine.engine import executor
 from signal_engine.common.config import settings as _real_settings
-from signal_engine.models import Direction, OrderStatus, TradeResult
+from signal_engine.engine.models import Direction, OrderStatus, TradeResult
 from signal_engine.tests.engine.test_stop_pending_duplicates import (
     INFLIGHT,
     STRAT,
@@ -157,8 +157,8 @@ def _stack(venue, clock):
         patch.object(executor, "send_order", venue.send),
         patch.object(executor, "time", clock),
         patch.object(executor.asyncio, "sleep", AsyncMock()),
-        patch("signal_engine.api_client.fetch_orderbook", venue.book),
-        patch("signal_engine.api_client.cancel_order", venue.cancel),
+        patch("signal_engine.engine.api_client.fetch_orderbook", venue.book),
+        patch("signal_engine.engine.api_client.cancel_order", venue.cancel),
     ):
         stack.enter_context(cm)
     return stack
@@ -568,7 +568,7 @@ class TestSameShapeCarryOver:
     ):
         clock = _FakeClock()
         v = ShapeVenue(clock)
-        flag = patch("signal_engine.db.flag_data_quality", return_value=1)
+        flag = patch("signal_engine.engine.db.flag_data_quality", return_value=1)
         with _stack(v, clock), flag as flagged:
             await _old_episode(v, clock, oid=PFC_OLD)
             clock.at(13, 28, 0)
@@ -587,7 +587,7 @@ class TestSameShapeCarryOver:
         assert logged.has(
             f"STOP CARRIED OVER | PFC [{STRAT}]: stop {PFC_OLD} placed for entry E1 now protects entry E2"
         )
-        from signal_engine import db
+        from signal_engine.engine import db
 
         flagged.assert_called_once()
         args = flagged.call_args.args
@@ -600,7 +600,7 @@ class TestSameShapeCarryOver:
         v = ShapeVenue(clock)
         with (
             _stack(v, clock),
-            patch("signal_engine.db.flag_data_quality", return_value=1) as flagged,
+            patch("signal_engine.engine.db.flag_data_quality", return_value=1) as flagged,
         ):
             await _old_episode(v, clock, oid=PFC_OLD)
             old_stamp = executor._INFLIGHT_SEEN[key("PFC")]
@@ -642,7 +642,7 @@ class TestSameShapeCarryOver:
     async def test_flag_raising_does_not_break_the_stop_path(self, logged):
         clock = _FakeClock()
         v = ShapeVenue(clock)
-        boom = patch("signal_engine.db.flag_data_quality", side_effect=RuntimeError("db locked"))
+        boom = patch("signal_engine.engine.db.flag_data_quality", side_effect=RuntimeError("db locked"))
         with _stack(v, clock), boom:
             await _old_episode(v, clock, oid=PFC_OLD)
             v.land("PFC", 100, trig(250.0))
@@ -655,7 +655,7 @@ class TestSameShapeCarryOver:
     async def test_db_write_failing_inside_the_flag_is_logged_and_the_stop_is_kept(self, logged):
         clock = _FakeClock()
         v = ShapeVenue(clock)
-        nodb = patch("signal_engine.db._get_connection", side_effect=OSError("disk I/O error"))
+        nodb = patch("signal_engine.engine.db._get_connection", side_effect=OSError("disk I/O error"))
         with _stack(v, clock), nodb:
             await _old_episode(v, clock, oid=PFC_OLD)
             v.land("PFC", 100, trig(250.0))
@@ -823,7 +823,7 @@ class TestTwoKeysAndRestart:
     async def test_pfc_different_shape_and_bse_same_shape_at_once(self):
         clock = _FakeClock()
         v = ShapeVenue(clock)
-        with _stack(v, clock), patch("signal_engine.db.flag_data_quality", return_value=1):
+        with _stack(v, clock), patch("signal_engine.engine.db.flag_data_quality", return_value=1):
             await _old_episode(v, clock, "PFC", 100, 250.0, owner="P1", oid=PFC_OLD)
             await _old_episode(v, clock, "BSE", 10, 2500.0, owner="B1", oid=BSE_OLD)
             clock.at(13, 28, 30)
@@ -892,7 +892,7 @@ class TestCallSitesPassOwner:
     async def test_runner_stop_passes_the_entry_order_id(self):
         from types import SimpleNamespace
 
-        from signal_engine import main
+        from signal_engine.engine import main
 
         pos = SimpleNamespace(
             symbol="PFC",
@@ -931,7 +931,7 @@ class _TrackerReplay:
     resolver and the missing-stop retry are due on every poll."""
 
     def __init__(self, clock, venue):
-        from signal_engine.tracker import PositionTracker
+        from signal_engine.engine.tracker import PositionTracker
 
         engine = _make_engine()
         engine._state(ORB).open_positions = 1
@@ -942,9 +942,9 @@ class _TrackerReplay:
 
     def contexts(self):
         return (
-            patch("signal_engine.tracker.fetch_orderbook", self.venue.book),
+            patch("signal_engine.engine.tracker.fetch_orderbook", self.venue.book),
             patch(
-                "signal_engine.tracker.fetch_positionbook",
+                "signal_engine.engine.tracker.fetch_positionbook",
                 AsyncMock(side_effect=lambda: list(self.positionbook)),
             ),
         )
@@ -1050,7 +1050,7 @@ class TestThroughTheTracker:
         with (
             _stack(v, clock),
             ExitStack() as s,
-            patch("signal_engine.db.flag_data_quality", return_value=1) as flagged,
+            patch("signal_engine.engine.db.flag_data_quality", return_value=1) as flagged,
         ):
             for cm in r.contexts():
                 s.enter_context(cm)
@@ -1134,7 +1134,7 @@ class TestReviewFindings:
         clock = _FakeClock()
         v = ShapeVenue(clock)
         out = {}
-        with _stack(v, clock), patch("signal_engine.db.flag_data_quality", return_value=1):
+        with _stack(v, clock), patch("signal_engine.engine.db.flag_data_quality", return_value=1):
             await _old_episode(v, clock, oid=PFC_OLD)
             clock.at(13, 28, 0)
             await _exit_sweep(v)

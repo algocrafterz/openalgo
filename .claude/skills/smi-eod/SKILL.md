@@ -56,7 +56,7 @@ session exercised gets checked against the evidence it was found with.
 
 ### TRADE — reconciliation mismatch (`Engine (trades.db): X | Broker (OpenAlgo): Y`)
 
-This is `signal_engine/reconcile.py`'s canary (`TOLERANCE_RUPEES = 1.0`) — it never lies about
+This is `signal_engine/engine/reconcile.py`'s canary (`TOLERANCE_RUPEES = 1.0`) — it never lies about
 *whether* the two numbers differ, but the difference has more than one possible cause. Investigate
 before assuming which one, in this order:
 

@@ -6,7 +6,7 @@ Checked by reading the code and by read-only queries on 2026-11-15. Do not assum
 
 There is no `is_sandbox` column. The mode is a text value. Paper = `analyze`. Live = `live`.
 The mode of the whole OpenAlgo app comes from one toggle (`get_analyze_mode()`). It is not per strategy.
-The engine takes the phase from OpenAlgo (`signal_engine/mode_guard.py`). A mid-session flip halts new entries. It does not relabel old rows.
+The engine takes the phase from OpenAlgo (`signal_engine/engine/mode_guard.py`). A mid-session flip halts new entries. It does not relabel old rows.
 
 | Item | Paper | Live |
 | --- | --- | --- |

@@ -118,7 +118,7 @@ were never modified for behaviour, only relocated when their file was split.
 Decomposition *adds* lines — signatures and docstrings — so splitting the god-functions moved
 the number very little even after 260 lines went to `startup.py`. Closing the gap means moving
 the entry and exit pipelines into their own modules, but both read the module-level `tracker`
-and `risk_engine` singletons that ~380 `patch("signal_engine.main.X")` targets bind to. The
+and `risk_engine` singletons that ~380 `patch("signal_engine.engine.main.X")` targets bind to. The
 options are (a) thread an explicit dependency object through the pipeline functions — zero test
 churn, but a `deps.` prefix on every external call, or (b) move the singletons to `runtime.py`
 and rewrite those patch targets. Neither is worth doing silently on live-money code; navigability,

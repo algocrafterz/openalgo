@@ -9,9 +9,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from signal_engine import runtime
+from signal_engine.engine import runtime
 from signal_engine.common.config import RunnerStrategy
-from signal_engine.risk import RiskEngine
+from signal_engine.engine.risk import RiskEngine
 from signal_engine.tests.risk_fixtures import _engine
 
 PY = "BREAKOUT-PY"

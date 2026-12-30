@@ -6,10 +6,10 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine.strategies import ORB
+from signal_engine.engine.strategies import ORB
 from signal_engine.tests.log_capture import capturing
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
-from signal_engine.tracker import _FILL_PROCEED, PositionTracker
+from signal_engine.engine.tracker import _FILL_PROCEED, PositionTracker
 
 
 def _tracker(**pos_kw):
@@ -21,7 +21,7 @@ def _tracker(**pos_kw):
 
 async def _audit(tracker, rows):
     with (
-        patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=rows)),
+        patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=rows)),
         capturing() as logged,
     ):
         await tracker._audit_duplicate_stops()
@@ -72,8 +72,8 @@ async def test_an_entry_confirmed_complete_records_its_fill_price():
     tracker.register(pos)
     pos.fill_price = 0.0
     with (
-        patch("signal_engine.tracker.fetch_order_status", AsyncMock(return_value="complete")),
-        patch("signal_engine.tracker.fetch_order_fill_price", AsyncMock(return_value=2501.5)),
+        patch("signal_engine.engine.tracker.fetch_order_status", AsyncMock(return_value="complete")),
+        patch("signal_engine.engine.tracker.fetch_order_fill_price", AsyncMock(return_value=2501.5)),
     ):
         out = await tracker._verify_unconfirmed_fill("k", pos, timedelta(minutes=5), _Cfg())
     assert out == _FILL_PROCEED and pos.fill_price == 2501.5
@@ -86,8 +86,8 @@ async def test_an_unreadable_entry_fill_falls_back_to_the_entry_price():
     tracker.register(pos)
     pos.fill_price = 0.0
     with (
-        patch("signal_engine.tracker.fetch_order_status", AsyncMock(return_value="complete")),
-        patch("signal_engine.tracker.fetch_order_fill_price", AsyncMock(return_value=None)),
+        patch("signal_engine.engine.tracker.fetch_order_status", AsyncMock(return_value="complete")),
+        patch("signal_engine.engine.tracker.fetch_order_fill_price", AsyncMock(return_value=None)),
     ):
         await tracker._verify_unconfirmed_fill("k", pos, timedelta(minutes=5), _Cfg())
     assert pos.fill_price == pos.entry_price

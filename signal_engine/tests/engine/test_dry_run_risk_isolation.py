@@ -13,8 +13,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine.risk_store import RiskStore
-from signal_engine.runtime import build_risk_engine
+from signal_engine.engine.risk_store import RiskStore
+from signal_engine.engine.runtime import build_risk_engine
 
 SANDBOX_CAPITAL = 100000.0
 LIVE_CAPITAL = 20000.0
@@ -26,11 +26,11 @@ def _store_must_not_open(*_args, **_kwargs):
 
 
 async def _dry_run(mode, capital=SANDBOX_CAPITAL):
-    from signal_engine import smoke_test
+    from signal_engine.engine import smoke_test
 
     with (
-        patch("signal_engine.api_client.fetch_available_capital", AsyncMock(return_value=capital)),
-        patch("signal_engine.api_client.fetch_trading_mode", AsyncMock(return_value=mode)),
+        patch("signal_engine.engine.api_client.fetch_available_capital", AsyncMock(return_value=capital)),
+        patch("signal_engine.engine.api_client.fetch_trading_mode", AsyncMock(return_value=mode)),
     ):
         return await smoke_test.dry_run_entry_pipeline()
 
@@ -49,7 +49,7 @@ def _expected_qty(capital):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", MODES, ids=["analyze", "live"])
 async def test_dry_run_opens_no_risk_store(mode):
-    with patch("signal_engine.smoke_test.RiskStore", side_effect=_store_must_not_open):
+    with patch("signal_engine.engine.smoke_test.RiskStore", side_effect=_store_must_not_open):
         msg = await _dry_run(mode)
 
     qty = _expected_qty(SANDBOX_CAPITAL)
@@ -63,7 +63,7 @@ async def test_dry_run_opens_no_risk_store(mode):
 async def test_dry_run_leaves_the_risk_db_without_rows(mode, tmp_path, monkeypatch):
     db = tmp_path / "risk.db"
     RiskStore(str(db)).close()  # the table exists, as it does on a real install
-    monkeypatch.setattr("signal_engine.smoke_test.RISK_DB_PATH", str(db))
+    monkeypatch.setattr("signal_engine.engine.smoke_test.RISK_DB_PATH", str(db))
 
     await _dry_run(mode)
 
@@ -78,7 +78,7 @@ async def test_dry_run_leaves_the_risk_db_without_rows(mode, tmp_path, monkeypat
 @pytest.mark.parametrize("mode", MODES, ids=["analyze", "live"])
 async def test_later_live_session_sizes_off_its_own_capital(mode, tmp_path, monkeypatch):
     db = str(tmp_path / "risk.db")
-    monkeypatch.setattr("signal_engine.smoke_test.RISK_DB_PATH", db)
+    monkeypatch.setattr("signal_engine.engine.smoke_test.RISK_DB_PATH", db)
 
     await _dry_run(mode, capital=SANDBOX_CAPITAL)
 
@@ -95,7 +95,7 @@ async def test_dry_run_sizes_off_fresh_capital_and_keeps_the_cached_day_start(
     db = str(tmp_path / "risk.db")
     with RiskStore(db) as store:
         build_risk_engine(store, trade_mode="live").get_sizing_capital(LIVE_CAPITAL, "ORB")
-    monkeypatch.setattr("signal_engine.smoke_test.RISK_DB_PATH", db)
+    monkeypatch.setattr("signal_engine.engine.smoke_test.RISK_DB_PATH", db)
 
     msg = await _dry_run(("live", False), capital=SANDBOX_CAPITAL)
 

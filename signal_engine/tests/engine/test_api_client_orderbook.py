@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import api_client
+from signal_engine.engine import api_client
 
 
 def _mock_client(payload, status_code=200):
@@ -45,6 +45,6 @@ class TestFetchOrderbook:
         client.__aenter__ = AsyncMock(return_value=client)
         client.__aexit__ = AsyncMock(return_value=False)
         with patch("httpx.AsyncClient", return_value=client), \
-             patch("signal_engine.api_client.asyncio.sleep", AsyncMock()):
+             patch("signal_engine.engine.api_client.asyncio.sleep", AsyncMock()):
             assert await api_client.fetch_orderbook() is None
         assert client.post.await_count == 3

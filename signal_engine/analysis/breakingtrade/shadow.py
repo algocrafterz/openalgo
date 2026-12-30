@@ -21,7 +21,7 @@ import argparse
 from collections.abc import Callable
 from datetime import date, timedelta
 
-from signal_engine import db
+from signal_engine.engine import db
 from signal_engine.analysis.breakingtrade import alerts
 from signal_engine.common.timeutils import ist_today
 

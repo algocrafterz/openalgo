@@ -11,10 +11,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 
-from signal_engine import order_reconcile as oc
-from signal_engine.executor import send_order
-from signal_engine.main import _send_exit_with_retries
-from signal_engine.models import Action, Direction, Order, OrderStatus
+from signal_engine.engine import order_reconcile as oc
+from signal_engine.engine.executor import send_order
+from signal_engine.engine.main import _send_exit_with_retries
+from signal_engine.engine.models import Action, Direction, Order, OrderStatus
 
 ORDER = Order(symbol="SBIN", exchange="NSE", action=Action.SELL, quantity=10, price=0.0,
               order_type="MARKET", product="MIS", strategy_tag="T")
@@ -140,11 +140,11 @@ async def test_exit_that_gets_500_is_not_resent_while_the_book_cannot_prove_it_a
     try:
         with (
             patch("httpx.AsyncClient", return_value=client),
-            patch("signal_engine.main.settings", settings),
-            patch("signal_engine.main.fetch_orderbook", AsyncMock(return_value=None)),
-            patch("signal_engine.main.tracker",
+            patch("signal_engine.engine.main.settings", settings),
+            patch("signal_engine.engine.main.fetch_orderbook", AsyncMock(return_value=None)),
+            patch("signal_engine.engine.main.tracker",
                   MagicMock(fetch_own_position=AsyncMock(return_value=None))),
-            patch("signal_engine.order_reconcile.asyncio", SimpleNamespace(sleep=AsyncMock()))
+            patch("signal_engine.engine.order_reconcile.asyncio", SimpleNamespace(sleep=AsyncMock()))
         ):
             result = await _send_exit_with_retries(ORDER, pos)
         assert post.await_count == 1

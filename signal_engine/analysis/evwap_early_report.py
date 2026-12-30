@@ -338,7 +338,7 @@ def main(argv: list[str] | None = None) -> int:
     if df.empty:
         print(f"no {TAG} diagnostics records for {', '.join(args.day)}")
         return 0
-    from signal_engine import db
+    from signal_engine.engine import db
 
     closes: dict[str, dict] = {}
     for day in args.day:

@@ -508,7 +508,7 @@ class TestListenerIntegration:
         for forbidden in (
             "on_message(",
             "import main",
-            "signal_engine.main",
+            "signal_engine.engine.main",
             "send_order",
             "trades.db",
         ):

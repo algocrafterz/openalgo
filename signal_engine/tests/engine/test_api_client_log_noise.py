@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from loguru import logger
 
-from signal_engine import api_client
+from signal_engine.engine import api_client
 
 FAKE_KEY = "FAKEKEY-abc123-secret"
 
@@ -241,7 +241,7 @@ class TestCancelSignatureStability:
                 logger.remove(sink)
             warn = [m for lvl, m in records if lvl == "WARNING"]
             assert len(warn) == 1
-            sigs.add(logscan.normalize(logs.signature("signal_engine.api_client", warn[0])))
+            sigs.add(logscan.normalize(logs.signature("signal_engine.engine.api_client", warn[0])))
             infos += [m for lvl, m in records if lvl == "INFO"]
         assert len(sigs) <= 2, sigs
         assert len(infos) == len(BODIES_400)

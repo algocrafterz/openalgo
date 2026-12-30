@@ -48,7 +48,7 @@ class TestBadFillCondition:
         assert tp.bad_fill(LONG, 100.0, 98.0, 104.0, None, 0.5).violated is False
 
     def test_the_kinds_are_the_ledger_exit_types(self):
-        from signal_engine import db
+        from signal_engine.engine import db
 
         assert tp.SLIPPAGE == db.EXIT_ENTRY_REJECTED_SLIPPAGE
         assert tp.STOP_BREACHED == db.EXIT_ENTRY_REJECTED_STOP_BREACHED

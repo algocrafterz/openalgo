@@ -6,14 +6,14 @@ import sqlite3
 
 import pytest
 
-from signal_engine.db import _get_connection, fetch_all_open_positions, save, save_reconciled_exit
-from signal_engine.models import (
+from signal_engine.engine.db import _get_connection, fetch_all_open_positions, save, save_reconciled_exit
+from signal_engine.engine.models import (
     Action,
     Order,
     OrderStatus,
     TradeResult,
 )
-from signal_engine.strategies import ORB
+from signal_engine.engine.strategies import ORB
 from signal_engine.tests.conftest import make_signal as _make_signal
 
 
@@ -45,13 +45,13 @@ def _make_result(**overrides) -> TradeResult:
 @pytest.fixture(autouse=True)
 def use_temp_db(tmp_path, monkeypatch):
     db_path = str(tmp_path / "test_trades.db")
-    monkeypatch.setattr("signal_engine.db._DB_PATH", db_path)
+    monkeypatch.setattr("signal_engine.engine.db._DB_PATH", db_path)
 
 
 class TestDatabaseOperations:
     def test_table_created_on_connection(self, tmp_path, monkeypatch):
         db_path = str(tmp_path / "fresh.db")
-        monkeypatch.setattr("signal_engine.db._DB_PATH", db_path)
+        monkeypatch.setattr("signal_engine.engine.db._DB_PATH", db_path)
         conn = _get_connection()
         cursor = conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='trades'"
@@ -102,7 +102,7 @@ class TestDatabaseOperations:
         assert row[10] == "filled"    # message
 
     def test_save_error_does_not_raise(self, monkeypatch):
-        monkeypatch.setattr("signal_engine.db._DB_PATH", "/invalid/path/db.db")
+        monkeypatch.setattr("signal_engine.engine.db._DB_PATH", "/invalid/path/db.db")
         # Should log error but not raise
         save(_make_signal(), _make_order(), _make_result())
 
@@ -113,7 +113,7 @@ class TestDataQualityFlag:
     are what let analysis exclude a row like that without deleting the audit trail."""
 
     def test_flagged_row_is_excluded_from_clean_trades(self):
-        from signal_engine.db import (
+        from signal_engine.engine.db import (
             DATA_QUALITY_EXECUTION_ISSUE,
             fetch_clean_trades,
             flag_data_quality,
@@ -126,7 +126,7 @@ class TestDataQualityFlag:
         assert fetch_clean_trades() == []
 
     def test_unflagged_rows_still_appear(self):
-        from signal_engine.db import fetch_clean_trades
+        from signal_engine.engine.db import fetch_clean_trades
 
         save(_make_signal(), _make_order(), _make_result(order_id="ORD2"))
 
@@ -136,17 +136,17 @@ class TestDataQualityFlag:
         assert clean[0]["data_quality"] is None
 
     def test_flag_with_no_matching_order_id_flags_nothing(self):
-        from signal_engine.db import DATA_QUALITY_EXECUTION_ISSUE, flag_data_quality
+        from signal_engine.engine.db import DATA_QUALITY_EXECUTION_ISSUE, flag_data_quality
 
         assert flag_data_quality("DOES-NOT-EXIST", DATA_QUALITY_EXECUTION_ISSUE, "x") == 0
 
     def test_flag_with_blank_order_id_is_a_no_op(self):
-        from signal_engine.db import DATA_QUALITY_EXECUTION_ISSUE, flag_data_quality
+        from signal_engine.engine.db import DATA_QUALITY_EXECUTION_ISSUE, flag_data_quality
 
         assert flag_data_quality("", DATA_QUALITY_EXECUTION_ISSUE, "x") == 0
 
     def test_fetch_clean_trades_filters_by_strategy(self):
-        from signal_engine.db import fetch_clean_trades
+        from signal_engine.engine.db import fetch_clean_trades
 
         save(_make_signal(strategy="BREAKOUT"), _make_order(strategy_tag="BREAKOUT"),
              _make_result(order_id="A"))
@@ -156,7 +156,7 @@ class TestDataQualityFlag:
         assert [r["order_id"] for r in fetch_clean_trades(strategy="orb")] == ["B"]
 
     def test_fetch_clean_trades_filters_by_since(self):
-        from signal_engine.db import fetch_clean_trades
+        from signal_engine.engine.db import fetch_clean_trades
 
         save(_make_signal(), _make_order(), _make_result(order_id="OLD"))
 
@@ -168,12 +168,12 @@ class TestDataQualityFlag:
 
 class TestStrategyVersion:
     def test_unset_strategy_returns_none(self):
-        from signal_engine.db import get_strategy_version
+        from signal_engine.engine.db import get_strategy_version
 
         assert get_strategy_version("BREAKINGTRADE") is None
 
     def test_set_then_get_round_trips(self):
-        from signal_engine.db import get_strategy_version, set_strategy_version
+        from signal_engine.engine.db import get_strategy_version, set_strategy_version
 
         set_strategy_version("BREAKINGTRADE", "2026-09-09", "entry_watch.py retry fix")
 
@@ -182,7 +182,7 @@ class TestStrategyVersion:
         assert version["reason"] == "entry_watch.py retry fix"
 
     def test_setting_again_overwrites_not_appends(self):
-        from signal_engine.db import get_strategy_version, set_strategy_version
+        from signal_engine.engine.db import get_strategy_version, set_strategy_version
 
         set_strategy_version("BREAKOUT", "2026-09-01", "first cutover")
         set_strategy_version("BREAKOUT", "2026-09-09", "second cutover")
@@ -190,7 +190,7 @@ class TestStrategyVersion:
         assert get_strategy_version("BREAKOUT")["effective_from"] == "2026-09-09"
 
     def test_strategy_name_is_case_insensitive(self):
-        from signal_engine.db import get_strategy_version, set_strategy_version
+        from signal_engine.engine.db import get_strategy_version, set_strategy_version
 
         set_strategy_version("breakout", "2026-09-09", "x")
 
@@ -236,7 +236,7 @@ class TestContextPersistence:
         conn.commit()
         conn.close()
 
-        monkeypatch.setattr("signal_engine.db._DB_PATH", path)
+        monkeypatch.setattr("signal_engine.engine.db._DB_PATH", path)
         save(_make_signal(context={"score": "7"}), _make_order(), _make_result())
 
         conn = sqlite3.connect(path)
@@ -283,7 +283,7 @@ class TestOpenPositionReconciliation:
         assert open_positions[0]["symbol"] == "HINDALCO"
 
     def test_entry_followed_by_exit_is_not_open(self):
-        from signal_engine.models import Direction
+        from signal_engine.engine.models import Direction
 
         save(_make_signal(symbol="HINDALCO"), _make_order(symbol="HINDALCO"), _make_result())
         save(

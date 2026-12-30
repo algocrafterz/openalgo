@@ -118,7 +118,7 @@ class OpenAlgoHistorySource:
     def _http(self) -> httpx.AsyncClient:
         if self._client is not None:
             return self._client
-        from signal_engine import api_client
+        from signal_engine.engine import api_client
 
         return api_client._get_client()
 

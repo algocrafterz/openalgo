@@ -7,11 +7,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import executor, order_reconcile
-from signal_engine.models import Direction, OrderStatus, TradeResult
+from signal_engine.engine import executor, order_reconcile
+from signal_engine.engine.models import Direction, OrderStatus, TradeResult
 from signal_engine.tests.log_capture import capturing
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.tracker import PositionTracker
 
 S = "ORB"
 
@@ -69,16 +69,16 @@ class Run:
         self.detail = AsyncMock(side_effect=detail)
         self.explode = AsyncMock(side_effect=AssertionError("account-wide call"))
         with ExitStack() as st, capturing() as logs:
-            st.enter_context(patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=0.0)))
-            st.enter_context(patch("signal_engine.tracker.cancel_order", self.cancel))
-            st.enter_context(patch("signal_engine.tracker.fetch_order_detail", self.detail))
-            st.enter_context(patch("signal_engine.tracker.fetch_net_position", AsyncMock(side_effect=net)))
-            st.enter_context(patch("signal_engine.tracker.fetch_positionbook", self.fpb))
-            st.enter_context(patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=self.orderbook_value())))
-            st.enter_context(patch("signal_engine.main._send_exit_with_retries", self.send))
-            st.enter_context(patch("signal_engine.api_client.close_all_positions", self.explode))
-            st.enter_context(patch("signal_engine.api_client.cancel_all_orders", self.explode))
-            st.enter_context(patch("signal_engine.tracker.place_sl_order", AsyncMock(side_effect=AssertionError("restore"))))
+            st.enter_context(patch("signal_engine.engine.tracker.fetch_realised_pnl", AsyncMock(return_value=0.0)))
+            st.enter_context(patch("signal_engine.engine.tracker.cancel_order", self.cancel))
+            st.enter_context(patch("signal_engine.engine.tracker.fetch_order_detail", self.detail))
+            st.enter_context(patch("signal_engine.engine.tracker.fetch_net_position", AsyncMock(side_effect=net)))
+            st.enter_context(patch("signal_engine.engine.tracker.fetch_positionbook", self.fpb))
+            st.enter_context(patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=self.orderbook_value())))
+            st.enter_context(patch("signal_engine.engine.main._send_exit_with_retries", self.send))
+            st.enter_context(patch("signal_engine.engine.api_client.close_all_positions", self.explode))
+            st.enter_context(patch("signal_engine.engine.api_client.cancel_all_orders", self.explode))
+            st.enter_context(patch("signal_engine.engine.tracker.place_sl_order", AsyncMock(side_effect=AssertionError("restore"))))
             await t.time_exit_all(**scope)
         self.logs = logs
         return self
@@ -147,7 +147,7 @@ async def test_leg_without_a_stop_id_exits_directly_once_and_nothing_is_cancelle
 
 @pytest.mark.asyncio
 async def test_send_is_a_single_attempt_context():
-    from signal_engine import main
+    from signal_engine.engine import main
 
     seen = []
 
@@ -188,7 +188,7 @@ async def test_registry_symbols_and_entry_holds_are_not_closed_and_are_reported(
         strategy=S, symbol="BBB", action="BUY", quantity=5, since=__import__("datetime").datetime.now(), kind="ENTRY"
     )
     try:
-        with patch("signal_engine.order_reconcile.entry_holds", return_value=[hold]):
+        with patch("signal_engine.engine.order_reconcile.entry_holds", return_value=[hold]):
             r = Run([_pos("AAA", sl="SL-A"), _pos("BBB", sl="SL-B"), _pos("CCC", sl="SL-C")],
                     details={"SL-C": _stop()}, book=[])
             await r.go()
@@ -298,14 +298,14 @@ async def test_no_account_wide_call_in_the_pass():
     await r.go()
     assert r.explode.await_count == 0
     import inspect
-    from signal_engine import tracker as tm
+    from signal_engine.engine import tracker as tm
     src = inspect.getsource(tm.PositionTracker.time_exit_all) + inspect.getsource(tm.PositionTracker._square_off_strategies)
     assert "close_all_positions" not in src and "cancel_all_orders" not in src
 
 
 @pytest.mark.asyncio
 async def test_second_scheduler_poll_runs_no_second_pass():
-    from signal_engine.tracker import TimeExitScheduler
+    from signal_engine.engine.tracker import TimeExitScheduler
 
     tr = MagicMock()
     tr.time_exit_all = AsyncMock()
@@ -317,7 +317,7 @@ async def test_second_scheduler_poll_runs_no_second_pass():
 
 # ---- day verdict fields (operational / exit / held) -------------------------------------------
 
-from signal_engine.tracker import _eod_verdict  # noqa: E402
+from signal_engine.engine.tracker import _eod_verdict  # noqa: E402
 
 
 @pytest.mark.parametrize(
@@ -364,7 +364,7 @@ async def test_late_entry_hold_is_counted_as_held_and_is_not_a_failure():
     hold = order_reconcile.UncertainOrder(
         strategy=S, symbol="BBB", action="BUY", quantity=5, since=__import__("datetime").datetime.now(), kind="ENTRY"
     )
-    with patch("signal_engine.order_reconcile.entry_holds", return_value=[hold]):
+    with patch("signal_engine.engine.order_reconcile.entry_holds", return_value=[hold]):
         r = Run([_pos("BBB", sl="SL-B")], book=[])
         await r.go()
     d = r.summary("EOD DAY SUMMARY")

@@ -7,8 +7,8 @@ shipped forward-only: `database/strategy_book_db.py`'s StrategyClosedTrade
 ledger only gets a row from the moment a live closing fill runs through
 `_apply_fill_locked()`. That left every strategy's launch day empty, because
 signal_engine strategies' exits close through a different path entirely -
-`signal_engine/db.py`'s `save_tracker_exit()`, called from
-`signal_engine/tracker.py` - which never touches strategy_book_db.
+`signal_engine/engine/db.py`'s `save_tracker_exit()`, called from
+`signal_engine/engine/tracker.py` - which never touches strategy_book_db.
 
 `save_tracker_exit()` DOES write an accurate per-trade record though: a row
 in signal_engine/data/trades.db with `direction='EXIT'`, `fill_price` as the

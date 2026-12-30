@@ -49,7 +49,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from signal_engine.analysis.breakingtrade import review
-from signal_engine.smoke_test import (
+from signal_engine.engine.smoke_test import (
     CheckResult,
     _atime_check,
     _time_check,
@@ -142,7 +142,7 @@ async def check_reconciliation(mode: str, day: str) -> str:
             f"SKIPPED (skipped_not_applicable) - the broker funds figure answers for today only, "
             f"and {day} is not today"
         )
-    from signal_engine import reconcile
+    from signal_engine.engine import reconcile
 
     result = await reconcile.reconcile_day(mode, day)
     if not result.comparable:

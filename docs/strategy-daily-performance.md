@@ -47,8 +47,8 @@ a side-by-side comparison across all strategies.
    feature. **Corrected after initial ship** (2026-09-25): a one-time,
    manually-run script, `upgrade/backfill_strategy_daily_performance.py`,
    reads `signal_engine/data/trades.db`'s `direction='EXIT'` rows — written
-   by `signal_engine/db.py:save_tracker_exit()`, called from
-   `signal_engine/tracker.py`, entirely independent of
+   by `signal_engine/engine/db.py:save_tracker_exit()`, called from
+   `signal_engine/engine/tracker.py`, entirely independent of
    `_apply_fill_locked()` — and backfills `strategy_closed_trades` from
    them. Each EXIT row carries an accurate realized P&L in its `context` JSON
    column (`{"pnl": ..., "exit_types": [...]}`), so this is a real
@@ -289,7 +289,7 @@ daily and comparison endpoints.
 
 ## Future work (not built here — deliberately out of scope for v1)
 
-- ~~**Investigate `tracker.py`'s `pnl_delta` computation on the single-close path**~~ — **fixed 2026-09-25** in `signal_engine/tracker.py`'s `_book_broker_close()`. In ANALYZE mode, the single-close path now derives `pnl_delta` from price (`ltp` vs. the position's own fill/entry price) instead of trusting the sandbox's "realised" figure, the same way the partial-exit path already did (2026-09-21 fix). LIVE mode is unchanged — a real broker's `ltp` is the last traded market price, not a guaranteed fill price, so its own realised figure remains the trusted source there. Regression tests: `signal_engine/tests/test_close_accounting.py::TestSandboxSingleCloseTrustsPriceNotTheBrokerFigure`. See `signal_engine/docs/PRD.md`'s 2026-09-25 entry for the fix detail.
+- ~~**Investigate `tracker.py`'s `pnl_delta` computation on the single-close path**~~ — **fixed 2026-09-25** in `signal_engine/engine/tracker.py`'s `_book_broker_close()`. In ANALYZE mode, the single-close path now derives `pnl_delta` from price (`ltp` vs. the position's own fill/entry price) instead of trusting the sandbox's "realised" figure, the same way the partial-exit path already did (2026-09-21 fix). LIVE mode is unchanged — a real broker's `ltp` is the last traded market price, not a guaranteed fill price, so its own realised figure remains the trusted source there. Regression tests: `signal_engine/tests/test_close_accounting.py::TestSandboxSingleCloseTrustsPriceNotTheBrokerFigure`. See `signal_engine/docs/PRD.md`'s 2026-09-25 entry for the fix detail.
 - **Wire `upgrade/backfill_strategy_daily_performance.py --verify --date <today>` into the daily `eod` workflow** so a strategy_positions vs. strategy_closed_trades mismatch is caught automatically every trading day, rather than only when someone happens to compare two pages by eye — which is how the TCS mismatch above was actually found. Not wired up yet.
 - Backfill for Flow / Python Strategy Host trades — no per-trade exit log exists anywhere to source this from today; would need one added at the point those paths close a position, mirroring what `save_tracker_exit()` already does for signal_engine.
 - Backfill for dates further back than `signal_engine/data/trades.db` retains (check retention before assuming full history is recoverable).

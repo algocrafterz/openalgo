@@ -10,12 +10,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import tracker as tracker_module
-from signal_engine.risk_store import RiskStore
-from signal_engine.strategies import ORB
+from signal_engine.engine import tracker as tracker_module
+from signal_engine.engine.risk_store import RiskStore
+from signal_engine.engine.strategies import ORB
 from signal_engine.tests.risk_fixtures import _engine as _risk_engine
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.tracker import PositionTracker
 
 _FLAT_BOOK = [{"symbol": "RELIANCE", "exchange": "NSE", "product": "MIS", "quantity": 0}]
 
@@ -107,7 +107,7 @@ def test_record_trade_and_rejection_with_failing_store_do_not_raise(tmp_path):
 
 def test_store_failure_is_logged_at_most_once_per_minute_per_strategy(tmp_path):
     engine = _engine_with_broken_store(tmp_path)
-    with patch("signal_engine.risk.logger") as log:
+    with patch("signal_engine.engine.risk.logger") as log:
         engine.record_trade(ORB, "A")
         engine.record_trade(ORB, "B")
         engine.record_trade(ORB, "C")
@@ -133,7 +133,7 @@ def _one_position_tracker(**pos_kw):
 async def test_no_progress_close_whose_record_fails_is_counted_once_and_unregistered(logged):
     from datetime import timedelta
 
-    from signal_engine.models import OrderStatus, TradeResult
+    from signal_engine.engine.models import OrderStatus, TradeResult
 
     engine, t, pos = _one_position_tracker()
     pos.sl_order_id = "SL_OLD"
@@ -141,7 +141,7 @@ async def test_no_progress_close_whose_record_fails_is_counted_once_and_unregist
     t.maybe_send_day_summary = AsyncMock()
     ok = TradeResult(order_id="EXNP", status=OrderStatus.SUCCESS, message="ok")
     with (
-        patch("signal_engine.main._send_exit_with_retries", AsyncMock(return_value=ok)),
+        patch("signal_engine.engine.main._send_exit_with_retries", AsyncMock(return_value=ok)),
         patch.object(tracker_module, "fetch_order_fill_price", AsyncMock(return_value=2490.0)),
         patch.object(tracker_module, "fetch_realised_pnl", AsyncMock(return_value=-100.0))
     ):

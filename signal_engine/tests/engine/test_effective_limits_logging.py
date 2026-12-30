@@ -8,10 +8,10 @@ line said which limits the current mode enforces. These tests pin both, logging 
 import pytest
 from loguru import logger
 
-from signal_engine import main
+from signal_engine.engine import main
 from signal_engine.common.config import settings
-from signal_engine.risk_store import RiskStore
-from signal_engine.runtime import (
+from signal_engine.engine.risk_store import RiskStore
+from signal_engine.engine.runtime import (
     _channel_strategy_tag,
     apply_trade_mode,
     build_risk_engine,

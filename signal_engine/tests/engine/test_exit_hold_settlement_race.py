@@ -16,13 +16,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import main, order_reconcile
+from signal_engine.engine import main, order_reconcile
 from signal_engine.analysis import execution_health
-from signal_engine.models import Action, Direction, Order, OrderStatus, Signal, TradeResult
+from signal_engine.engine.models import Action, Direction, Order, OrderStatus, Signal, TradeResult
 from signal_engine.tests.engine.test_main_single_instance import _book_row, _GatedBook, _hold_since
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
 from signal_engine.common.timeutils import IST
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.tracker import PositionTracker
 
 SYM, STRAT = "SUNPHARMA", "EVWAP-EARLY-PY"
 STOP = "STOP-CANCELLED-1"
@@ -406,9 +406,9 @@ async def test_a_no_progress_exit_settled_by_another_path_is_not_logged_as_uncon
     tracker.register(pos)
     settled = main._exit_settled(pos, "EXIT-A")
     with (
-        patch("signal_engine.tracker.cancel_order", AsyncMock(return_value=True)),
+        patch("signal_engine.engine.tracker.cancel_order", AsyncMock(return_value=True)),
         patch.object(main, "_send_exit_with_retries", AsyncMock(return_value=settled)),
-        patch("signal_engine.tracker.db.save_tracker_exit", MagicMock()) as save,
+        patch("signal_engine.engine.tracker.db.save_tracker_exit", MagicMock()) as save,
     ):
         await tracker._no_progress_market_exit(pos, timedelta(minutes=95), 1024.40, 1021.80, 0.10)
     assert not logged.has("unconfirmed", "WARNING")

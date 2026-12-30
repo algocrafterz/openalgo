@@ -36,7 +36,7 @@ def _record(message="boom", level="ERROR", exception=None):
 
     return {
         "time": _dt.datetime(2026, 9, 11, 10, 30),
-        "level": _L(), "name": "signal_engine.risk", "module": "risk",
+        "level": _L(), "name": "signal_engine.engine.risk", "module": "risk",
         "function": "check_exposure", "file": _F(), "line": 501,
         "message": message, "extra": {"symbol": "SBIN"},
         "process": _P(), "thread": _T(), "exception": exception,

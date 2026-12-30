@@ -10,8 +10,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine import order_reconcile as oc
-from signal_engine.main import _handle_exit
+from signal_engine.engine import order_reconcile as oc
+from signal_engine.engine.main import _handle_exit
 from signal_engine.tests.log_capture import capturing
 from signal_engine.tests.engine.test_main_characterization import (
     _exit_signal,
@@ -19,7 +19,7 @@ from signal_engine.tests.engine.test_main_characterization import (
     _real_tracker,
     harness,
 )
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.tracker import PositionTracker
 
 
 async def _exit(*, status, own, tp_level="TP1", exit_qty_pct=None, fill=None, orderbook=None, book="derive"):
@@ -47,7 +47,7 @@ async def _exit(*, status, own, tp_level="TP1", exit_qty_pct=None, fill=None, or
     h = harness(tracker=tracker, **stubs)
     extra = {} if exit_qty_pct is None else {"exit_qty_pct": exit_qty_pct}
     with h.stack, patch(
-        "signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=book
+        "signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=book
     ):
         await _handle_exit(_exit_signal(tp_level=tp_level, **extra))
     return h, tracker, pos
@@ -120,7 +120,7 @@ async def test_status_open_and_an_empty_book_is_held_not_booked_although_openpos
 
 @pytest.mark.asyncio
 async def test_short_partial_exit_is_accepted_on_the_signed_remainder():
-    from signal_engine.models import Direction
+    from signal_engine.engine.models import Direction
 
     h, tracker, pos = await _exit_short(book=[_row(-25)])
     assert pos.quantity == 25
@@ -136,7 +136,7 @@ async def test_a_reversed_position_is_not_accepted_as_the_partial_remainder():
 
 
 async def _exit_short(*, book):
-    from signal_engine.models import Direction
+    from signal_engine.engine.models import Direction
 
     tracker = _real_tracker()
     pos = _position(direction=Direction.SHORT, sl=2515.0, tp=2460.0)
@@ -149,7 +149,7 @@ async def _exit_short(*, book):
         fetch_realised_pnl=AsyncMock(return_value=750.0),
     )
     with h.stack, patch(
-        "signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=book
+        "signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=book
     ):
         await _handle_exit(_exit_signal(tp_level="TP1", exit_qty_pct=0.5))
     return h, tracker, pos
@@ -187,8 +187,8 @@ async def test_status_unreadable_and_broker_still_holds_is_held_uncertain():
 async def test_the_accepted_exit_alert_names_the_stop_only_when_it_was_cancelled():
     from datetime import datetime
 
-    from signal_engine.main import _hold_accepted_exit
-    from signal_engine.models import OrderStatus, TradeResult
+    from signal_engine.engine.main import _hold_accepted_exit
+    from signal_engine.engine.models import OrderStatus, TradeResult
     from signal_engine.common.timeutils import IST
 
     tracker = _real_tracker()
@@ -235,7 +235,7 @@ async def test_a_known_fill_price_skips_the_status_read_and_books_as_before():
 
 @pytest.mark.asyncio
 async def test_a_held_exit_is_settled_by_the_existing_sweeper_when_the_book_shows_it_complete():
-    from signal_engine.main import sweep_unresolved_orders
+    from signal_engine.engine.main import sweep_unresolved_orders
 
     h, tracker, pos = await _exit(status="", own=50)
     pending = order_reconcile_get()
@@ -273,16 +273,16 @@ def _np_tracker():
 async def _np_exit(status):
     from datetime import timedelta
 
-    from signal_engine.models import OrderStatus, TradeResult
+    from signal_engine.engine.models import OrderStatus, TradeResult
 
     tracker, pos = _np_tracker()
     ok = TradeResult(order_id="EXNP", status=OrderStatus.SUCCESS, message="ok")
     stop = TradeResult(order_id="SL_NEW", status=OrderStatus.SUCCESS, message="ok")
     with (
-        patch("signal_engine.main._send_exit_with_retries", new_callable=AsyncMock, return_value=ok),
-        patch("signal_engine.tracker.fetch_order_fill_price", new_callable=AsyncMock, return_value=None),
-        patch("signal_engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value=status),
-        patch("signal_engine.tracker.place_sl_order", new_callable=AsyncMock, return_value=stop) as place,
+        patch("signal_engine.engine.main._send_exit_with_retries", new_callable=AsyncMock, return_value=ok),
+        patch("signal_engine.engine.tracker.fetch_order_fill_price", new_callable=AsyncMock, return_value=None),
+        patch("signal_engine.engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value=status),
+        patch("signal_engine.engine.tracker.place_sl_order", new_callable=AsyncMock, return_value=stop) as place,
         capturing() as logged,
     ):
         await tracker._no_progress_market_exit(pos, timedelta(minutes=40), 2490.0, 2500.0, 0.1)

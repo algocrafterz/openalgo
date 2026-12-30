@@ -15,9 +15,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import db
-from signal_engine.main import _establish_position
-from signal_engine.models import (
+from signal_engine.engine import db
+from signal_engine.engine.main import _establish_position
+from signal_engine.engine.models import (
     Action,
     Direction,
     Order,
@@ -75,22 +75,22 @@ async def _establish(
     mocks.tracker.fetch_own_position = AsyncMock(return_value=broker_qty)
     entry_result = TradeResult(status=OrderStatus.SUCCESS, order_id="ENTRY-1")
     with (
-        patch("signal_engine.main.settings", settings),
-        patch("signal_engine.main.send_order", mocks.send_order),
-        patch("signal_engine.main.cancel_order", mocks.cancel_order),
-        patch("signal_engine.main._place_entry_bracket", mocks.place_bracket),
-        patch("signal_engine.main._fetch_entry_fill", AsyncMock(return_value=fill)),
+        patch("signal_engine.engine.main.settings", settings),
+        patch("signal_engine.engine.main.send_order", mocks.send_order),
+        patch("signal_engine.engine.main.cancel_order", mocks.cancel_order),
+        patch("signal_engine.engine.main._place_entry_bracket", mocks.place_bracket),
+        patch("signal_engine.engine.main._fetch_entry_fill", AsyncMock(return_value=fill)),
         patch(
-            "signal_engine.main._find_recent_market_exit_fill",
+            "signal_engine.engine.main._find_recent_market_exit_fill",
             AsyncMock(return_value=recent_fill),
         ),
-        patch("signal_engine.main.fetch_order_fill_price", AsyncMock(return_value=close_fill)),
+        patch("signal_engine.engine.main.fetch_order_fill_price", AsyncMock(return_value=close_fill)),
         patch(
-            "signal_engine.main._book_realised_pnl_delta",
+            "signal_engine.engine.main._book_realised_pnl_delta",
             AsyncMock(return_value=(realised_delta, 0.0)),
         ),
-        patch("signal_engine.main.risk_engine", mocks.risk),
-        patch("signal_engine.main.tracker", mocks.tracker),
+        patch("signal_engine.engine.main.risk_engine", mocks.risk),
+        patch("signal_engine.engine.main.tracker", mocks.tracker),
         capturing() as logged,
     ):
         established = await _establish_position(signal, _order(), 930, entry_result)

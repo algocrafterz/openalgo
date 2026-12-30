@@ -15,10 +15,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import executor as executor_module
-from signal_engine import main as main_module
-from signal_engine import startup
-from signal_engine.models import Direction
+from signal_engine.engine import executor as executor_module
+from signal_engine.engine import main as main_module
+from signal_engine.engine import startup
+from signal_engine.engine.models import Direction
 from signal_engine.tests.log_capture import capturing
 from signal_engine.tests.engine.test_order_scope_pre_cancel import (
     _MainHarness, _pos, _signal, _tracker,
@@ -28,7 +28,7 @@ from signal_engine.tests.engine.test_product_restore_fix3 import (
     SUMMARY, _critical, _entry_order, _local, _nothing_destructive, _run,
 )
 from signal_engine.tests.engine.test_product_runtime import _cfg
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.tracker import PositionTracker
 
 KEY = (SYM, "NSE")
 
@@ -150,7 +150,7 @@ class TestReadinessFlag:
     @pytest.mark.asyncio
     async def test_stays_false_on_early_return_before_a_book(self):
         engine = MagicMock()
-        with patch("signal_engine.db.fetch_all_open_positions", side_effect=RuntimeError("db")), \
+        with patch("signal_engine.engine.db.fetch_all_open_positions", side_effect=RuntimeError("db")), \
              pytest.raises(RuntimeError):
             await startup.reconcile_open_positions(engine, PositionTracker(engine))
         assert _ready() is False

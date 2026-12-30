@@ -5,7 +5,7 @@ import math
 import pandas as pd
 import pytest
 
-from signal_engine.models import Direction
+from signal_engine.engine.models import Direction
 from signal_engine.pipeline.signals import fire_to_signal, sig_id
 from signal_engine.pipeline.strategy import Fire
 

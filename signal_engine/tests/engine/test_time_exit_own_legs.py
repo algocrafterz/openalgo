@@ -12,10 +12,10 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine.models import Direction, OrderStatus, TradeResult
+from signal_engine.engine.models import Direction, OrderStatus, TradeResult
 from signal_engine.tests.log_capture import capturing
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.tracker import PositionTracker
 
 BT, RI = "BREAKINGTRADE", "BREAKINGTRADE-RI"
 
@@ -34,14 +34,14 @@ def _ok(order_id):
 async def _close(tracker, strategy, symbols, net, send=None, book=None):
     send = send or AsyncMock(side_effect=lambda order, pos: _ok(f"X-{pos.strategy}"))
     with (
-        patch("signal_engine.tracker.fetch_net_position", AsyncMock(return_value=net)),
+        patch("signal_engine.engine.tracker.fetch_net_position", AsyncMock(return_value=net)),
         (
-            patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=book))
+            patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=book))
             if book is not None
             else nullcontext()
         ),
-        patch("signal_engine.main._send_exit_with_retries", send),
-        patch("signal_engine.api_client.close_all_positions", AsyncMock()) as close_all,
+        patch("signal_engine.engine.main._send_exit_with_retries", send),
+        patch("signal_engine.engine.api_client.close_all_positions", AsyncMock()) as close_all,
         capturing() as logs,
     ):
         await tracker._close_strategy(strategy, symbols)
@@ -153,17 +153,17 @@ class TestTimeExitEndToEnd:
         send = AsyncMock(side_effect=lambda order, pos: _ok(f"X-{pos.strategy}"))
         saved = []
         with (
-            patch("signal_engine.api_client.cancel_all_orders", AsyncMock(return_value=True)),
-            patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=filled)),
+            patch("signal_engine.engine.api_client.cancel_all_orders", AsyncMock(return_value=True)),
+            patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=filled)),
             patch(
-                "signal_engine.tracker.fetch_net_position",
+                "signal_engine.engine.tracker.fetch_net_position",
                 AsyncMock(side_effect=lambda *a: next(nets, 0)),
             ),
-            patch("signal_engine.tracker.fetch_order_fill_price", AsyncMock(return_value=293.05)),
-            patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=[])),
-            patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=0.0)),
-            patch("signal_engine.main._send_exit_with_retries", send),
-            patch("signal_engine.api_client.close_all_positions", AsyncMock()) as close_all,
+            patch("signal_engine.engine.tracker.fetch_order_fill_price", AsyncMock(return_value=293.05)),
+            patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=[])),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", AsyncMock(return_value=0.0)),
+            patch("signal_engine.engine.main._send_exit_with_retries", send),
+            patch("signal_engine.engine.api_client.close_all_positions", AsyncMock()) as close_all,
             patch.object(
                 PositionTracker,
                 "_save_close_row",
@@ -203,11 +203,11 @@ async def _lici_follow_up(status, *, held_id=LICI_EXIT_ID, via="square_off"):
     send = AsyncMock(side_effect=lambda order, p: _ok("SHOULD-NOT-SEND"))
     cancel = AsyncMock()
     with (
-        patch("signal_engine.tracker.fetch_net_position", AsyncMock(return_value=0)),
-        patch("signal_engine.tracker.fetch_order_status", read),
-        patch("signal_engine.main._send_exit_with_retries", send),
-        patch("signal_engine.api_client.cancel_order", cancel),
-        patch("signal_engine.api_client.close_all_positions", AsyncMock()),
+        patch("signal_engine.engine.tracker.fetch_net_position", AsyncMock(return_value=0)),
+        patch("signal_engine.engine.tracker.fetch_order_status", read),
+        patch("signal_engine.engine.main._send_exit_with_retries", send),
+        patch("signal_engine.engine.api_client.cancel_order", cancel),
+        patch("signal_engine.engine.api_client.close_all_positions", AsyncMock()),
         capturing() as logs,
     ):
         result = await tracker._close_one_leg(key, pos, EVWAP, send)
@@ -277,7 +277,7 @@ class TestHeldExitStatusReadRespectsTheDeadline:
         """The one status read is gated by _can_begin(_API_CALL_WORST_S): when it says no, the
         read never starts, the CRITICAL stays, no unreadable-status WARNING is logged (the read was
         skipped, not failed) and nothing is sent or cancelled."""
-        from signal_engine import tracker as tracker_mod
+        from signal_engine.engine import tracker as tracker_mod
 
         pos = _make_position(symbol="LICI", strategy=EVWAP, quantity=127)
         tracker = _tracker(pos)
@@ -300,11 +300,11 @@ class TestHeldExitStatusReadRespectsTheDeadline:
         send = AsyncMock(side_effect=lambda order, p: _ok("SHOULD-NOT-SEND"))
         cancel = AsyncMock()
         with (
-            patch("signal_engine.tracker.fetch_net_position", AsyncMock(return_value=0)),
-            patch("signal_engine.tracker.fetch_order_status", read),
-            patch("signal_engine.main._send_exit_with_retries", send),
-            patch("signal_engine.api_client.cancel_order", cancel),
-            patch("signal_engine.api_client.close_all_positions", AsyncMock()),
+            patch("signal_engine.engine.tracker.fetch_net_position", AsyncMock(return_value=0)),
+            patch("signal_engine.engine.tracker.fetch_order_status", read),
+            patch("signal_engine.engine.main._send_exit_with_retries", send),
+            patch("signal_engine.engine.api_client.cancel_order", cancel),
+            patch("signal_engine.engine.api_client.close_all_positions", AsyncMock()),
             capturing() as logs,
         ):
             result = await tracker._close_one_leg(key, pos, EVWAP, send)

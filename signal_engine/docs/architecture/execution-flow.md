@@ -13,11 +13,11 @@ sequenceDiagram
     participant CTL as scripts/openalgoctl.sh
     participant SCH as scripts/openalgoscheduler.py
     participant APP as OpenAlgo app.py
-    participant ENG as signal_engine.main
+    participant ENG as signal_engine.engine.main
     WTS->>CTL: 08:50 openAlgoAutoStart (dailystart)
     CTL->>APP: uv run app.py
     CTL->>SCH: openalgoscheduler startup (broker login, verify, summary)
-    CTL->>ENG: uv run python -m signal_engine.main
+    CTL->>ENG: uv run python -m signal_engine.engine.main
     loop supervisor (inside dailystart)
         CTL->>APP: health probe, restart and alert on crash
         CTL->>ENG: restart on crash, give up after N and alert

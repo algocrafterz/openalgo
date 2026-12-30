@@ -4,8 +4,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine.main import _ladder_sl_override, _replace_runner_sl
-from signal_engine.models import Direction, OrderStatus, TradeResult
+from signal_engine.engine.main import _ladder_sl_override, _replace_runner_sl
+from signal_engine.engine.models import Direction, OrderStatus, TradeResult
 from signal_engine.tests.log_capture import capturing
 
 
@@ -26,9 +26,9 @@ async def _run(pos, override, tp_level="TP1", extended=False, ok=True):
     status = OrderStatus.SUCCESS if ok else OrderStatus.REJECTED
     res = TradeResult(order_id="SL999", status=status, message="m")
     with (
-        patch("signal_engine.main.place_sl_order", new_callable=AsyncMock, return_value=res) as place,
+        patch("signal_engine.engine.main.place_sl_order", new_callable=AsyncMock, return_value=res) as place,
         capturing() as logged,
-        patch("signal_engine.main.settings") as st,
+        patch("signal_engine.engine.main.settings") as st,
     ):
         st.bracket_enabled = True
         st.tp1_runner_sl_buffer = 0.3

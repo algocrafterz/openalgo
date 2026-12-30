@@ -12,9 +12,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import mode_guard
-from signal_engine.models import Direction
-from signal_engine.tracker import BookEntry, PositionTracker, TrackedPosition
+from signal_engine.engine import mode_guard
+from signal_engine.engine.models import Direction
+from signal_engine.engine.tracker import BookEntry, PositionTracker, TrackedPosition
 
 
 @pytest.fixture(autouse=True)
@@ -96,7 +96,7 @@ class TestModeFlipIsNoticedByThePollLoop:
     async def test_poll_checks_for_a_flip(self):
         risk = MagicMock()
         tracker = PositionTracker(risk)
-        with patch("signal_engine.mode_guard.check_for_flip", AsyncMock(return_value=None)) as chk:
+        with patch("signal_engine.engine.mode_guard.check_for_flip", AsyncMock(return_value=None)) as chk:
             await tracker._check_mode_flip()
         chk.assert_awaited_once()
 
@@ -108,14 +108,14 @@ class TestModeFlipIsNoticedByThePollLoop:
         tracker = PositionTracker(risk)
         mode_guard.halt("signal feed is down")
         logged.clear()  # halt() logs its own line; only what the poll loop writes counts here
-        with patch("signal_engine.mode_guard.check_for_flip", AsyncMock(return_value="live")):
+        with patch("signal_engine.engine.mode_guard.check_for_flip", AsyncMock(return_value="live")):
             await tracker._check_mode_flip()
         assert logged.messages("CRITICAL") == ["ENTRIES HALTED: signal feed is down"]
 
     @pytest.mark.asyncio
     async def test_no_flip_logs_nothing(self, logged):
         tracker = PositionTracker(MagicMock())
-        with patch("signal_engine.mode_guard.check_for_flip", AsyncMock(return_value=None)):
+        with patch("signal_engine.engine.mode_guard.check_for_flip", AsyncMock(return_value=None)):
             await tracker._check_mode_flip()
         assert logged.messages("WARNING") == []
 
@@ -125,7 +125,7 @@ class TestUnrealisedIsSummedPerRiskBucket:
     replaces the figure, so reporting strategies one by one kept only the last."""
 
     def _two_losing(self):
-        from signal_engine.risk import RiskEngine
+        from signal_engine.engine.risk import RiskEngine
 
         engine = RiskEngine(
             risk_per_trade=0.01, sizing_mode="fixed_fractional", pct_of_capital=0.05,

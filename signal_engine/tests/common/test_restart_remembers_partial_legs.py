@@ -6,11 +6,11 @@ from unittest.mock import patch
 
 import pytest
 
-from signal_engine import db, startup
-from signal_engine.models import Action, Direction, Order, OrderStatus, TradeResult
+from signal_engine.engine import db, startup
+from signal_engine.engine.models import Action, Direction, Order, OrderStatus, TradeResult
 from signal_engine.tests.conftest import make_signal
 from signal_engine.tests.tracker_fixtures import _make_engine
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.tracker import PositionTracker
 
 
 def _order(action):

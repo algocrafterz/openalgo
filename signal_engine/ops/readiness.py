@@ -112,7 +112,7 @@ def _health() -> Check:
 
 
 def _broker_and_mode(day: str | None = None) -> list[Check]:
-    from signal_engine.api_client import fetch_available_capital, fetch_trading_mode
+    from signal_engine.engine.api_client import fetch_available_capital, fetch_trading_mode
 
     async def read():
         return await fetch_available_capital(), await fetch_trading_mode()

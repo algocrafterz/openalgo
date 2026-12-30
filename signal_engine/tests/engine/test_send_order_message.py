@@ -8,8 +8,8 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 
-from signal_engine.executor import build_order, send_order
-from signal_engine.models import OrderStatus
+from signal_engine.engine.executor import build_order, send_order
+from signal_engine.engine.models import OrderStatus
 from signal_engine.tests.engine.test_executor import _make_signal
 
 _EXPECTED = "could not reach OpenAlgo, so the order was not sent"

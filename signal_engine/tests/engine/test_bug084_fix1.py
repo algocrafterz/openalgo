@@ -9,13 +9,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import executor, main, tracker as tracker_mod
-from signal_engine.strategies import ORB
+from signal_engine.engine import executor, main, tracker as tracker_mod
+from signal_engine.engine.strategies import ORB
 from signal_engine.tests.log_capture import capturing
 from signal_engine.tests.engine.test_bug084_corrections import _abort
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
 from signal_engine.common.timeutils import IST
-from signal_engine.tracker import BookEntry, PositionTracker
+from signal_engine.engine.tracker import BookEntry, PositionTracker
 
 STOP_WORDS = "cancel the last known stop by hand or it can open a reverse position"
 
@@ -51,7 +51,7 @@ async def test_no_progress_skips_an_unfilled_kept_entry(seen, fill, acts):
     with (
         patch.object(tr, "_evaluate_no_progress", return_value=("fired",)),
         patch.object(tr, "_apply_no_progress_action", applied),
-        patch("signal_engine.tracker.cancel_order", cancel),
+        patch("signal_engine.engine.tracker.cancel_order", cancel),
     ):
         await tr._check_no_progress(book)
     if acts:
@@ -70,7 +70,7 @@ async def test_no_progress_real_action_never_cancels_the_stop_of_an_unfilled_ent
     pos.sl_order_id = "SL_NP2"
     tr = _tracker(pos)
     cancel = AsyncMock(return_value=True)
-    with patch("signal_engine.tracker.cancel_order", cancel):
+    with patch("signal_engine.engine.tracker.cancel_order", cancel):
         await tr._check_no_progress({"RELIANCE": BookEntry(quantity=0, ltp=2490.0)})
     cancel.assert_not_awaited()
 
@@ -83,8 +83,8 @@ async def _guard2_kept(sl_id):
     pos.sl_order_id = sl_id
     tr = _tracker(pos)
     with (
-        patch("signal_engine.tracker.fetch_order_status", AsyncMock(return_value="cancelled")),
-        patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=None)),
+        patch("signal_engine.engine.tracker.fetch_order_status", AsyncMock(return_value="cancelled")),
+        patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=None)),
         capturing() as logs,
     ):
         await tr._verify_unconfirmed_fill("RELIANCE:ORB", pos, timedelta(minutes=5), MagicMock())
@@ -113,9 +113,9 @@ async def _guard3_kept(sl_id, book=None):
     pos.sl_order_id = sl_id
     tr = _tracker(pos)
     with (
-        patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=book)),
-        patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=0.0)),
-        patch("signal_engine.tracker.fetch_order_fill_price", AsyncMock(return_value=None)),
+        patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=book)),
+        patch("signal_engine.engine.tracker.fetch_realised_pnl", AsyncMock(return_value=0.0)),
+        patch("signal_engine.engine.tracker.fetch_order_fill_price", AsyncMock(return_value=None)),
         capturing() as logs,
     ):
         assert await tr._book_broker_close("RELIANCE:ORB", pos, timedelta(minutes=5), MagicMock(), None) is False
@@ -152,9 +152,9 @@ async def test_kept_entry_leaves_the_baseline_and_books_no_fake_close_for_anothe
     realised = AsyncMock(return_value=300.0)
     own_book = BookEntry(quantity=0, ltp=0.0, realised=0.0)
     with (
-        patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=None)),
-        patch("signal_engine.tracker.fetch_realised_pnl", realised),
-        patch("signal_engine.tracker.fetch_order_fill_price", AsyncMock(return_value=None)),
+        patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=None)),
+        patch("signal_engine.engine.tracker.fetch_realised_pnl", realised),
+        patch("signal_engine.engine.tracker.fetch_order_fill_price", AsyncMock(return_value=None)),
         patch.object(tr, "_record_closed_trade", AsyncMock()) as record,
         patch.object(tr._risk_engine, "record_close") as risk_close,
         capturing() as logs,
@@ -183,15 +183,15 @@ async def test_kept_entry_is_released_normally_once_the_fill_reads_as_exact_zero
     tr = _tracker(pos)
     book = BookEntry(quantity=0, ltp=0.0, realised=0.0)
     with (
-        patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=0.0)),
+        patch("signal_engine.engine.tracker.fetch_realised_pnl", AsyncMock(return_value=0.0)),
         # Round 5: the genuine zero needs the stop positively reported cancelled (not just unreadable).
-        patch("signal_engine.tracker.fetch_order_status", AsyncMock(return_value="cancelled")),
-        patch("signal_engine.tracker.fetch_order_fill_price", AsyncMock(return_value=None)),
-        patch("signal_engine.tracker.cancel_order", AsyncMock(return_value=True)),
-        patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=None)),
+        patch("signal_engine.engine.tracker.fetch_order_status", AsyncMock(return_value="cancelled")),
+        patch("signal_engine.engine.tracker.fetch_order_fill_price", AsyncMock(return_value=None)),
+        patch("signal_engine.engine.tracker.cancel_order", AsyncMock(return_value=True)),
+        patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=None)),
     ):
         assert await tr._book_broker_close("RELIANCE:ORB", pos, timedelta(minutes=5), MagicMock(), book) is False
-        with patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=[{"orderid": "G3E", "filled_quantity": 0}])):
+        with patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=[{"orderid": "G3E", "filled_quantity": 0}])):
             assert await tr._book_broker_close("RELIANCE:ORB", pos, timedelta(minutes=5), MagicMock(), book) is True
     _clear_registry()
 

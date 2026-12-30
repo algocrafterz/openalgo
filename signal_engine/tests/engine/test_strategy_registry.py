@@ -7,7 +7,7 @@ system knew they existed - and nothing said whether that was deliberate.
 
 import pytest
 
-from signal_engine import strategies
+from signal_engine.engine import strategies
 
 
 class TestRegistryShape:

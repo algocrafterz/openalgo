@@ -1039,7 +1039,7 @@ it leaving the scan and re-entering, which scan_hits confirms.
 
 ---
 
-**Daily reconciliation canary.** New `signal_engine/reconcile.py` runs straight after the day
+**Daily reconciliation canary.** New `signal_engine/engine/reconcile.py` runs straight after the day
 summary and compares the engine's day against the broker's: the sum of closed-trade P&L in
 trades.db against OpenAlgo's own realised P&L. A gap beyond Rs 1 is CRITICAL and always
 reaches Telegram, unfiltered by `notify_level`, because it means every other number that day
@@ -1579,7 +1579,7 @@ summary, and channel list — verified live via `openalgoctl.sh restart`, messag
 received. 7 new tests in `test_startup_notification.py`; full suite green except the 2
 pre-existing unrelated `test_main_entry.py::TestBracketOrderFlow` failures.
 
-**09:52 IST — Pre-session smoke test.** Ran `PYTHONPATH=. uv run python -m signal_engine.main
+**09:52 IST — Pre-session smoke test.** Ran `PYTHONPATH=. uv run python -m signal_engine.engine.main
 --smoke-test`. All 7/7 checks passed: config load, OpenAlgo reachable (HTTP 200), broker auth
 (funds API, available capital 80,313.62 INR), quote API (SBIN LTP=1009.0), signal pipeline
 (normalize/parse/validate), risk engine state (open=0/2, trades_today=0/10, daily_loss=0.00),
@@ -4528,7 +4528,7 @@ Fixes:
 - `openalgoctl.sh`'s run loop now writes `signal_engine/logs/heartbeat.txt` (a Unix timestamp) every ~5s while genuinely healthy. A new, independent Task Scheduler task, `openAlgoHeartbeatCheck` (`heartbeat_check.ps1`), checks that file's staleness every 10 minutes during market hours and raises a blocking Windows alert if it's missing or stale — with **no dependency on WSL, bash, or Python succeeding**, so it survives the exact failure class above.
 - Separately, `Invoke-Start` in `openalgoctl.ps1` writes its helper `openalgo-run.bat` to `$env:TEMP` instead of `$PSScriptRoot` (which resolves to the `\\wsl.localhost\...` UNC path). Windows flags batch files launched via `Start-Process` from that path with a "This file is in a location outside your local network" security prompt on every single launch, which silently blocks unattended recovery waiting for a click that never comes.
 - `cmd_stop()` now writes `signal_engine/logs/stop_requested.flag` before killing anything. `AutoStop` runs as a separate process from the long-running `AutoStart`/`Watchdog` loop, and that loop previously had no way to distinguish "I was told to stop" from "I died" — it misreported every routine 3:30 PM shutdown as `app_crash` / "Stack is DOWN". The sentinel fixes the misattribution and also prevents a duplicate shutdown notification (the `stop` command already sends one).
-- `kill_from_pidfile()`'s process-matching narrowed from `-m signal_engine` to `-m signal_engine.main` — the old pattern also matched unrelated standalone tools under the same package (e.g. `signal_engine.analysis.breakingtrade`), risking collateral kills on routine restarts.
+- `kill_from_pidfile()`'s process-matching narrowed from `-m signal_engine` to `-m signal_engine.engine.main` — the old pattern also matched unrelated standalone tools under the same package (e.g. `signal_engine.analysis.breakingtrade`), risking collateral kills on routine restarts.
 - `wait_for_network()` no longer depends on a single external test service (`httpbin.org`); it now accepts any of three well-known endpoints.
 - A successful startup that followed one or more auth-cooldown failures now sends a "recovered after N failed attempts" notification instead of resolving silently.
 - The missing `openAlgoSquareOff` task (documented as one of the scheduled tasks but absent from the live Task Scheduler — cause unknown) was re-registered.
@@ -4586,7 +4586,7 @@ openalgoctl.sh run
   2. openalgoscheduler.py startup
      a. Auto-login to broker (TOTP or OAuth reuse)
      b. Verify token via broker funds API
-  3. python -m signal_engine.main
+  3. python -m signal_engine.engine.main
      a. Run startup health checks (7 checks, ~5s) -- abort if critical fail
      b. Reconcile open_positions against actual broker positions
      c. Restore risk counters from DB
@@ -4607,20 +4607,20 @@ PYTHONPATH=. uv run pytest signal_engine/tests/ -v
 PYTHONPATH=. uv run pytest signal_engine/tests/ --cov=signal_engine --cov-report=term-missing
 
 # Pre-session health check (run before market open)
-PYTHONPATH=. uv run python -m signal_engine.main --smoke-test
+PYTHONPATH=. uv run python -m signal_engine.engine.main --smoke-test
 
 # Full dry run (smoke + synthetic order without placing)
-PYTHONPATH=. uv run python -m signal_engine.main --dry-run
+PYTHONPATH=. uv run python -m signal_engine.engine.main --dry-run
 
 # Inject a test signal (live market, uses test_qty_cap)
-PYTHONPATH=. uv run python -m signal_engine.main --test "ORB LONG
+PYTHONPATH=. uv run python -m signal_engine.engine.main --test "ORB LONG
 Symbol: SBIN
 Entry: 800.00
 SL: 793.00
 TP: 815.00"
 
 # From file
-PYTHONPATH=. uv run python -m signal_engine.main --test --test-file signal_engine/tests/test_signal.txt
+PYTHONPATH=. uv run python -m signal_engine.engine.main --test --test-file signal_engine/tests/test_signal.txt
 ```
 
 ---

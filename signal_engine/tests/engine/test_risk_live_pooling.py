@@ -8,7 +8,7 @@ first one already used, not a second imaginary copy of the full account).
 
 from datetime import date
 
-from signal_engine.risk_store import RiskStore
+from signal_engine.engine.risk_store import RiskStore
 from signal_engine.tests.risk_fixtures import _engine
 
 ORB = "ORB"

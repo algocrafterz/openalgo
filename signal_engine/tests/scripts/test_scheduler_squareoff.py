@@ -16,7 +16,7 @@ from signal_engine.scripts import openalgoscheduler as sched
 @pytest.fixture
 def squareoff(monkeypatch, caplog):
     """Patch every collaborator of _run_squareoff; return the mocks."""
-    from signal_engine import api_client
+    from signal_engine.engine import api_client
     from signal_engine.common import config
 
     mocks = SimpleNamespace(

@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from signal_engine.main import _cancel_sl_before_exit, _handle_exit
+from signal_engine.engine.main import _cancel_sl_before_exit, _handle_exit
 from signal_engine.tests.engine.test_main_characterization import (
     _exit_signal,
     _position,
@@ -55,7 +55,7 @@ class TestCancelSlBeforeExit:
 
     @pytest.mark.asyncio
     async def test_short_position_sweeps_buy_side_stops(self):
-        from signal_engine.models import Direction
+        from signal_engine.engine.models import Direction
 
         buy_stop = _stop("S1", action="BUY")
         sell_stop = _stop("NOT-MINE", action="SELL")

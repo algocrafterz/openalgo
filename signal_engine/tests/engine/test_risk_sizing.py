@@ -2,8 +2,8 @@
 
 import pytest
 
-from signal_engine.models import Direction
-from signal_engine.risk import RiskEngine
+from signal_engine.engine.models import Direction
+from signal_engine.engine.risk import RiskEngine
 from signal_engine.tests.conftest import make_signal as _make_signal
 from signal_engine.tests.risk_fixtures import _engine
 

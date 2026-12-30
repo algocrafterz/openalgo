@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import pytest
 
-from signal_engine import executor, order_reconcile
+from signal_engine.engine import executor, order_reconcile
 from signal_engine.tests.engine.test_eod_pass import Run, _pos, _row, _stop
 
 SYM = "LAURUSLABS"
@@ -49,7 +49,7 @@ def _run(holds, **kw):
 
 
 async def _go(run, holds):
-    with patch("signal_engine.order_reconcile.entry_holds", return_value=holds):
+    with patch("signal_engine.engine.order_reconcile.entry_holds", return_value=holds):
         await run.go()
     return run
 

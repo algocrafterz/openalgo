@@ -23,12 +23,12 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine import db, main, order_reconcile
-from signal_engine.models import Direction
+from signal_engine.engine import db, main, order_reconcile
+from signal_engine.engine.models import Direction
 from signal_engine.tests.engine.test_main_single_instance import _book_row, _hold_since
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
 from signal_engine.common.timeutils import IST
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.tracker import PositionTracker
 
 SYM, STRAT = "SUNPHARMA", "EVWAP-EARLY-PY"
 STOP, EXIT_ID = "STOP-CANCELLED-1", "EXIT-REAL-1"
@@ -168,13 +168,13 @@ class _Env:
             patch.object(main, "fetch_orderbook", self._main_book),
             patch.object(main, "fetch_order_status", self._status),
             patch.object(main, "place_sl_order", self.place_sl),
-            patch("signal_engine.tracker.fetch_orderbook", self._poll_book),
-            patch("signal_engine.tracker.fetch_order_status", self._status),
-            patch("signal_engine.tracker.fetch_order_fill_price", self._fill),
-            patch("signal_engine.tracker.fetch_positionbook", self._positionbook),
-            patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=0.0)),
-            patch("signal_engine.tracker.cancel_order", self.cancel),
-            patch("signal_engine.tracker._ladder_owns_exits", return_value=False),
+            patch("signal_engine.engine.tracker.fetch_orderbook", self._poll_book),
+            patch("signal_engine.engine.tracker.fetch_order_status", self._status),
+            patch("signal_engine.engine.tracker.fetch_order_fill_price", self._fill),
+            patch("signal_engine.engine.tracker.fetch_positionbook", self._positionbook),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", AsyncMock(return_value=0.0)),
+            patch("signal_engine.engine.tracker.cancel_order", self.cancel),
+            patch("signal_engine.engine.tracker._ladder_owns_exits", return_value=False),
             patch.object(PositionTracker, "fetch_own_position", self._own),
             patch.object(PositionTracker, "fetch_own_position_proven", self._own),
             patch.object(self.tracker, "_check_mode_flip", AsyncMock()),
@@ -284,7 +284,7 @@ async def test_without_the_stop_cancel_the_label_decision_reads_the_stop_not_the
             reads.append(order_id)
             return await orig(order_id, *a, **k)
 
-        with patch("signal_engine.tracker.fetch_order_status", spy):
+        with patch("signal_engine.engine.tracker.fetch_order_status", spy):
             await env.poll()
         assert STOP in reads and EXIT_ID not in reads[: reads.index(STOP) + 1]
 

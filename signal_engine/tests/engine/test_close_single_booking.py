@@ -24,10 +24,10 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine import db, main
-from signal_engine.models import Direction, OrderStatus, TradeResult
+from signal_engine.engine import db, main
+from signal_engine.engine.models import Direction, OrderStatus, TradeResult
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.tracker import PositionTracker
 
 STRATEGY = "BREAKOUT-PY"
 SYMBOL = "KOTAKBANK"
@@ -84,23 +84,23 @@ class _Harness:
 
     def patches(self):
         return [
-            patch("signal_engine.main.tracker", self.tracker),
-            patch("signal_engine.main.risk_engine", self.engine),
-            patch("signal_engine.main.send_order", self.send_order),
-            patch("signal_engine.main.cancel_order", AsyncMock(return_value=True)),
-            patch("signal_engine.main.fetch_order_fill_price", AsyncMock(return_value=CLOSE_FILL)),
-            patch("signal_engine.main._book_realised_pnl_delta", AsyncMock(return_value=(0.0, 0.0))),
-            patch("signal_engine.tracker.cancel_order", AsyncMock(return_value=False)),
-            patch("signal_engine.tracker.fetch_order_fill_price", AsyncMock(return_value=CLOSE_FILL)),
-            patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=_closed_book())),
-            patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=0.0)),
-            patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=[])),
+            patch("signal_engine.engine.main.tracker", self.tracker),
+            patch("signal_engine.engine.main.risk_engine", self.engine),
+            patch("signal_engine.engine.main.send_order", self.send_order),
+            patch("signal_engine.engine.main.cancel_order", AsyncMock(return_value=True)),
+            patch("signal_engine.engine.main.fetch_order_fill_price", AsyncMock(return_value=CLOSE_FILL)),
+            patch("signal_engine.engine.main._book_realised_pnl_delta", AsyncMock(return_value=(0.0, 0.0))),
+            patch("signal_engine.engine.tracker.cancel_order", AsyncMock(return_value=False)),
+            patch("signal_engine.engine.tracker.fetch_order_fill_price", AsyncMock(return_value=CLOSE_FILL)),
+            patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=_closed_book())),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", AsyncMock(return_value=0.0)),
+            patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=[])),
             patch.object(self.tracker, "_check_mode_flip", AsyncMock()),
             patch.object(self.tracker, "_maybe_send_day_summary", AsyncMock()),
             patch.object(self.tracker, "maybe_send_day_summary", AsyncMock()),
             # BREAKOUT-PY's exits belong to the Ladder, which makes _check_no_progress skip it
             # before any guard is reached. Turn that off so the guards are what is tested.
-            patch("signal_engine.tracker._ladder_owns_exits", return_value=False),
+            patch("signal_engine.engine.tracker._ladder_owns_exits", return_value=False),
             patch.object(self.tracker, "book_close", self._book_close_then_hook),
         ]
 
@@ -185,7 +185,7 @@ class TestSignalExitAndPollBookTheSameCloseOnce:
         async def scenario():
             # E-05: a chart SL HIT books only on broker proof. The stop has executed here.
             with patch(
-                "signal_engine.main.fetch_order_status", AsyncMock(return_value="complete")
+                "signal_engine.engine.main.fetch_order_status", AsyncMock(return_value="complete")
             ):
                 await main._handle_exit_locked(signal)
 
@@ -313,10 +313,10 @@ class TestNoProgressExitAndSignalExitDoNotCollide:
             from signal_engine.common.timeutils import IST
 
             with (
-                patch("signal_engine.main.send_order", send),
+                patch("signal_engine.engine.main.send_order", send),
                 # The harness fails every tracker cancel; a stop that refuses its cancel now
                 # blocks the market exit (test_tracker_no_progress_stop_guard), so let it go.
-                patch("signal_engine.tracker.cancel_order", AsyncMock(return_value=True)),
+                patch("signal_engine.engine.tracker.cancel_order", AsyncMock(return_value=True)),
                 patch.object(PositionTracker, "_should_market_exit", return_value=True),
             ):
                 await h.tracker._apply_no_progress_action(
@@ -412,7 +412,7 @@ class TestAFailedExitWhileTheStopFiresStillBooksTheStop:
         async def scenario():
             with (
                 patch.object(h.tracker, "fetch_own_position", AsyncMock(return_value=0)),
-                patch("signal_engine.main.asyncio.sleep", AsyncMock()),
+                patch("signal_engine.engine.main.asyncio.sleep", AsyncMock()),
             ):
                 await main._handle_exit_locked(_exit_signal())
             # the handler books nothing and leaves the position for the poll
@@ -441,7 +441,7 @@ class TestAFailedExitWhileTheStopFiresStillBooksTheStop:
         async def scenario():
             with (
                 patch.object(h.tracker, "fetch_own_position", AsyncMock(return_value=723)),
-                patch("signal_engine.main.asyncio.sleep", AsyncMock()),
+                patch("signal_engine.engine.main.asyncio.sleep", AsyncMock()),
             ):
                 await main._handle_exit_locked(_exit_signal())
 
@@ -474,7 +474,7 @@ class TestTheTimeExitAndThePollInFlight:
     async def test_the_poll_removes_a_closed_position_at_once(self):
         """A time exit starting right after the poll booked must not find it still registered."""
         from signal_engine.common.config import settings
-        from signal_engine.tracker import _index_positionbook
+        from signal_engine.engine.tracker import _index_positionbook
 
         h = _Harness()
         key = h.tracker._key(SYMBOL, STRATEGY)
@@ -493,7 +493,7 @@ class TestTheTimeExitAndThePollInFlight:
 class TestThePollClaimsBeforeItVerifies:
     async def test_the_claim_is_held_through_the_fill_verification(self):
         from signal_engine.common.config import settings
-        from signal_engine.tracker import _FILL_WAIT, _index_positionbook
+        from signal_engine.engine.tracker import _FILL_WAIT, _index_positionbook
 
         h = _Harness()
         seen = {}

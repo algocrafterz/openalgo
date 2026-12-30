@@ -9,8 +9,8 @@ from types import SimpleNamespace
 
 from loguru import logger
 
-from signal_engine import db, order_reconcile
-from signal_engine.api_client import (
+from signal_engine.engine import db, order_reconcile
+from signal_engine.engine.api_client import (
     cancel_order,
     fetch_net_position,
     fetch_order_detail,
@@ -23,7 +23,7 @@ from signal_engine.api_client import (
 )
 from signal_engine.common.config import no_progress_applies, no_progress_main_gate_applies
 from signal_engine.common.config import settings as _cfg
-from signal_engine.executor import (
+from signal_engine.engine.executor import (
     _EPISODE_START,
     _LAST_UNKNOWN_SEND,
     _PENDING_DUPLICATE_STOPS,
@@ -51,8 +51,8 @@ from signal_engine.executor import (
     stray_watch_keys,
     unresolved_identity_key,
 )
-from signal_engine.models import Direction, OrderStatus
-from signal_engine.risk import RiskEngine
+from signal_engine.engine.models import Direction, OrderStatus
+from signal_engine.engine.risk import RiskEngine
 from signal_engine.common.timeutils import IST
 
 
@@ -363,7 +363,7 @@ _UNPROTECTED_SLOW_CYCLE_S = 300.0
 #: scheduler's catch-up branch fires time_exit_all() on any start after 14:45 — against
 #: counters that are empty because the process just began. Without this, a 14:50 restart
 #: reports "No trades taken today." over the real summary sent minutes earlier.
-_DAY_SUMMARY_MARKER = os.path.join(os.path.dirname(__file__), "data", "day_summary")
+_DAY_SUMMARY_MARKER = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "day_summary")
 
 
 def _read_marker_for_today() -> "str | None":
@@ -746,7 +746,7 @@ class PositionTracker:
         # ... and the position's exit lock, for the same reason (see main._release_exit_lock).
         # Imported here rather than at module scope: main imports tracker, not the reverse.
         try:
-            from signal_engine.main import _release_exit_lock
+            from signal_engine.engine.main import _release_exit_lock
 
             _release_exit_lock(symbol, strategy)
         except Exception as e:  # noqa: BLE001 - bookkeeping must not break unregister
@@ -942,9 +942,9 @@ class PositionTracker:
 
         # The canary, right after the day is reported: does trades.db agree with the broker?
         # Nothing compared the two before, which is how 2026-09-11 reported +986.41 on a real
-        # +119.31 with full confidence. See signal_engine/reconcile.py.
+        # +119.31 with full confidence. See signal_engine/engine/reconcile.py.
         try:
-            from signal_engine import reconcile
+            from signal_engine.engine import reconcile
 
             await reconcile.check_and_alert()
         except Exception as e:  # noqa: BLE001 - the canary must never break the summary
@@ -1019,8 +1019,8 @@ class PositionTracker:
         nothing. At most one pass runs at a time, at most every orphan_watch.check_interval_seconds.
         """
         try:
-            from signal_engine import orphan_config, orphan_watch
-            from signal_engine.executor import (
+            from signal_engine.engine import orphan_config, orphan_watch
+            from signal_engine.engine.executor import (
                 UNRESOLVED_BROKER_IDENTITIES,
                 UNRESOLVED_MANUAL_KEYS,
                 UNRESOLVED_STARTUP_KEYS,
@@ -1259,7 +1259,7 @@ class PositionTracker:
         exactly once); this only has to raise the alarm — see mode_guard's module docstring
         for what silently diverges when the mode changes underneath a running engine.
         """
-        from signal_engine import mode_guard
+        from signal_engine.engine import mode_guard
 
         new_phase = await mode_guard.check_for_flip()
         if new_phase is None:
@@ -1306,7 +1306,7 @@ class PositionTracker:
         # with its stop cancelled). The poll stands down. This is deliberate, not an error: it
         # returns normally and counts as a good iteration.
         await self._check_mode_flip()
-        from signal_engine import mode_guard
+        from signal_engine.engine import mode_guard
 
         if mode_guard.mode_halted():
             self._log_standdown()
@@ -1315,7 +1315,7 @@ class PositionTracker:
         # Before the positionbook read, so an outage that fails it still re-checks (and keeps
         # alerting about) orders left unconfirmed; the sweep needs only the order book.
         try:
-            from signal_engine.main import sweep_unresolved_orders
+            from signal_engine.engine.main import sweep_unresolved_orders
 
             await sweep_unresolved_orders()
         except Exception:  # noqa: BLE001 - the sweep must never break the poll
@@ -1948,7 +1948,7 @@ class PositionTracker:
             logger.info(f"check_positions: cancelled orphaned SL {pos.sl_order_id} for {key}")
         self._risk_engine.record_rejection(strategy=pos.strategy, symbol=pos.symbol)
         if pos.entry_order_id:
-            from signal_engine import db
+            from signal_engine.engine import db
 
             db.flag_data_quality(pos.entry_order_id, db.DATA_QUALITY_EXECUTION_ISSUE, reason)
         logger.error(
@@ -2656,7 +2656,7 @@ class PositionTracker:
         # (adopted if it filled, resent only when the book is proven clean, otherwise held as
         # uncertain so _retry_missing_sl adds no stop beside an exit that may still land).
         # Imported here: main imports tracker, not the reverse.
-        from signal_engine.main import _send_exit_with_retries
+        from signal_engine.engine.main import _send_exit_with_retries
 
         result = await _send_exit_with_retries(exit_order, pos)
         if result.settled:
@@ -3720,7 +3720,7 @@ class PositionTracker:
         BREAKINGTRADE-RI's ANGELONE leg and three EVWAP-EARLY-PY positions, none of them booked.
         """
         # Imported here: main imports tracker, not the reverse.
-        from signal_engine.main import _get_exit_lock, _send_exit_with_retries
+        from signal_engine.engine.main import _get_exit_lock, _send_exit_with_retries
 
         for key, pos in list(self._positions.items()):
             if pos.strategy != strategy or pos.symbol not in symbols:
@@ -3799,7 +3799,7 @@ class PositionTracker:
             strategy_tag=pos.strategy,
             direction=pos.direction,
         )
-        from signal_engine.main import DEADLINE_NOT_SENT, _exit_single_attempt, _exit_time_left
+        from signal_engine.engine.main import DEADLINE_NOT_SENT, _exit_single_attempt, _exit_time_left
 
         token = _exit_time_left.set(lambda: self._work_left(strategy))
         once = _exit_single_attempt.set(True)  # one send attempt per leg, never resent
@@ -4346,13 +4346,13 @@ class PositionTracker:
     async def _sweep_holds_only(self) -> None:
         """No tracked position, but an unresolved order is held: sweep it (the rest of the poll is moot)."""
         await self._check_mode_flip()
-        from signal_engine import mode_guard
+        from signal_engine.engine import mode_guard
 
         if mode_guard.mode_halted():
             self._log_standdown()
             return
         try:
-            from signal_engine.main import sweep_unresolved_orders
+            from signal_engine.engine.main import sweep_unresolved_orders
 
             await sweep_unresolved_orders(entry_only=True)
         except Exception:  # noqa: BLE001 - the sweep must never break the poll

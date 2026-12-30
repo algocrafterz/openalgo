@@ -2971,7 +2971,7 @@ needed** — verified against `_TP_HIT_RE` and `_SL_HIT_RE`.
 `signal_engine` must serve **both** `ORB` (from the frozen `orb.pine`) and `BREAKOUT`. These are
 **additive**; nothing existing should be modified.
 
-1. **`signal_engine/strategies.py`** — add alongside the existing constants:
+1. **`signal_engine/engine/strategies.py`** — add alongside the existing constants:
    `BREAKOUT = "BREAKOUT"`
 2. **`signal_engine/config.yaml`** — add a `BREAKOUT` key under **both** `blacklist:` and
    `strategy_profiles:`, mirroring the `ORB` shape: `hard: []` / `soft: []` /

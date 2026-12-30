@@ -9,14 +9,14 @@ import os
 # guarantee test/conftest.py gives the OpenAlgo core suite.
 os.environ["LOG_DIR"] = "log/test"
 
-# signal_engine.main builds RiskStore(RISK_DB_PATH) at import and its engine defaults to mode
+# signal_engine.engine.main builds RiskStore(RISK_DB_PATH) at import and its engine defaults to mode
 # "live", so every test that imported main opened the operational signal_engine/data/risk.db
 # and any unpatched record_trade()/record_close() wrote a PORTFOLIO/live row for today into it
 # (rows dated on weekends, 2026-10-24 and 2026-10-25, are in that file). Repointed here, BEFORE
 # any project import can bind the path, so the real file is unreachable from the suite.
 import tempfile  # noqa: E402
 
-import signal_engine.risk_store as _risk_store_module  # noqa: E402
+import signal_engine.engine.risk_store as _risk_store_module  # noqa: E402
 
 _risk_store_module.RISK_DB_PATH = os.path.join(
     tempfile.mkdtemp(prefix="signal_engine_tests_"), "risk.db"
@@ -53,8 +53,8 @@ _logger_setup_module._error_log_dir = lambda: _redirect_real_log_dir(
 import httpx  # noqa: E402
 import pytest  # noqa: E402
 
-from signal_engine.models import Direction, Signal  # noqa: E402
-from signal_engine.strategies import ORB  # noqa: E402
+from signal_engine.engine.models import Direction, Signal  # noqa: E402
+from signal_engine.engine.strategies import ORB  # noqa: E402
 
 
 def make_signal(**overrides) -> Signal:
@@ -86,7 +86,7 @@ def _never_touch_the_real_trades_db(tmp_path, monkeypatch):
 
     Same guarantee for the day-summary "already sent today" marker: individual tests that
     exercise send_day_summary() have so far remembered to patch
-    signal_engine.tracker._DAY_SUMMARY_MARKER (or _mark_summary_sent) themselves, but nothing
+    signal_engine.engine.tracker._DAY_SUMMARY_MARKER (or _mark_summary_sent) themselves, but nothing
     made that structural. 2026-09-17: the real marker file's mtime shows it was written
     mid-morning with only a handful of the day's trades reflected - most plausibly some
     exercise of the real send path that skipped that per-test patch - which then silently
@@ -94,15 +94,15 @@ def _never_touch_the_real_trades_db(tmp_path, monkeypatch):
     the same way trades.db is redirected, makes that class of leak impossible regardless of
     whether any individual test remembers to isolate it.
     """
-    monkeypatch.setattr("signal_engine.db._DB_PATH", str(tmp_path / "trades.db"))
-    monkeypatch.setattr("signal_engine.tracker._DAY_SUMMARY_MARKER", str(tmp_path / "day_summary"))
+    monkeypatch.setattr("signal_engine.engine.db._DB_PATH", str(tmp_path / "trades.db"))
+    monkeypatch.setattr("signal_engine.engine.tracker._DAY_SUMMARY_MARKER", str(tmp_path / "day_summary"))
 
 
 @pytest.fixture(autouse=True)
 def _entry_hold_state_does_not_leak_between_tests():
     """Late-entry holds live in module-level registries; a test that opens one must not leave the
     instrument block or the unresolved-identity entry behind for the next test."""
-    from signal_engine import executor, order_reconcile
+    from signal_engine.engine import executor, order_reconcile
 
     before = set(executor.UNRESOLVED_BROKER_IDENTITIES)
     before_startup = set(executor.UNRESOLVED_STARTUP_KEYS)
@@ -143,7 +143,7 @@ def _time_exit_clock_before_the_hard_deadline(monkeypatch):
     """
     from datetime import datetime
 
-    from signal_engine import tracker as _tracker_module
+    from signal_engine.engine import tracker as _tracker_module
 
     monkeypatch.setattr(
         _tracker_module, "_now_ist",
@@ -162,9 +162,9 @@ async def _blocked_post(self, url, *_args, **_kwargs):
         f"A test tried to POST {url!r} via a real httpx.AsyncClient, which would hit the "
         "live OpenAlgo API. Mock send_order/place_sl_order (or the specific api_client "
         "fetch_*/cancel_* function) at its call site's module — e.g. "
-        "signal_engine.main.send_order or signal_engine.tracker.place_sl_order, not just "
-        "signal_engine.executor.send_order, since main.py/tracker.py each hold their own "
-        "'from signal_engine.executor import send_order'-style binding that a patch on the "
+        "signal_engine.engine.main.send_order or signal_engine.engine.tracker.place_sl_order, not just "
+        "signal_engine.engine.executor.send_order, since main.py/tracker.py each hold their own "
+        "'from signal_engine.engine.executor import send_order'-style binding that a patch on the "
         "executor module does not reach. A test that needs to exercise the real HTTP layer "
         "(e.g. test_api_client.py) patches httpx.AsyncClient itself, which temporarily "
         "overrides this fixture for its own scope."
@@ -186,7 +186,7 @@ def _entry_clock_is_mid_morning(monkeypatch):
     from signal_engine.common.timeutils import IST
 
     monkeypatch.setattr(
-        "signal_engine.main._now_ist",
+        "signal_engine.engine.main._now_ist",
         lambda: datetime(2026, 11, 12, 10, 30, 0, tzinfo=IST),
     )
 
@@ -198,13 +198,13 @@ def _fresh_shared_api_client(monkeypatch):
     patches httpx.AsyncClient would get that stale client instead of its mock. Each test starts
     with no cached client; monkeypatch restores the previous value afterwards. The value is set
     to None, not closed: an unused client holds no connection, and close_client() is async."""
-    monkeypatch.setattr("signal_engine.api_client._client", None)
+    monkeypatch.setattr("signal_engine.engine.api_client._client", None)
 
 
 def _wipe_order_reconcile():
     """order_reconcile's uncertain-order registry is process-wide: an entry-timeout test that ends
     with a late-fill watch registered would otherwise hold the next test's entry for that symbol."""
-    from signal_engine import order_reconcile
+    from signal_engine.engine import order_reconcile
 
     order_reconcile._uncertain.clear()
     order_reconcile._last_checked.clear()
@@ -218,13 +218,13 @@ def _fresh_unconfirmed_stop_registry(monkeypatch):
 
     Also gives the tracker an empty order book by default: its close paths now sweep for
     untracked stops, and the real read retries with sleeps (the HTTP call itself is blocked
-    below). A test that cares about the book patches signal_engine.tracker.fetch_orderbook."""
+    below). A test that cares about the book patches signal_engine.engine.tracker.fetch_orderbook."""
     from unittest.mock import AsyncMock
 
-    from signal_engine import executor
+    from signal_engine.engine import executor
 
-    monkeypatch.setattr("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=[]))
-    monkeypatch.setattr("signal_engine.main.fetch_orderbook", AsyncMock(return_value=[]))
+    monkeypatch.setattr("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=[]))
+    monkeypatch.setattr("signal_engine.engine.main.fetch_orderbook", AsyncMock(return_value=[]))
     executor._UNCONFIRMED_SL.clear()
     executor._PENDING_DUPLICATE_STOPS.clear()
     executor._LAST_UNKNOWN_SEND.clear()
@@ -267,7 +267,7 @@ def pytest_configure(config):
 def _no_operator_entry_hold(tmp_path, monkeypatch):
     """An operator's real signal_engine/data/ENTRY_HOLD file (placed while the engine is held after a
     restart) must never change a test's outcome: every test sees no hold unless it sets one."""
-    from signal_engine import mode_guard
+    from signal_engine.engine import mode_guard
 
     monkeypatch.setattr(mode_guard, "HOLD_FILE", tmp_path / "no-ENTRY_HOLD")
 

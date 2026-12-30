@@ -23,7 +23,7 @@ from typing import Protocol
 import pandas as pd
 from loguru import logger
 
-from signal_engine.models import Direction, Signal
+from signal_engine.engine.models import Direction, Signal
 from signal_engine.strategy_core.exits import TP1_ONLY, ExitPlan, Ladder
 from signal_engine.common.timeutils import IST
 

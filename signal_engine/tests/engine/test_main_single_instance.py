@@ -1,7 +1,7 @@
-"""The engine runs as `python -m signal_engine.main`, so main.py is loaded as `__main__`.
+"""The engine runs as `python -m signal_engine.engine.main`, so main.py is loaded as `__main__`.
 
-tracker.py reaches back into main through lazy `from signal_engine.main import ...`. With no
-alias for `signal_engine.main`, each such import loaded a SECOND copy of main.py with its own
+tracker.py reaches back into main through lazy `from signal_engine.engine.main import ...`. With no
+alias for `signal_engine.engine.main`, each such import loaded a SECOND copy of main.py with its own
 empty `tracker = PositionTracker(...)`, its own exit locks, its own risk engine and its own
 RiskStore. The unresolved-order sweep then looked up positions on that empty tracker, found
 none, and never restored a stop or recorded a late exit fill (2026-11-25: six exits
@@ -29,11 +29,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import main, order_reconcile
-from signal_engine.models import Action, Order
+from signal_engine.engine import main, order_reconcile
+from signal_engine.engine.models import Action, Order
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
 from signal_engine.common.timeutils import IST
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.tracker import PositionTracker
 
 _REPO = Path(__file__).resolve().parents[3]
 
@@ -47,20 +47,20 @@ _DRIVER = textwrap.dedent(
     scenario = sys.argv[1]
     tmp = sys.argv[2]  # the test's tmp_path: pytest removes it
     os.environ["LOG_DIR"] = os.path.join(tmp, "log")
-    import signal_engine.risk_store as risk_store
+    import signal_engine.engine.risk_store as risk_store
     risk_store.RISK_DB_PATH = os.path.join(tmp, "risk.db")
     import signal_engine.common.logger_setup as logger_setup
     logger_setup.setup_logger = lambda: None
-    import signal_engine.startup as startup
+    import signal_engine.engine.startup as startup
     import dataclasses
     import signal_engine.common.config as config
     # The adopted entry must be given its stop whatever the operator's config says.
     config.settings = dataclasses.replace(config.settings, bracket_enabled=True)
-    import signal_engine.api_client as api_client
-    import signal_engine.db as db
-    import signal_engine.tracker as tracker_module
-    from signal_engine import order_reconcile as oc
-    from signal_engine.models import (
+    import signal_engine.engine.api_client as api_client
+    import signal_engine.engine.db as db
+    import signal_engine.engine.tracker as tracker_module
+    from signal_engine.engine import order_reconcile as oc
+    from signal_engine.engine.models import (
         Action, Direction, Order, OrderStatus, Signal, TradeResult)
     from signal_engine.common.timeutils import IST
 
@@ -101,7 +101,7 @@ _DRIVER = textwrap.dedent(
 
     api_client.fetch_orderbook = fetch_orderbook
     api_client.fetch_order_status = fetch_order_status
-    import signal_engine.executor as executor
+    import signal_engine.engine.executor as executor
     executor.send_bracket_legs = send_bracket_legs
     executor.send_order = send_order
     executor.cancel_live_protective_orders = AsyncMock(return_value=None)
@@ -138,9 +138,9 @@ _DRIVER = textwrap.dedent(
     def probe(argv):
         running = sys.modules["__main__"]
         # The exact imports tracker.py performs lazily.
-        from signal_engine.main import (
+        from signal_engine.engine.main import (
             _exit_locks, _get_exit_lock, _release_exit_lock, sweep_unresolved_orders)
-        import signal_engine.main as imported
+        import signal_engine.engine.main as imported
         out = {}
         if scenario == "identity":
             pos = leg()
@@ -149,7 +149,7 @@ _DRIVER = textwrap.dedent(
             out = {
                 "alias_is_running_module": imported is running,
                 "module_objects": len({id(m) for m in sys.modules.values()
-                                       if getattr(m, "__file__", "") and m.__file__.endswith("signal_engine/main.py")}),
+                                       if getattr(m, "__file__", "") and m.__file__.endswith("signal_engine/engine/main.py")}),
                 "sweep_globals_are_running": sweep_unresolved_orders.__globals__ is running.__dict__,
                 "lock_globals_are_running": _get_exit_lock.__globals__ is running.__dict__,
                 "release_globals_are_running": _release_exit_lock.__globals__ is running.__dict__,
@@ -228,7 +228,7 @@ _DRIVER = textwrap.dedent(
         return True
 
     startup.run_health_check_cli = probe
-    runpy._run_module_as_main("signal_engine.main")
+    runpy._run_module_as_main("signal_engine.engine.main")
     """
 )
 

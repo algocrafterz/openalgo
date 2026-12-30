@@ -26,10 +26,10 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from loguru import logger
 
-from signal_engine import executor, order_reconcile
-from signal_engine import main as main_mod
-from signal_engine import tracker as tracker_mod
-from signal_engine.models import Direction, OrderStatus, TradeResult
+from signal_engine.engine import executor, order_reconcile
+from signal_engine.engine import main as main_mod
+from signal_engine.engine import tracker as tracker_mod
+from signal_engine.engine.models import Direction, OrderStatus, TradeResult
 from signal_engine.tests.engine.test_time_exit_followup_a import (
     MainRig,
     _left_open_rig,
@@ -47,7 +47,7 @@ from signal_engine.tests.engine.test_time_exit_hard_deadline import (
     _tracker,
 )
 from signal_engine.tests.tracker_fixtures import _make_position
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.tracker import PositionTracker
 
 IST = tracker_mod.IST
 _REAL_SLEEP = asyncio.sleep
@@ -97,9 +97,9 @@ class _Cut:
 
 def _real_executor_patches(b, cut):
     return [
-        patch("signal_engine.executor.send_order", cut),
-        patch("signal_engine.api_client.fetch_orderbook", AsyncMock(side_effect=b.orderbook)),
-        patch("signal_engine.tracker.place_sl_order", executor.place_sl_order),
+        patch("signal_engine.engine.executor.send_order", cut),
+        patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(side_effect=b.orderbook)),
+        patch("signal_engine.engine.tracker.place_sl_order", executor.place_sl_order),
     ]
 
 
@@ -148,7 +148,7 @@ class TestM1_CutMidSend:
             with ExitStack() as stack:
                 for p in _real_executor_patches(b, cut):
                     stack.enter_context(p)
-                stack.enter_context(patch("signal_engine.tracker.asyncio.wait_for", _quick_wait_for))
+                stack.enter_context(patch("signal_engine.engine.tracker.asyncio.wait_for", _quick_wait_for))
                 text = await tracker._restore_stop(pos, "PFC", 10)
                 assert len(cut.sent) == 1
                 assert "could not be confirmed" in text
@@ -209,8 +209,8 @@ class TestM1_CutMidSend:
         with Harness(w, b, tracker) as h:
             h.place.side_effect = RuntimeError("cut")
             await tracker._restore_stop(tracker.find_position("PFC", "A"), "PFC", 10)
-            with patch("signal_engine.executor.send_order", send), patch(
-                "signal_engine.api_client.fetch_orderbook", AsyncMock(side_effect=b.orderbook)
+            with patch("signal_engine.engine.executor.send_order", send), patch(
+                "signal_engine.engine.api_client.fetch_orderbook", AsyncMock(side_effect=b.orderbook)
             ):
                 result = await executor.place_sl_order(
                     symbol="PFC", exchange="NSE", direction=Direction.LONG, quantity=10,
@@ -357,7 +357,7 @@ class TestM1_NoStopBesideAWorkingOrder:
         tracker = _tracker(("PFC", STRAT))
 
         with Harness(w, b, tracker) as h:
-            with patch("signal_engine.tracker.fetch_order_detail", _detail_for(b)):
+            with patch("signal_engine.engine.tracker.fetch_order_detail", _detail_for(b)):
                 await tracker.time_exit_all()
         cancels = [d for k, d in b.log if k == "cancel"]
         assert cancels == ["SL1"], f"only the leg's own stop is cancelled: {cancels}"
@@ -522,8 +522,8 @@ class TestM2_HeldLegInTheVerifyLoop:
         pos = tracker.find_position("PFC", STRAT)
         sends: list = []
         with Harness(w, b, tracker) as h, patch(
-            "signal_engine.main._send_exit_with_retries", AsyncMock(side_effect=_held_send(w, b, sends))
-        ), patch("signal_engine.tracker.fetch_order_detail", _detail_for(b)):
+            "signal_engine.engine.main._send_exit_with_retries", AsyncMock(side_effect=_held_send(w, b, sends))
+        ), patch("signal_engine.engine.tracker.fetch_order_detail", _detail_for(b)):
             await tracker.time_exit_all()
         cancels = [d for k, d in b.log if k == "cancel"]
         assert cancels == ["SL1"], f"the held exit order was cancelled: {cancels}"
@@ -551,9 +551,9 @@ class TestM2_HeldLegInTheVerifyLoop:
                 return await h._send(order, pos)
 
             with patch(
-                "signal_engine.main._send_exit_with_retries",
+                "signal_engine.engine.main._send_exit_with_retries",
                 AsyncMock(side_effect=_held_send(w, b, sends, then=other)),
-            ), patch("signal_engine.tracker.fetch_order_detail", _detail_for(b)):
+            ), patch("signal_engine.engine.tracker.fetch_order_detail", _detail_for(b)):
                 await tracker.time_exit_all()
         assert sorted(sends) == ["INFY", "PFC"]
         # legs are processed in key order (INFY before PFC), each cancelling only its own stop
@@ -623,8 +623,8 @@ class TestShortRestoreThroughThePass:
                 seen.append((order.action.value, order.order_type, order.quantity))
                 return await real_send(order, pos)
 
-            with patch("signal_engine.main._send_exit_with_retries", AsyncMock(side_effect=send)), patch(
-                "signal_engine.tracker.fetch_order_detail", _detail_for(b)
+            with patch("signal_engine.engine.main._send_exit_with_retries", AsyncMock(side_effect=send)), patch(
+                "signal_engine.engine.tracker.fetch_order_detail", _detail_for(b)
             ):
                 await tracker.time_exit_all()
         assert [d for k, d in b.log if k == "cancel"] == ["SL1"]  # its own stop only

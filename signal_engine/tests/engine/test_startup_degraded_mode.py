@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine import mode_guard, startup
+from signal_engine.engine import mode_guard, startup
 
 
 class TestListenerDeathDoesNotEndTheSession:

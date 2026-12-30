@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 
-from signal_engine.api_client import (
+from signal_engine.engine.api_client import (
     cancel_order,
     fetch_available_capital,
     fetch_net_position,
@@ -24,7 +24,7 @@ def _instant_retry_backoff():
     async def _fake_sleep(delay, *args, **kwargs):
         recorded.append(delay)
 
-    with patch("signal_engine.api_client.asyncio.sleep", _fake_sleep):
+    with patch("signal_engine.engine.api_client.asyncio.sleep", _fake_sleep):
         yield recorded
 
 

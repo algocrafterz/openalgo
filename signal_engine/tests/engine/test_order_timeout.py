@@ -4,9 +4,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import executor
+from signal_engine.engine import executor
 from signal_engine.common.config import settings
-from signal_engine.models import Action, Order
+from signal_engine.engine.models import Action, Order
 
 
 def test_the_configured_order_timeout_covers_the_measured_burst():

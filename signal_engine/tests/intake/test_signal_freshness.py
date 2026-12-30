@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from signal_engine.intake import freshness, listener
-from signal_engine import main
+from signal_engine.engine import main
 from signal_engine.common.config import settings
 from signal_engine.tests.conftest import make_signal as _make_signal
 

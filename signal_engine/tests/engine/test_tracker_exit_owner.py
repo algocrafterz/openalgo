@@ -6,9 +6,9 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine.models import Direction
+from signal_engine.engine.models import Direction
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
-from signal_engine.tracker import BookEntry, PositionTracker
+from signal_engine.engine.tracker import BookEntry, PositionTracker
 
 _IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -48,11 +48,11 @@ async def _run(owner: str) -> AsyncMock:
     tracker.register(pos)
     book = {"RELIANCE": BookEntry(1, 544.70)}
     with (
-        patch("signal_engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True),
-        patch("signal_engine.tracker.place_sl_order") as place,
+        patch("signal_engine.engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True),
+        patch("signal_engine.engine.tracker.place_sl_order") as place,
         patch("signal_engine.common.config.settings", _settings(owner)),
     ):
-        from signal_engine.models import OrderStatus, TradeResult
+        from signal_engine.engine.models import OrderStatus, TradeResult
 
         place.return_value = TradeResult(status=OrderStatus.SUCCESS, order_id="N", message="")
         await tracker._check_no_progress(book)

@@ -12,9 +12,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import order_reconcile as oc
-from signal_engine.main import _recover_ambiguous_entry_timeout, _send_exit_with_retries
-from signal_engine.models import Action, Direction, Order, OrderStatus, Signal, TradeResult
+from signal_engine.engine import order_reconcile as oc
+from signal_engine.engine.main import _recover_ambiguous_entry_timeout, _send_exit_with_retries
+from signal_engine.engine.models import Action, Direction, Order, OrderStatus, Signal, TradeResult
 from signal_engine.tests.log_capture import capturing
 from signal_engine.common.timeutils import IST
 
@@ -70,13 +70,13 @@ async def _run_exit(send_results, books, *, order=None, pos=None, own_qty=EXIT_S
     tracker = MagicMock(fetch_own_position=AsyncMock(return_value=own_qty))
     with (
         capturing() as notify,
-        patch("signal_engine.main.settings", SETTINGS),
-        patch("signal_engine.main.send_order", send),
-        patch("signal_engine.main.fetch_orderbook", fetch),
-        patch("signal_engine.main.tracker", tracker),
-        patch("signal_engine.main._LATE_FILL_WATCH_SECONDS", WATCH_SECONDS),
-        patch("signal_engine.main._EXIT_WATCH_POLL_SECONDS", WATCH_POLL_SECONDS),
-        patch("signal_engine.order_reconcile.asyncio", SimpleNamespace(sleep=AsyncMock()))
+        patch("signal_engine.engine.main.settings", SETTINGS),
+        patch("signal_engine.engine.main.send_order", send),
+        patch("signal_engine.engine.main.fetch_orderbook", fetch),
+        patch("signal_engine.engine.main.tracker", tracker),
+        patch("signal_engine.engine.main._LATE_FILL_WATCH_SECONDS", WATCH_SECONDS),
+        patch("signal_engine.engine.main._EXIT_WATCH_POLL_SECONDS", WATCH_POLL_SECONDS),
+        patch("signal_engine.engine.order_reconcile.asyncio", SimpleNamespace(sleep=AsyncMock()))
     ):
         result = await _send_exit_with_retries(order, pos)
     return result, send, notify
@@ -273,7 +273,7 @@ class TestDuplicateExitIsClosed:
         assert "closing the duplicate 74 failed" in notify.text()
 
     async def test_sweeper_closes_the_excess_of_an_exit_it_finds_filled_twice(self):
-        from signal_engine.main import sweep_unresolved_orders
+        from signal_engine.engine.main import sweep_unresolved_orders
 
         pos = _tracked()
         _mark_exit()
@@ -281,10 +281,10 @@ class TestDuplicateExitIsClosed:
         tracker = MagicMock(find_position=MagicMock(return_value=pos),
                             fetch_own_position=AsyncMock(return_value=-74))
         with (
-            patch("signal_engine.main.fetch_orderbook",
+            patch("signal_engine.engine.main.fetch_orderbook",
                   AsyncMock(return_value=[_filled_row("F1"), _filled_row("F2")])),  # read twice
-            patch("signal_engine.main.send_order", send),
-            patch("signal_engine.main.tracker", tracker)
+            patch("signal_engine.engine.main.send_order", send),
+            patch("signal_engine.engine.main.tracker", tracker)
         ):
             await sweep_unresolved_orders()
         sent = send.await_args.args[0]
@@ -305,10 +305,10 @@ async def _run_entry_recovery(books):
     tracker = MagicMock(_positions={})
     with (
         capturing() as notify,
-        patch("signal_engine.main.settings", SETTINGS),
-        patch("signal_engine.main.fetch_orderbook", AsyncMock(side_effect=books)),
-        patch("signal_engine.main.fetch_order_ids_today", MagicMock(return_value=set())),
-        patch("signal_engine.main.tracker", tracker)
+        patch("signal_engine.engine.main.settings", SETTINGS),
+        patch("signal_engine.engine.main.fetch_orderbook", AsyncMock(side_effect=books)),
+        patch("signal_engine.engine.main.fetch_order_ids_today", MagicMock(return_value=set())),
+        patch("signal_engine.engine.main.tracker", tracker)
     ):
         return await _recover_ambiguous_entry_timeout(_entry_signal(), _entry_order()), notify
 
@@ -356,12 +356,12 @@ class TestUnresolvedEntryBlocksNewOrders:
             "BREAKOUT-PY", "KALYANKJIL", "BUY", 188, datetime.now(IST).replace(microsecond=0), "ENTRY"))
 
     async def _held(self, books):
-        from signal_engine.main import _entry_held_by_unresolved_order
+        from signal_engine.engine.main import _entry_held_by_unresolved_order
 
         with (
             capturing() as notify,
-            patch("signal_engine.main.settings", SETTINGS),
-            patch("signal_engine.main.fetch_orderbook", AsyncMock(side_effect=books))
+            patch("signal_engine.engine.main.settings", SETTINGS),
+            patch("signal_engine.engine.main.fetch_orderbook", AsyncMock(side_effect=books))
         ):
             return await _entry_held_by_unresolved_order(_entry_signal()), notify
 
@@ -392,7 +392,7 @@ class TestUnresolvedEntryBlocksNewOrders:
 # ---- sweeper and stop protection ----------------------------------------------------------
 
 def _tracked(symbol="LAURUSLABS", qty=74, sl_id="SL-1", exit_pending=False):
-    from signal_engine.tracker import TrackedPosition
+    from signal_engine.engine.tracker import TrackedPosition
 
     return TrackedPosition(symbol=symbol, strategy="BREAKOUT-PY", exchange="NSE", product="MIS",
                            entry_price=2050.0, quantity=qty, sl=2040.0, tp=0.0,
@@ -408,7 +408,7 @@ _TRACKED = object()  # default broker position: exactly the tracked one
 
 
 async def _sweep(books, *, position=None, sl_status="canceled", own_qty=_TRACKED):
-    from signal_engine.main import sweep_unresolved_orders
+    from signal_engine.engine.main import sweep_unresolved_orders
 
     tracker = MagicMock()
     tracker.find_position = MagicMock(return_value=position)
@@ -421,9 +421,9 @@ async def _sweep(books, *, position=None, sl_status="canceled", own_qty=_TRACKED
     _sweep.tracker = tracker
     with (
         capturing() as notify,
-        patch("signal_engine.main.fetch_orderbook", AsyncMock(side_effect=books)),
-        patch("signal_engine.main.fetch_order_status", AsyncMock(return_value=sl_status)),
-        patch("signal_engine.main.tracker", tracker)
+        patch("signal_engine.engine.main.fetch_orderbook", AsyncMock(side_effect=books)),
+        patch("signal_engine.engine.main.fetch_order_status", AsyncMock(return_value=sl_status)),
+        patch("signal_engine.engine.main.tracker", tracker)
     ):
         await sweep_unresolved_orders()
     return notify
@@ -487,7 +487,7 @@ class TestSweeper:
         assert notify2.messages("ERROR") == []
 
     async def test_entry_found_filled_is_reported_not_adopted(self):
-        from signal_engine.main import sweep_unresolved_orders
+        from signal_engine.engine.main import sweep_unresolved_orders
 
         oc.mark_uncertain(oc.UncertainOrder(
             "BREAKOUT-PY", "KALYANKJIL", "BUY", 188, datetime.now(IST).replace(microsecond=0),
@@ -495,9 +495,9 @@ class TestSweeper:
         establish, save = AsyncMock(return_value=True), MagicMock()
         row = _filled_row("E1", "KALYANKJIL", 188, action="BUY")
         with (
-            patch("signal_engine.main.fetch_orderbook", AsyncMock(return_value=[row])),
-            patch("signal_engine.main._establish_position", establish),
-            patch("signal_engine.main.save", save)
+            patch("signal_engine.engine.main.fetch_orderbook", AsyncMock(return_value=[row])),
+            patch("signal_engine.engine.main._establish_position", establish),
+            patch("signal_engine.engine.main.save", save)
         ):
             await sweep_unresolved_orders()
         # POLICY CHANGE (late-entry MVP): adoption is disabled; the hold stays with the evidence.
@@ -512,10 +512,10 @@ class TestSweeper:
             "ENTRY", signal=_entry_signal(), order=_entry_order()))
         establish = AsyncMock()
         with (
-            patch("signal_engine.main.fetch_orderbook", AsyncMock(return_value=[])),
-            patch("signal_engine.main._establish_position", establish)
+            patch("signal_engine.engine.main.fetch_orderbook", AsyncMock(return_value=[])),
+            patch("signal_engine.engine.main._establish_position", establish)
         ):
-            from signal_engine.main import sweep_unresolved_orders
+            from signal_engine.engine.main import sweep_unresolved_orders
 
             await sweep_unresolved_orders()
         establish.assert_not_awaited()
@@ -531,14 +531,14 @@ class TestSweeper:
 @pytest.mark.asyncio
 class TestFailedExitReprotects:
     async def _fail(self, *, message="rejected", stop_cancelled=True, held=False):
-        from signal_engine.main import _handle_exit_order_failure
+        from signal_engine.engine.main import _handle_exit_order_failure
 
         pos = _tracked(exit_pending=True)
         if held:
             _mark_exit()
         tracker = MagicMock(fetch_own_position=AsyncMock(return_value=74))
         with (
-            patch("signal_engine.main.tracker", tracker)
+            patch("signal_engine.engine.main.tracker", tracker)
         ):
             await _handle_exit_order_failure(
                 pos, TradeResult(status=OrderStatus.ERROR, message=message), stop_cancelled=stop_cancelled)
@@ -560,7 +560,7 @@ class TestFailedExitReprotects:
 @pytest.mark.asyncio
 class TestPollDoesNotPlaceAStopWhileAnOrderIsUnresolved:
     async def _poll(self, *, held):
-        from signal_engine.tracker import PositionTracker
+        from signal_engine.engine.tracker import PositionTracker
 
         t = PositionTracker(MagicMock())
         t.register(_tracked(sl_id=""))
@@ -571,7 +571,7 @@ class TestPollDoesNotPlaceAStopWhileAnOrderIsUnresolved:
         place = AsyncMock(return_value=TradeResult(status=OrderStatus.SUCCESS, order_id="SL-NEW"))
         book = {"LAURUSLABS": SimpleNamespace(quantity=74)}
         with (
-            patch("signal_engine.tracker.place_sl_order", place)
+            patch("signal_engine.engine.tracker.place_sl_order", place)
         ):
             await t._retry_missing_sl(book, settings)
         return place
@@ -588,27 +588,27 @@ class TestPollDoesNotPlaceAStopWhileAnOrderIsUnresolved:
 @pytest.mark.asyncio
 class TestSweepRunsDuringAPositionbookOutage:
     async def test_poll_sweeps_even_when_the_positionbook_cannot_be_read(self):
-        from signal_engine.tracker import PositionTracker
+        from signal_engine.engine.tracker import PositionTracker
 
         t = PositionTracker(MagicMock())
         t._note_positionbook_failure = AsyncMock()
         sweep = AsyncMock()
         with (
-            patch("signal_engine.main.sweep_unresolved_orders", sweep),
-            patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=None)),
+            patch("signal_engine.engine.main.sweep_unresolved_orders", sweep),
+            patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=None)),
         ):
             await t.check_positions()
         sweep.assert_awaited_once()
         t._note_positionbook_failure.assert_awaited_once()
 
     async def test_a_failing_sweep_does_not_break_the_poll(self):
-        from signal_engine.tracker import PositionTracker
+        from signal_engine.engine.tracker import PositionTracker
 
         t = PositionTracker(MagicMock())
         t._note_positionbook_failure = AsyncMock()
         with (
-            patch("signal_engine.main.sweep_unresolved_orders", AsyncMock(side_effect=RuntimeError("x"))),
-            patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=None)),
+            patch("signal_engine.engine.main.sweep_unresolved_orders", AsyncMock(side_effect=RuntimeError("x"))),
+            patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=None)),
         ):
             await t.check_positions()
         t._note_positionbook_failure.assert_awaited_once()
@@ -628,7 +628,7 @@ class TestTimedOutExitIgnoresOtherFills:
 
     async def _run(self, book, booked=frozenset()):
         ok = TradeResult(status=OrderStatus.SUCCESS, order_id="RESENT")
-        with patch("signal_engine.main.fetch_order_ids_today", MagicMock(return_value=set(booked))):
+        with patch("signal_engine.engine.main.fetch_order_ids_today", MagicMock(return_value=set(booked))):
             return await _run_exit([TIMEOUT, ok], [book] * 6)
 
     async def test_an_earlier_day_first_fill_is_not_adopted(self):
@@ -704,7 +704,7 @@ class TestAdoptionNeedsThePositionToShowTheExit:
 
 
 async def _sweep_late(book, *, own_qty, position=None, booked=frozenset(), send_result=None):
-    from signal_engine.main import sweep_unresolved_orders
+    from signal_engine.engine.main import sweep_unresolved_orders
 
     send = AsyncMock(return_value=send_result or TradeResult(status=OrderStatus.SUCCESS, order_id="C1"))
     tracker = MagicMock(find_position=MagicMock(return_value=position),
@@ -712,10 +712,10 @@ async def _sweep_late(book, *, own_qty, position=None, booked=frozenset(), send_
                         fetch_own_position_proven=AsyncMock(return_value=own_qty))
     with (
         capturing() as notify,
-        patch("signal_engine.main.fetch_orderbook", AsyncMock(return_value=book)),
-        patch("signal_engine.main.fetch_order_ids_today", MagicMock(return_value=set(booked))),
-        patch("signal_engine.main.send_order", send),
-        patch("signal_engine.main.tracker", tracker)
+        patch("signal_engine.engine.main.fetch_orderbook", AsyncMock(return_value=book)),
+        patch("signal_engine.engine.main.fetch_order_ids_today", MagicMock(return_value=set(booked))),
+        patch("signal_engine.engine.main.send_order", send),
+        patch("signal_engine.engine.main.tracker", tracker)
     ):
         await sweep_unresolved_orders()
     return send, notify
@@ -797,10 +797,10 @@ def _entry_fill(oid, stamp, strategy="BREAKOUT-PY"):
 async def _run_entry_recovery_booked(books, booked):
     with (
         capturing() as notify,
-        patch("signal_engine.main.settings", SETTINGS),
-        patch("signal_engine.main.fetch_orderbook", AsyncMock(side_effect=books)),
-        patch("signal_engine.main.fetch_order_ids_today", MagicMock(return_value=set(booked))),
-        patch("signal_engine.main.tracker", MagicMock(_positions={}))
+        patch("signal_engine.engine.main.settings", SETTINGS),
+        patch("signal_engine.engine.main.fetch_orderbook", AsyncMock(side_effect=books)),
+        patch("signal_engine.engine.main.fetch_order_ids_today", MagicMock(return_value=set(booked))),
+        patch("signal_engine.engine.main.tracker", MagicMock(_positions={}))
     ):
         return await _recover_ambiguous_entry_timeout(_entry_signal(), _entry_order()), notify
 
@@ -914,19 +914,19 @@ class TestAbsentExitRestoresOnlyOnPositionProof:
 
 class TestPollCloseLabel:
     def test_unclaimed_close_is_the_stop(self):
-        from signal_engine.tracker import _poll_close_exit_types
+        from signal_engine.engine.tracker import _poll_close_exit_types
 
         assert _poll_close_exit_types([]) == ["SL"]
         assert _poll_close_exit_types(["TP1"]) == ["TP1", "SL"]
 
     def test_a_claimed_exit_keeps_its_own_label(self):
         # ADANIENT and JSWENERGY 2026-10-30 were TRAILING_STOP exits booked as "SL".
-        from signal_engine.tracker import _poll_close_exit_types
+        from signal_engine.engine.tracker import _poll_close_exit_types
 
         assert _poll_close_exit_types([], "TRAILING_STOP") == ["TRAILING_STOP"]
         assert _poll_close_exit_types(["TP1"], "TP2") == ["TP1", "TP2"]
 
     def test_another_path_that_already_claimed_wins(self):
-        from signal_engine.tracker import _poll_close_exit_types
+        from signal_engine.engine.tracker import _poll_close_exit_types
 
         assert _poll_close_exit_types(["NO-PROGRESS"], "") == ["NO-PROGRESS"]

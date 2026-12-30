@@ -11,8 +11,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine.main import _auto_close_on_bad_fill, entry_slippage_r
-from signal_engine.models import Direction, OrderStatus, Signal, TradeResult
+from signal_engine.engine.main import _auto_close_on_bad_fill, entry_slippage_r
+from signal_engine.engine.models import Direction, OrderStatus, Signal, TradeResult
 
 
 def _signal(direction=Direction.LONG, entry=2085.9, sl=2079.74, tp=2092.06) -> Signal:
@@ -55,12 +55,12 @@ async def _run_guard(signal, fill, max_slip_r=0.5):
     cancel = AsyncMock()
     risk = MagicMock()
     with (
-        patch("signal_engine.main.settings", settings),
-        patch("signal_engine.main.send_order", send_order),
-        patch("signal_engine.main.cancel_order", cancel),
-        patch("signal_engine.main.risk_engine", risk),
-        patch("signal_engine.main.fetch_order_fill_price", AsyncMock(return_value=None)),
-        patch("signal_engine.main._book_realised_pnl_delta", AsyncMock(return_value=(0.0, 0.0))),
+        patch("signal_engine.engine.main.settings", settings),
+        patch("signal_engine.engine.main.send_order", send_order),
+        patch("signal_engine.engine.main.cancel_order", cancel),
+        patch("signal_engine.engine.main.risk_engine", risk),
+        patch("signal_engine.engine.main.fetch_order_fill_price", AsyncMock(return_value=None)),
+        patch("signal_engine.engine.main._book_realised_pnl_delta", AsyncMock(return_value=(0.0, 0.0))),
     ):
         outcome = await _auto_close_on_bad_fill(signal, 147, fill, "SL1")
     closed = outcome is not None and outcome.closed
@@ -106,13 +106,13 @@ async def _run_guard_with_stop(stop_status, stop_fill=None):
     send_order = AsyncMock(return_value=TradeResult(status=OrderStatus.SUCCESS, order_id="C1"))
     risk = MagicMock()
     with (
-        patch("signal_engine.main.settings", settings),
-        patch("signal_engine.main.send_order", send_order),
-        patch("signal_engine.main.cancel_order", AsyncMock(return_value=False)),
-        patch("signal_engine.main.fetch_order_status", AsyncMock(return_value=stop_status)),
-        patch("signal_engine.main.risk_engine", risk),
-        patch("signal_engine.main.fetch_order_fill_price", AsyncMock(return_value=stop_fill)),
-        patch("signal_engine.main._book_realised_pnl_delta", AsyncMock(return_value=(0.0, 0.0))),
+        patch("signal_engine.engine.main.settings", settings),
+        patch("signal_engine.engine.main.send_order", send_order),
+        patch("signal_engine.engine.main.cancel_order", AsyncMock(return_value=False)),
+        patch("signal_engine.engine.main.fetch_order_status", AsyncMock(return_value=stop_status)),
+        patch("signal_engine.engine.main.risk_engine", risk),
+        patch("signal_engine.engine.main.fetch_order_fill_price", AsyncMock(return_value=stop_fill)),
+        patch("signal_engine.engine.main._book_realised_pnl_delta", AsyncMock(return_value=(0.0, 0.0))),
     ):
         outcome = await _auto_close_on_bad_fill(_signal(), 147, 2091.0, "SL1")
     return outcome, send_order, risk
@@ -150,7 +150,7 @@ class TestStopBreachedFill:
 
     @pytest.mark.asyncio
     async def test_the_guard_closes_a_fill_through_the_stop_and_names_it(self):
-        from signal_engine import main as main_mod
+        from signal_engine.engine import main as main_mod
 
         sig = _signal()
         verdict = main_mod.trade_policy.bad_fill(1, sig.entry, sig.sl, sig.tp, sig.sl - 0.5, 0.5)
@@ -170,7 +170,7 @@ def _close_row(stamp, order_id="C9"):
 
 async def _run_close_timeout(book, own_qty):
     """A bad fill whose close order times out; the order book and broker position are as given."""
-    from signal_engine import order_reconcile
+    from signal_engine.engine import order_reconcile
 
     order_reconcile.clear_uncertain("BREAKOUT", "TCS")
     settings = SimpleNamespace(exchange="NSE", product="MIS", max_entry_slippage_r=0.5)
@@ -180,16 +180,16 @@ async def _run_close_timeout(book, own_qty):
     bracket = AsyncMock(return_value="SL-NEW")
     timeout = TradeResult(status=OrderStatus.TIMEOUT, message="Request timed out")
     with (
-        patch("signal_engine.main.settings", settings),
-        patch("signal_engine.main.send_order", AsyncMock(return_value=timeout)),
-        patch("signal_engine.main.cancel_order", AsyncMock(return_value=True)),
-        patch("signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=book)),
-        patch("signal_engine.main.fetch_order_ids_today", MagicMock(return_value=set())),
-        patch("signal_engine.main.tracker", tracker),
-        patch("signal_engine.main.risk_engine", risk),
-        patch("signal_engine.main._place_entry_bracket", bracket),
-        patch("signal_engine.main.fetch_order_fill_price", AsyncMock(return_value=None)),
-        patch("signal_engine.main._book_realised_pnl_delta", AsyncMock(return_value=(0.0, 0.0))),
+        patch("signal_engine.engine.main.settings", settings),
+        patch("signal_engine.engine.main.send_order", AsyncMock(return_value=timeout)),
+        patch("signal_engine.engine.main.cancel_order", AsyncMock(return_value=True)),
+        patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(return_value=book)),
+        patch("signal_engine.engine.main.fetch_order_ids_today", MagicMock(return_value=set())),
+        patch("signal_engine.engine.main.tracker", tracker),
+        patch("signal_engine.engine.main.risk_engine", risk),
+        patch("signal_engine.engine.main._place_entry_bracket", bracket),
+        patch("signal_engine.engine.main.fetch_order_fill_price", AsyncMock(return_value=None)),
+        patch("signal_engine.engine.main._book_realised_pnl_delta", AsyncMock(return_value=(0.0, 0.0))),
     ):
         outcome = await _auto_close_on_bad_fill(_signal(), 147, 2091.0, "SL1", "E1")
     held = order_reconcile.get_uncertain("BREAKOUT", "TCS")

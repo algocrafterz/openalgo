@@ -96,7 +96,7 @@ CREATE INDEX IF NOT EXISTS idx_outbox_symbol ON outbox (symbol, created_at);
 
 # Columns added after the table shipped. SQLite has no "ADD COLUMN IF NOT EXISTS", so the
 # existing set is read once per connection and only the gaps are filled - same idiom as
-# signal_engine/db.py's _add_missing_columns, which this was copied from.
+# signal_engine/engine/db.py's _add_missing_columns, which this was copied from.
 _ADDED_COLUMNS = (
     # Telegram's own id for the message this row came from. Lets a later alert (e.g. a
     # structure-flip warning) link straight back to the exact message a symbol was first

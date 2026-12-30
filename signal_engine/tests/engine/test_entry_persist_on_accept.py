@@ -12,9 +12,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import db, startup
-from signal_engine.main import _adopt_untracked_entry, _establish_position, _handle_entry
-from signal_engine.models import Action, Direction, Order, OrderStatus, Signal, TradeResult
+from signal_engine.engine import db, startup
+from signal_engine.engine.main import _adopt_untracked_entry, _establish_position, _handle_entry
+from signal_engine.engine.models import Action, Direction, Order, OrderStatus, Signal, TradeResult
 from signal_engine.tests.engine.test_main_characterization import (
     _entry_signal,
     _fail,
@@ -41,7 +41,7 @@ def _rows():
 def _sized(h, qty=10):
     h.risk.get_sizing_capital.return_value = 100000.0
     h.risk.calculate_quantity.return_value = qty
-    return patch("signal_engine.main.adjust_qty_for_margin", new=AsyncMock(return_value=qty))
+    return patch("signal_engine.engine.main.adjust_qty_for_margin", new=AsyncMock(return_value=qty))
 
 
 def _boom(*_a, **_k):
@@ -103,16 +103,16 @@ async def _establish_bad_fill(entry_row_id):
     tracker = MagicMock()
     tracker.fetch_own_position = AsyncMock(return_value=0)
     with (
-        patch("signal_engine.main.settings", settings),
-        patch("signal_engine.main.send_order", AsyncMock(return_value=TradeResult(status=OrderStatus.SUCCESS, order_id="CLOSE-1"))),
-        patch("signal_engine.main.cancel_order", AsyncMock(return_value=True)),
-        patch("signal_engine.main._place_entry_bracket", AsyncMock(side_effect=["SL-1", "SL-2"])),
-        patch("signal_engine.main._fetch_entry_fill", AsyncMock(return_value=326.10)),
-        patch("signal_engine.main._find_recent_market_exit_fill", AsyncMock(return_value=None)),
-        patch("signal_engine.main.fetch_order_fill_price", AsyncMock(return_value=326.00)),
-        patch("signal_engine.main._book_realised_pnl_delta", AsyncMock(return_value=(-90.0, 0.0))),
-        patch("signal_engine.main.risk_engine", MagicMock()),
-        patch("signal_engine.main.tracker", tracker),
+        patch("signal_engine.engine.main.settings", settings),
+        patch("signal_engine.engine.main.send_order", AsyncMock(return_value=TradeResult(status=OrderStatus.SUCCESS, order_id="CLOSE-1"))),
+        patch("signal_engine.engine.main.cancel_order", AsyncMock(return_value=True)),
+        patch("signal_engine.engine.main._place_entry_bracket", AsyncMock(side_effect=["SL-1", "SL-2"])),
+        patch("signal_engine.engine.main._fetch_entry_fill", AsyncMock(return_value=326.10)),
+        patch("signal_engine.engine.main._find_recent_market_exit_fill", AsyncMock(return_value=None)),
+        patch("signal_engine.engine.main.fetch_order_fill_price", AsyncMock(return_value=326.00)),
+        patch("signal_engine.engine.main._book_realised_pnl_delta", AsyncMock(return_value=(-90.0, 0.0))),
+        patch("signal_engine.engine.main.risk_engine", MagicMock()),
+        patch("signal_engine.engine.main.tracker", tracker),
     ):
         result = TradeResult(status=OrderStatus.SUCCESS, order_id="ENTRY-1")
         return await _establish_position(_pfc_signal(), _pfc_order(), 930, result, entry_row_id=entry_row_id)
@@ -137,7 +137,7 @@ class TestAdoptedEntry:
         )
         # The adoption path is disabled in production (LATE_ADOPTION_ENABLED = False); this test
         # keeps the single-row write of the gated path correct for when it is enabled.
-        with h.stack, patch("signal_engine.order_reconcile.LATE_ADOPTION_ENABLED", True):
+        with h.stack, patch("signal_engine.engine.order_reconcile.LATE_ADOPTION_ENABLED", True):
             await _adopt_untracked_entry(pending, "LATE-1")
         assert [(r[0], r[2]) for r in _rows()] == [("LONG", "LATE-1")]
 

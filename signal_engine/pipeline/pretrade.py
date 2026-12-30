@@ -10,7 +10,7 @@ import pandas as pd
 
 from signal_engine.intake import validator
 from signal_engine.common.config import settings
-from signal_engine.models import Signal, ValidationResult
+from signal_engine.engine.models import Signal, ValidationResult
 
 _CHECKS = (
     validator._check_blacklist,

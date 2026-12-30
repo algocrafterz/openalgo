@@ -10,10 +10,10 @@ Source: signal_engine/strategy_library/intraday/ema9/ema9-intraday.pine
 
 import pytest
 
-from signal_engine.models import Direction
+from signal_engine.engine.models import Direction
 from signal_engine.intake.normalizer import normalize
 from signal_engine.intake.parser import parse
-from signal_engine.strategies import EMA9
+from signal_engine.engine.strategies import EMA9
 
 SEP = "------------------------"
 URL = "https://www.tradingview.com/chart/?symbol=NSE:RELIANCE&interval=5"

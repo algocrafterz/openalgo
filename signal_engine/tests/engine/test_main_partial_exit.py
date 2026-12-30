@@ -4,13 +4,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine.main import (
+from signal_engine.engine.main import (
     _replace_runner_sl,
     compute_next_tp,
     handle_message,
     structural_runner_sl,
 )
-from signal_engine.models import (
+from signal_engine.engine.models import (
     Direction,
     OrderStatus,
     TradeResult,
@@ -19,7 +19,7 @@ from signal_engine.models import (
 )
 from signal_engine.tests.instant_backoff import instant_backoff  # noqa: F401
 from signal_engine.tests.pipeline_fixtures import tracker_mock
-from signal_engine.tracker import TrackedPosition
+from signal_engine.engine.tracker import TrackedPosition
 
 pytestmark = pytest.mark.usefixtures("instant_backoff")
 
@@ -28,7 +28,7 @@ pytestmark = pytest.mark.usefixtures("instant_backoff")
 def _accepted_exit_order_is_complete():
     """These tests start from an exit order that traded. The order's price is unreadable in
     them, so since E-03 its status (complete) is what lets the close be booked."""
-    with patch("signal_engine.main.fetch_order_status", new_callable=AsyncMock, return_value="complete"):
+    with patch("signal_engine.engine.main.fetch_order_status", new_callable=AsyncMock, return_value="complete"):
         yield
 
 
@@ -52,16 +52,16 @@ class TestPartialExitFlow:
         exit_result = TradeResult(order_id="EXIT001", status=OrderStatus.SUCCESS, message="ok")
 
         with (
-            patch("signal_engine.main.parse", return_value=mock_signal),
-            patch("signal_engine.main.validate", return_value=valid_result),
-            patch("signal_engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
-            patch("signal_engine.main.risk_engine") as _mock_risk,
-            patch("signal_engine.main.build_exit_order", return_value=MagicMock()) as mock_build_exit,
-            patch("signal_engine.main.send_order", new_callable=AsyncMock, return_value=exit_result),
-            patch("signal_engine.main.cancel_order", new_callable=AsyncMock, return_value=True),
-            patch("signal_engine.main.fetch_realised_pnl", new_callable=AsyncMock, return_value=1500.0),
-            patch("signal_engine.main.save"),
-            patch("signal_engine.main.settings") as mock_settings
+            patch("signal_engine.engine.main.parse", return_value=mock_signal),
+            patch("signal_engine.engine.main.validate", return_value=valid_result),
+            patch("signal_engine.engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
+            patch("signal_engine.engine.main.risk_engine") as _mock_risk,
+            patch("signal_engine.engine.main.build_exit_order", return_value=MagicMock()) as mock_build_exit,
+            patch("signal_engine.engine.main.send_order", new_callable=AsyncMock, return_value=exit_result),
+            patch("signal_engine.engine.main.cancel_order", new_callable=AsyncMock, return_value=True),
+            patch("signal_engine.engine.main.fetch_realised_pnl", new_callable=AsyncMock, return_value=1500.0),
+            patch("signal_engine.engine.main.save"),
+            patch("signal_engine.engine.main.settings") as mock_settings
         ):
             mock_pos = MagicMock()
             mock_pos.symbol = "HDFCBANK"
@@ -109,16 +109,16 @@ class TestPartialExitFlow:
         exit_result = TradeResult(order_id="EXIT002", status=OrderStatus.SUCCESS, message="ok")
 
         with (
-            patch("signal_engine.main.parse", return_value=mock_signal),
-            patch("signal_engine.main.validate", return_value=valid_result),
-            patch("signal_engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
-            patch("signal_engine.main.risk_engine") as _mock_risk,
-            patch("signal_engine.main.build_exit_order", return_value=MagicMock()) as mock_build_exit,
-            patch("signal_engine.main.send_order", new_callable=AsyncMock, return_value=exit_result),
-            patch("signal_engine.main.cancel_order", new_callable=AsyncMock, return_value=True),
-            patch("signal_engine.main.fetch_realised_pnl", new_callable=AsyncMock, return_value=2000.0),
-            patch("signal_engine.main.save"),
-            patch("signal_engine.main.settings") as mock_settings
+            patch("signal_engine.engine.main.parse", return_value=mock_signal),
+            patch("signal_engine.engine.main.validate", return_value=valid_result),
+            patch("signal_engine.engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
+            patch("signal_engine.engine.main.risk_engine") as _mock_risk,
+            patch("signal_engine.engine.main.build_exit_order", return_value=MagicMock()) as mock_build_exit,
+            patch("signal_engine.engine.main.send_order", new_callable=AsyncMock, return_value=exit_result),
+            patch("signal_engine.engine.main.cancel_order", new_callable=AsyncMock, return_value=True),
+            patch("signal_engine.engine.main.fetch_realised_pnl", new_callable=AsyncMock, return_value=2000.0),
+            patch("signal_engine.engine.main.save"),
+            patch("signal_engine.engine.main.settings") as mock_settings
         ):
             mock_pos = MagicMock()
             mock_pos.symbol = "HDFCBANK"
@@ -163,16 +163,16 @@ class TestPartialExitFlow:
         exit_result = TradeResult(order_id="EXIT003", status=OrderStatus.SUCCESS, message="ok")
 
         with (
-            patch("signal_engine.main.parse", return_value=mock_signal),
-            patch("signal_engine.main.validate", return_value=valid_result),
-            patch("signal_engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
-            patch("signal_engine.main.risk_engine") as _mock_risk,
-            patch("signal_engine.main.build_exit_order", return_value=MagicMock()) as mock_build_exit,
-            patch("signal_engine.main.send_order", new_callable=AsyncMock, return_value=exit_result),
-            patch("signal_engine.main.cancel_order", new_callable=AsyncMock, return_value=True),
-            patch("signal_engine.main.fetch_realised_pnl", new_callable=AsyncMock, return_value=2000.0),
-            patch("signal_engine.main.save"),
-            patch("signal_engine.main.settings") as mock_settings
+            patch("signal_engine.engine.main.parse", return_value=mock_signal),
+            patch("signal_engine.engine.main.validate", return_value=valid_result),
+            patch("signal_engine.engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
+            patch("signal_engine.engine.main.risk_engine") as _mock_risk,
+            patch("signal_engine.engine.main.build_exit_order", return_value=MagicMock()) as mock_build_exit,
+            patch("signal_engine.engine.main.send_order", new_callable=AsyncMock, return_value=exit_result),
+            patch("signal_engine.engine.main.cancel_order", new_callable=AsyncMock, return_value=True),
+            patch("signal_engine.engine.main.fetch_realised_pnl", new_callable=AsyncMock, return_value=2000.0),
+            patch("signal_engine.engine.main.save"),
+            patch("signal_engine.engine.main.settings") as mock_settings
         ):
             mock_pos = MagicMock()
             mock_pos.symbol = "HDFCBANK"
@@ -222,16 +222,16 @@ class TestPartialExitFlow:
         exit_result = TradeResult(order_id="EXIT004", status=OrderStatus.SUCCESS, message="ok")
 
         with (
-            patch("signal_engine.main.parse", return_value=mock_signal),
-            patch("signal_engine.main.validate", return_value=valid_result),
-            patch("signal_engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
-            patch("signal_engine.main.risk_engine") as _mock_risk,
-            patch("signal_engine.main.build_exit_order", return_value=MagicMock()),
-            patch("signal_engine.main.send_order", new_callable=AsyncMock, return_value=exit_result),
-            patch("signal_engine.main.cancel_order", new_callable=AsyncMock, return_value=True),
-            patch("signal_engine.main.fetch_realised_pnl", new_callable=AsyncMock, return_value=1500.0),
-            patch("signal_engine.main.save") as mock_save,
-            patch("signal_engine.main.settings") as mock_settings
+            patch("signal_engine.engine.main.parse", return_value=mock_signal),
+            patch("signal_engine.engine.main.validate", return_value=valid_result),
+            patch("signal_engine.engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
+            patch("signal_engine.engine.main.risk_engine") as _mock_risk,
+            patch("signal_engine.engine.main.build_exit_order", return_value=MagicMock()),
+            patch("signal_engine.engine.main.send_order", new_callable=AsyncMock, return_value=exit_result),
+            patch("signal_engine.engine.main.cancel_order", new_callable=AsyncMock, return_value=True),
+            patch("signal_engine.engine.main.fetch_realised_pnl", new_callable=AsyncMock, return_value=1500.0),
+            patch("signal_engine.engine.main.save") as mock_save,
+            patch("signal_engine.engine.main.settings") as mock_settings
         ):
             mock_pos = MagicMock()
             mock_pos.symbol = "HDFCBANK"
@@ -268,7 +268,7 @@ class TestPartialExitSlReplacement:
 
     def _make_partial_exit_context(self, sl_order_id="SL001", sl_price=2485.0, bracket_enabled=True):
         """Helper: set up mocks for an ORB partial exit scenario."""
-        from signal_engine.models import Direction as _Direction
+        from signal_engine.engine.models import Direction as _Direction
 
         mock_signal = MagicMock()
         mock_signal.strategy = "ORB"
@@ -298,7 +298,7 @@ class TestPartialExitSlReplacement:
     @pytest.mark.asyncio
     async def test_sl_replayed_for_remaining_qty_after_partial_exit(self):
         """After TP1 partial exit (50%), a new SL-M must be placed for remaining 50 shares."""
-        from signal_engine.models import Direction as _Direction
+        from signal_engine.engine.models import Direction as _Direction
 
         mock_signal, mock_pos = self._make_partial_exit_context(sl_order_id="SL001", sl_price=2485.0)
         valid_result = ValidationResult(status=ValidationStatus.VALID)
@@ -306,17 +306,17 @@ class TestPartialExitSlReplacement:
         new_sl_result = TradeResult(order_id="SL002", status=OrderStatus.SUCCESS, message="ok")
 
         with (
-            patch("signal_engine.main.parse", return_value=mock_signal),
-            patch("signal_engine.main.validate", return_value=valid_result),
-            patch("signal_engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
-            patch("signal_engine.main.risk_engine"),
-            patch("signal_engine.main.build_exit_order", return_value=MagicMock()),
-            patch("signal_engine.main.send_order", new_callable=AsyncMock, return_value=exit_result),
-            patch("signal_engine.main.cancel_order", new_callable=AsyncMock, return_value=True),
-            patch("signal_engine.main.fetch_realised_pnl", new_callable=AsyncMock, return_value=500.0),
-            patch("signal_engine.main.place_sl_order", new_callable=AsyncMock, return_value=new_sl_result) as mock_place_sl,
-            patch("signal_engine.main.save"),
-            patch("signal_engine.main.settings") as mock_settings
+            patch("signal_engine.engine.main.parse", return_value=mock_signal),
+            patch("signal_engine.engine.main.validate", return_value=valid_result),
+            patch("signal_engine.engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
+            patch("signal_engine.engine.main.risk_engine"),
+            patch("signal_engine.engine.main.build_exit_order", return_value=MagicMock()),
+            patch("signal_engine.engine.main.send_order", new_callable=AsyncMock, return_value=exit_result),
+            patch("signal_engine.engine.main.cancel_order", new_callable=AsyncMock, return_value=True),
+            patch("signal_engine.engine.main.fetch_realised_pnl", new_callable=AsyncMock, return_value=500.0),
+            patch("signal_engine.engine.main.place_sl_order", new_callable=AsyncMock, return_value=new_sl_result) as mock_place_sl,
+            patch("signal_engine.engine.main.save"),
+            patch("signal_engine.engine.main.settings") as mock_settings
         ):
             mock_tracker.find_position.return_value = mock_pos
             mock_tracker._time_exit_active = False
@@ -352,17 +352,17 @@ class TestPartialExitSlReplacement:
         new_sl_result = TradeResult(order_id="SL002", status=OrderStatus.SUCCESS, message="ok")
 
         with (
-            patch("signal_engine.main.parse", return_value=mock_signal),
-            patch("signal_engine.main.validate", return_value=valid_result),
-            patch("signal_engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
-            patch("signal_engine.main.risk_engine"),
-            patch("signal_engine.main.build_exit_order", return_value=MagicMock()),
-            patch("signal_engine.main.send_order", new_callable=AsyncMock, return_value=exit_result),
-            patch("signal_engine.main.cancel_order", new_callable=AsyncMock, return_value=True),
-            patch("signal_engine.main.fetch_realised_pnl", new_callable=AsyncMock, return_value=500.0),
-            patch("signal_engine.main.place_sl_order", new_callable=AsyncMock, return_value=new_sl_result) as mock_place_sl,
-            patch("signal_engine.main.save"),
-            patch("signal_engine.main.settings") as mock_settings
+            patch("signal_engine.engine.main.parse", return_value=mock_signal),
+            patch("signal_engine.engine.main.validate", return_value=valid_result),
+            patch("signal_engine.engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
+            patch("signal_engine.engine.main.risk_engine"),
+            patch("signal_engine.engine.main.build_exit_order", return_value=MagicMock()),
+            patch("signal_engine.engine.main.send_order", new_callable=AsyncMock, return_value=exit_result),
+            patch("signal_engine.engine.main.cancel_order", new_callable=AsyncMock, return_value=True),
+            patch("signal_engine.engine.main.fetch_realised_pnl", new_callable=AsyncMock, return_value=500.0),
+            patch("signal_engine.engine.main.place_sl_order", new_callable=AsyncMock, return_value=new_sl_result) as mock_place_sl,
+            patch("signal_engine.engine.main.save"),
+            patch("signal_engine.engine.main.settings") as mock_settings
         ):
             mock_tracker.find_position.return_value = mock_pos
             mock_tracker._time_exit_active = False
@@ -389,17 +389,17 @@ class TestPartialExitSlReplacement:
         failed_sl_result = TradeResult(order_id="", status=OrderStatus.REJECTED, message="margin error")
 
         with (
-            patch("signal_engine.main.parse", return_value=mock_signal),
-            patch("signal_engine.main.validate", return_value=valid_result),
-            patch("signal_engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
-            patch("signal_engine.main.risk_engine"),
-            patch("signal_engine.main.build_exit_order", return_value=MagicMock()),
-            patch("signal_engine.main.send_order", new_callable=AsyncMock, return_value=exit_result),
-            patch("signal_engine.main.cancel_order", new_callable=AsyncMock, return_value=True),
-            patch("signal_engine.main.fetch_realised_pnl", new_callable=AsyncMock, return_value=500.0),
-            patch("signal_engine.main.place_sl_order", new_callable=AsyncMock, return_value=failed_sl_result),
-            patch("signal_engine.main.save"),
-            patch("signal_engine.main.settings") as mock_settings,
+            patch("signal_engine.engine.main.parse", return_value=mock_signal),
+            patch("signal_engine.engine.main.validate", return_value=valid_result),
+            patch("signal_engine.engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
+            patch("signal_engine.engine.main.risk_engine"),
+            patch("signal_engine.engine.main.build_exit_order", return_value=MagicMock()),
+            patch("signal_engine.engine.main.send_order", new_callable=AsyncMock, return_value=exit_result),
+            patch("signal_engine.engine.main.cancel_order", new_callable=AsyncMock, return_value=True),
+            patch("signal_engine.engine.main.fetch_realised_pnl", new_callable=AsyncMock, return_value=500.0),
+            patch("signal_engine.engine.main.place_sl_order", new_callable=AsyncMock, return_value=failed_sl_result),
+            patch("signal_engine.engine.main.save"),
+            patch("signal_engine.engine.main.settings") as mock_settings,
         ):
             mock_tracker.find_position.return_value = mock_pos
             mock_tracker._time_exit_active = False
@@ -426,17 +426,17 @@ class TestPartialExitSlReplacement:
         exit_result = TradeResult(order_id="EXIT001", status=OrderStatus.SUCCESS, message="ok")
 
         with (
-            patch("signal_engine.main.parse", return_value=mock_signal),
-            patch("signal_engine.main.validate", return_value=valid_result),
-            patch("signal_engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
-            patch("signal_engine.main.risk_engine"),
-            patch("signal_engine.main.build_exit_order", return_value=MagicMock()),
-            patch("signal_engine.main.send_order", new_callable=AsyncMock, return_value=exit_result),
-            patch("signal_engine.main.cancel_order", new_callable=AsyncMock, return_value=True),
-            patch("signal_engine.main.fetch_realised_pnl", new_callable=AsyncMock, return_value=500.0),
-            patch("signal_engine.main.place_sl_order", new_callable=AsyncMock) as mock_place_sl,
-            patch("signal_engine.main.save"),
-            patch("signal_engine.main.settings") as mock_settings
+            patch("signal_engine.engine.main.parse", return_value=mock_signal),
+            patch("signal_engine.engine.main.validate", return_value=valid_result),
+            patch("signal_engine.engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
+            patch("signal_engine.engine.main.risk_engine"),
+            patch("signal_engine.engine.main.build_exit_order", return_value=MagicMock()),
+            patch("signal_engine.engine.main.send_order", new_callable=AsyncMock, return_value=exit_result),
+            patch("signal_engine.engine.main.cancel_order", new_callable=AsyncMock, return_value=True),
+            patch("signal_engine.engine.main.fetch_realised_pnl", new_callable=AsyncMock, return_value=500.0),
+            patch("signal_engine.engine.main.place_sl_order", new_callable=AsyncMock) as mock_place_sl,
+            patch("signal_engine.engine.main.save"),
+            patch("signal_engine.engine.main.settings") as mock_settings
         ):
             mock_tracker.find_position.return_value = mock_pos
             mock_tracker._time_exit_active = False
@@ -453,7 +453,7 @@ class TestPartialExitSlReplacement:
     @pytest.mark.asyncio
     async def test_runner_sl_buffer_applied_for_short_position(self):
         """SHORT position: runner SL must be TP1 + 0.1R (above TP1, not below)."""
-        from signal_engine.models import Direction as _Direction
+        from signal_engine.engine.models import Direction as _Direction
 
         mock_signal = MagicMock()
         mock_signal.strategy = "ORB"
@@ -483,17 +483,17 @@ class TestPartialExitSlReplacement:
         new_sl_result = TradeResult(order_id="SL002", status=OrderStatus.SUCCESS, message="ok")
 
         with (
-            patch("signal_engine.main.parse", return_value=mock_signal),
-            patch("signal_engine.main.validate", return_value=valid_result),
-            patch("signal_engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
-            patch("signal_engine.main.risk_engine"),
-            patch("signal_engine.main.build_exit_order", return_value=MagicMock()),
-            patch("signal_engine.main.send_order", new_callable=AsyncMock, return_value=exit_result),
-            patch("signal_engine.main.cancel_order", new_callable=AsyncMock, return_value=True),
-            patch("signal_engine.main.fetch_realised_pnl", new_callable=AsyncMock, return_value=500.0),
-            patch("signal_engine.main.place_sl_order", new_callable=AsyncMock, return_value=new_sl_result) as mock_place_sl,
-            patch("signal_engine.main.save"),
-            patch("signal_engine.main.settings") as mock_settings
+            patch("signal_engine.engine.main.parse", return_value=mock_signal),
+            patch("signal_engine.engine.main.validate", return_value=valid_result),
+            patch("signal_engine.engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
+            patch("signal_engine.engine.main.risk_engine"),
+            patch("signal_engine.engine.main.build_exit_order", return_value=MagicMock()),
+            patch("signal_engine.engine.main.send_order", new_callable=AsyncMock, return_value=exit_result),
+            patch("signal_engine.engine.main.cancel_order", new_callable=AsyncMock, return_value=True),
+            patch("signal_engine.engine.main.fetch_realised_pnl", new_callable=AsyncMock, return_value=500.0),
+            patch("signal_engine.engine.main.place_sl_order", new_callable=AsyncMock, return_value=new_sl_result) as mock_place_sl,
+            patch("signal_engine.engine.main.save"),
+            patch("signal_engine.engine.main.settings") as mock_settings
         ):
             mock_tracker.find_position.return_value = mock_pos
             mock_tracker._time_exit_active = False
@@ -516,7 +516,7 @@ class TestPartialExitSlReplacement:
     @pytest.mark.asyncio
     async def test_tp15_exits_remaining_and_no_sl_replayed(self):
         """TP1.5 is a full exit of remaining position — no SL re-placement needed."""
-        from signal_engine.models import Direction as _Direction
+        from signal_engine.engine.models import Direction as _Direction
 
         mock_signal = MagicMock()
         mock_signal.strategy = "ORB"
@@ -543,17 +543,17 @@ class TestPartialExitSlReplacement:
         exit_result = TradeResult(order_id="EXIT002", status=OrderStatus.SUCCESS, message="ok")
 
         with (
-            patch("signal_engine.main.parse", return_value=mock_signal),
-            patch("signal_engine.main.validate", return_value=valid_result),
-            patch("signal_engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
-            patch("signal_engine.main.risk_engine") as _mock_risk,
-            patch("signal_engine.main.build_exit_order", return_value=MagicMock()),
-            patch("signal_engine.main.send_order", new_callable=AsyncMock, return_value=exit_result),
-            patch("signal_engine.main.cancel_order", new_callable=AsyncMock, return_value=True),
-            patch("signal_engine.main.fetch_realised_pnl", new_callable=AsyncMock, return_value=1000.0),
-            patch("signal_engine.main.place_sl_order", new_callable=AsyncMock) as mock_place_sl,
-            patch("signal_engine.main.save"),
-            patch("signal_engine.main.settings") as mock_settings
+            patch("signal_engine.engine.main.parse", return_value=mock_signal),
+            patch("signal_engine.engine.main.validate", return_value=valid_result),
+            patch("signal_engine.engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
+            patch("signal_engine.engine.main.risk_engine") as _mock_risk,
+            patch("signal_engine.engine.main.build_exit_order", return_value=MagicMock()),
+            patch("signal_engine.engine.main.send_order", new_callable=AsyncMock, return_value=exit_result),
+            patch("signal_engine.engine.main.cancel_order", new_callable=AsyncMock, return_value=True),
+            patch("signal_engine.engine.main.fetch_realised_pnl", new_callable=AsyncMock, return_value=1000.0),
+            patch("signal_engine.engine.main.place_sl_order", new_callable=AsyncMock) as mock_place_sl,
+            patch("signal_engine.engine.main.save"),
+            patch("signal_engine.engine.main.settings") as mock_settings
         ):
             mock_tracker.find_position.return_value = mock_pos
             mock_tracker._time_exit_active = False
@@ -702,7 +702,7 @@ class TestExtendedRunnerTierRatchet:
     remain byte-identical to the pre-existing TP1-buffer-only behaviour."""
 
     def _make_tp2_partial_context(self, sl_price):
-        from signal_engine.models import Direction as _Direction
+        from signal_engine.engine.models import Direction as _Direction
 
         mock_signal = MagicMock()
         mock_signal.strategy = "BREAKOUT"
@@ -735,17 +735,17 @@ class TestExtendedRunnerTierRatchet:
         new_sl_result = TradeResult(order_id="SL003", status=OrderStatus.SUCCESS, message="ok")
 
         with (
-            patch("signal_engine.main.parse", return_value=mock_signal),
-            patch("signal_engine.main.validate", return_value=valid_result),
-            patch("signal_engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
-            patch("signal_engine.main.risk_engine"),
-            patch("signal_engine.main.build_exit_order", return_value=MagicMock()),
-            patch("signal_engine.main.send_order", new_callable=AsyncMock, return_value=exit_result),
-            patch("signal_engine.main.cancel_order", new_callable=AsyncMock, return_value=True),
-            patch("signal_engine.main.fetch_realised_pnl", new_callable=AsyncMock, return_value=2000.0),
-            patch("signal_engine.main.place_sl_order", new_callable=AsyncMock, return_value=new_sl_result) as mock_place_sl,
-            patch("signal_engine.main.save"),
-            patch("signal_engine.main.settings") as mock_settings
+            patch("signal_engine.engine.main.parse", return_value=mock_signal),
+            patch("signal_engine.engine.main.validate", return_value=valid_result),
+            patch("signal_engine.engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
+            patch("signal_engine.engine.main.risk_engine"),
+            patch("signal_engine.engine.main.build_exit_order", return_value=MagicMock()),
+            patch("signal_engine.engine.main.send_order", new_callable=AsyncMock, return_value=exit_result),
+            patch("signal_engine.engine.main.cancel_order", new_callable=AsyncMock, return_value=True),
+            patch("signal_engine.engine.main.fetch_realised_pnl", new_callable=AsyncMock, return_value=2000.0),
+            patch("signal_engine.engine.main.place_sl_order", new_callable=AsyncMock, return_value=new_sl_result) as mock_place_sl,
+            patch("signal_engine.engine.main.save"),
+            patch("signal_engine.engine.main.settings") as mock_settings
         ):
             mock_tracker.find_position.return_value = mock_pos
             mock_tracker._time_exit_active = False
@@ -800,7 +800,7 @@ class TestExtendedRunnerTierRatchet:
         """The buffer must scale with the ratcheted level's own R-multiple (1.5 at TP1.5),
         not the flat TP1-sized buffer — otherwise the stop sits proportionally tighter (more
         stop-hunt-prone) the further out the ratchet goes."""
-        from signal_engine.models import Direction as _Direction
+        from signal_engine.engine.models import Direction as _Direction
 
         mock_signal = MagicMock()
         mock_signal.strategy = "BREAKOUT"
@@ -831,17 +831,17 @@ class TestExtendedRunnerTierRatchet:
         new_sl_result = TradeResult(order_id="SL003", status=OrderStatus.SUCCESS, message="ok")
 
         with (
-            patch("signal_engine.main.parse", return_value=mock_signal),
-            patch("signal_engine.main.validate", return_value=valid_result),
-            patch("signal_engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
-            patch("signal_engine.main.risk_engine"),
-            patch("signal_engine.main.build_exit_order", return_value=MagicMock()),
-            patch("signal_engine.main.send_order", new_callable=AsyncMock, return_value=exit_result),
-            patch("signal_engine.main.cancel_order", new_callable=AsyncMock, return_value=True),
-            patch("signal_engine.main.fetch_realised_pnl", new_callable=AsyncMock, return_value=2000.0),
-            patch("signal_engine.main.place_sl_order", new_callable=AsyncMock, return_value=new_sl_result) as mock_place_sl,
-            patch("signal_engine.main.save"),
-            patch("signal_engine.main.settings") as mock_settings
+            patch("signal_engine.engine.main.parse", return_value=mock_signal),
+            patch("signal_engine.engine.main.validate", return_value=valid_result),
+            patch("signal_engine.engine.main.tracker", new_callable=tracker_mock) as mock_tracker,
+            patch("signal_engine.engine.main.risk_engine"),
+            patch("signal_engine.engine.main.build_exit_order", return_value=MagicMock()),
+            patch("signal_engine.engine.main.send_order", new_callable=AsyncMock, return_value=exit_result),
+            patch("signal_engine.engine.main.cancel_order", new_callable=AsyncMock, return_value=True),
+            patch("signal_engine.engine.main.fetch_realised_pnl", new_callable=AsyncMock, return_value=2000.0),
+            patch("signal_engine.engine.main.place_sl_order", new_callable=AsyncMock, return_value=new_sl_result) as mock_place_sl,
+            patch("signal_engine.engine.main.save"),
+            patch("signal_engine.engine.main.settings") as mock_settings
         ):
             mock_tracker.find_position.return_value = mock_pos
             mock_tracker._time_exit_active = False
@@ -895,8 +895,8 @@ class TestKeyLevelRunnerRatchet:
     async def _run(self, pos, tp_level, extended=True, buffer=0.3):
         ok = TradeResult(order_id="SL999", status=OrderStatus.SUCCESS, message="ok")
         with (
-            patch("signal_engine.main.place_sl_order", new_callable=AsyncMock, return_value=ok) as place,
-            patch("signal_engine.main.settings") as st,
+            patch("signal_engine.engine.main.place_sl_order", new_callable=AsyncMock, return_value=ok) as place,
+            patch("signal_engine.engine.main.settings") as st,
         ):
             st.bracket_enabled = True
             st.tp1_runner_sl_buffer = buffer

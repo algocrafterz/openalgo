@@ -13,9 +13,9 @@ from signal_engine.pipeline.bars import SharedBarSource
 from signal_engine.pipeline.exit_driver import ExitDriver
 from signal_engine.pipeline.strategies.ema_vwap_early import TAG, EarlyDisplacementStrategy
 from signal_engine.pipeline.trail_driver import TrailExitDriver
-from signal_engine.strategies import REGISTRY
+from signal_engine.engine.strategies import REGISTRY
 from signal_engine.common.timeutils import IST
-from signal_engine.tracker import _ladder_owns_exits
+from signal_engine.engine.tracker import _ladder_owns_exits
 
 from signal_engine.tests.common.test_pipeline_config import load
 
@@ -159,7 +159,7 @@ class TestSharedBarSource:
 class TestNoTakeProfitInvariant:
     @staticmethod
     def signal(strategy: str, tp: float):
-        from signal_engine.models import Direction, Signal
+        from signal_engine.engine.models import Direction, Signal
 
         return Signal(strategy=strategy, direction=Direction.LONG, symbol="TCS", entry=100.0,
                       sl=98.0, tp=tp, exchange="NSE", product="MIS")

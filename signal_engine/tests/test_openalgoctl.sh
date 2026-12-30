@@ -114,11 +114,11 @@ _stop_run() {
         pkill() {
             # Record every TERM with whether the engine was still reported running at that moment.
             if [ "$1" = "-TERM" ]; then
-                local who=app; [[ "$*" == *signal_engine.main* ]] && who=engine
+                local who=app; [[ "$*" == *signal_engine.engine.main* ]] && who=engine
                 local alive=no; [ "$POLLS" -lt "$STILL_RUNNING_FOR" ] && alive=yes
                 echo "term_$who engine_alive=$alive" >> "$ACTIONS"
             fi
-            if [ "$1" = "-9" ] && [[ "$*" == *signal_engine.main* ]] \
+            if [ "$1" = "-9" ] && [[ "$*" == *signal_engine.engine.main* ]] \
                 && [ "$POLLS" -lt "$STILL_RUNNING_FOR" ]; then
                 echo "killed_live" >> "$ACTIONS"
             fi

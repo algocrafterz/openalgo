@@ -11,9 +11,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from loguru import logger
 
-from signal_engine import db, executor, main, order_reconcile
-from signal_engine.models import Action, Direction, Order, Signal
-from signal_engine.strategies import ORB
+from signal_engine.engine import db, executor, main, order_reconcile
+from signal_engine.engine.models import Action, Direction, Order, Signal
+from signal_engine.engine.strategies import ORB
 from signal_engine.tests.log_capture import capturing
 from signal_engine.tests.engine.test_late_entry_hold import (  # noqa: F401  (fixtures + helpers)
     KEY,
@@ -28,7 +28,7 @@ from signal_engine.tests.engine.test_late_entry_hold import (  # noqa: F401  (fi
 )
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
 from signal_engine.common.timeutils import IST
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.tracker import PositionTracker
 
 NOTE = "operator may confirm via --resolve-entry"
 
@@ -158,17 +158,17 @@ async def _guard3(entry_order_id, book):
     tracker.register(pos)
     cancel = AsyncMock(return_value=True)
     with (
-        patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
+        patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
         # Round 5: the entry reads "open"; the stop SL_G3 reads "cancelled" (positively not filled), so a
         # readable exact zero is still the genuine orphan. An unreadable / pending stop now retains
         # (see test_bug084_fix5).
         patch(
-            "signal_engine.tracker.fetch_order_status",
+            "signal_engine.engine.tracker.fetch_order_status",
             new=AsyncMock(side_effect=lambda oid, strat: "cancelled" if oid == "SL_G3" else "open"),
         ),
-        patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=book)),
-        patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
-        patch("signal_engine.tracker.cancel_order", cancel),
+        patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=book)),
+        patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
+        patch("signal_engine.engine.tracker.cancel_order", cancel),
         patch.object(PositionTracker, "_resolve_stuck_order", AsyncMock(return_value="proceed")),
         capturing() as logs,
     ):
@@ -232,9 +232,9 @@ async def test_guard3_critical_is_rate_limited_and_nothing_is_resent():
     pos = _make_position(fill_price=0.0, entry_order_id="G3E")
     tracker.register(pos)
     with (
-        patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=[{"orderid": "G3E"}])),  # unreadable quantity
-        patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
-        patch("signal_engine.tracker.cancel_order", new_callable=AsyncMock) as cancel,
+        patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=[{"orderid": "G3E"}])),  # unreadable quantity
+        patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
+        patch("signal_engine.engine.tracker.cancel_order", new_callable=AsyncMock) as cancel,
         capturing() as logs,
     ):
         for _ in range(4):

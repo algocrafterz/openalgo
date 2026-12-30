@@ -27,8 +27,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine.models import Direction
-from signal_engine.tracker import PositionTracker, TrackedPosition, _index_positionbook
+from signal_engine.engine.models import Direction
+from signal_engine.engine.tracker import PositionTracker, TrackedPosition, _index_positionbook
 
 
 def _pos(symbol="ADANIENSOL", qty=68, fill=1372.90):
@@ -46,7 +46,7 @@ def _default_to_live_trade_mode(monkeypatch):
     delta now depends on db._TRADE_MODE (see TestSandboxSingleCloseTrustsPriceNotTheBrokerFigure)
     - pin it explicitly so this file's tests don't depend on whatever another test file left
     the module-level flag set to."""
-    from signal_engine import db
+    from signal_engine.engine import db
     monkeypatch.setattr(db, "_TRADE_MODE", "live")
 
 
@@ -81,9 +81,9 @@ class TestPerSymbolPnlIsPreferred:
             {"symbol": "ADANIENSOL", "quantity": 0, "ltp": 1370.6, "today_realized_pnl": -197.2},
             {"symbol": "ADANIENT", "quantity": 0, "ltp": 3031.2, "today_realized_pnl": 227.5},
         ]
-        with patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=book)), \
-             patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=30.3)), \
-             patch("signal_engine.tracker.db.save_tracker_exit", MagicMock()), \
+        with patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=book)), \
+             patch("signal_engine.engine.tracker.fetch_realised_pnl", AsyncMock(return_value=30.3)), \
+             patch("signal_engine.engine.tracker.db.save_tracker_exit", MagicMock()), \
              patch.object(tracker, "_position_too_young", return_value=False), \
              patch.object(tracker, "_maybe_send_day_summary", AsyncMock()):
             await tracker.check_positions()
@@ -98,9 +98,9 @@ class TestPerSymbolPnlIsPreferred:
         tracker = PositionTracker(risk)
         tracker.register(_pos("SBIN", 10, 800.0))
         book = [{"symbol": "SBIN", "quantity": 0, "ltp": 805.0}]
-        with patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=book)), \
-             patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=50.0)), \
-             patch("signal_engine.tracker.db.save_tracker_exit", MagicMock()), \
+        with patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=book)), \
+             patch("signal_engine.engine.tracker.fetch_realised_pnl", AsyncMock(return_value=50.0)), \
+             patch("signal_engine.engine.tracker.db.save_tracker_exit", MagicMock()), \
              patch.object(tracker, "_position_too_young", return_value=False), \
              patch.object(tracker, "_maybe_send_day_summary", AsyncMock()):
             await tracker.check_positions()
@@ -114,9 +114,9 @@ class TestCloseIsWrittenToTheAuditTrail:
         tracker = PositionTracker(risk)
         tracker.register(_pos("SBIN", 10, 800.0))
         book = [{"symbol": "SBIN", "quantity": 0, "ltp": 805.0, "today_realized_pnl": 50.0}]
-        with patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=book)), \
-             patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=50.0)), \
-             patch("signal_engine.tracker.db.save_tracker_exit", MagicMock()) as save, \
+        with patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=book)), \
+             patch("signal_engine.engine.tracker.fetch_realised_pnl", AsyncMock(return_value=50.0)), \
+             patch("signal_engine.engine.tracker.db.save_tracker_exit", MagicMock()) as save, \
              patch.object(tracker, "_position_too_young", return_value=False), \
              patch.object(tracker, "_maybe_send_day_summary", AsyncMock()):
             await tracker.check_positions()
@@ -129,9 +129,9 @@ class TestCloseIsWrittenToTheAuditTrail:
         into the close path and leave the tracker believing otherwise. The guarantee lives
         in save_tracker_exit itself, so it is tested there rather than through a patch that
         would replace the very try/except under test."""
-        from signal_engine import db
+        from signal_engine.engine import db
 
-        with patch("signal_engine.db._get_connection",
+        with patch("signal_engine.engine.db._get_connection",
                    MagicMock(side_effect=RuntimeError("disk full"))):
             db.save_tracker_exit(
                 strategy="ORB", symbol="SBIN", entry=800.0, sl=796.0, tp=810.0,
@@ -151,9 +151,9 @@ class TestCloseIsWrittenToTheAuditTrail:
         pos.sig_id = "PFC-20260917-0955"
         tracker.register(pos)
         book = [{"symbol": "PFC", "quantity": 0, "ltp": 347.55, "today_realized_pnl": -688.50}]
-        with patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=book)), \
-             patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=-688.50)), \
-             patch("signal_engine.tracker.db.save_tracker_exit", MagicMock()) as save, \
+        with patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=book)), \
+             patch("signal_engine.engine.tracker.fetch_realised_pnl", AsyncMock(return_value=-688.50)), \
+             patch("signal_engine.engine.tracker.db.save_tracker_exit", MagicMock()) as save, \
              patch.object(tracker, "_position_too_young", return_value=False), \
              patch.object(tracker, "_maybe_send_day_summary", AsyncMock()):
             await tracker.check_positions()
@@ -167,9 +167,9 @@ class TestCloseIsWrittenToTheAuditTrail:
         tracker = PositionTracker(risk)
         tracker.register(_pos("BIOCON", qty=100, fill=380.0))  # sig_id defaults to ""
         book = [{"symbol": "BIOCON", "quantity": 0, "ltp": 381.0, "today_realized_pnl": 10.0}]
-        with patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=book)), \
-             patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=10.0)), \
-             patch("signal_engine.tracker.db.save_tracker_exit", MagicMock()) as save, \
+        with patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=book)), \
+             patch("signal_engine.engine.tracker.fetch_realised_pnl", AsyncMock(return_value=10.0)), \
+             patch("signal_engine.engine.tracker.db.save_tracker_exit", MagicMock()) as save, \
              patch.object(tracker, "_position_too_young", return_value=False), \
              patch.object(tracker, "_maybe_send_day_summary", AsyncMock()):
             await tracker.check_positions()
@@ -199,7 +199,7 @@ class TestFinalLegDoesNotDoubleCountPriorPartialExits:
         risk = MagicMock()
         tracker = PositionTracker(risk)
         pos = _pos("BHARTIARTL", qty=180, fill=1842.10)
-        from signal_engine.models import Direction as _Dir
+        from signal_engine.engine.models import Direction as _Dir
         pos.direction = _Dir.SHORT
         pos.quantity = 63  # TP1 (54) + TP2 (63) already exited, 63 remain
         pos.realized_pnl = 859.50  # 248.40 (TP1) + 611.10 (TP2), correctly tracked by main.py
@@ -208,9 +208,9 @@ class TestFinalLegDoesNotDoubleCountPriorPartialExits:
         # to prove it is no longer used once realized_pnl is non-zero. ltp=1833.80 is the real
         # closing fill price from that day's broker tradebook.
         book = [{"symbol": "BHARTIARTL", "quantity": 0, "ltp": 1833.80, "today_realized_pnl": 718.80}]
-        with patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=book)), \
-             patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=718.80)), \
-             patch("signal_engine.tracker.db.save_tracker_exit", MagicMock()), \
+        with patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=book)), \
+             patch("signal_engine.engine.tracker.fetch_realised_pnl", AsyncMock(return_value=718.80)), \
+             patch("signal_engine.engine.tracker.db.save_tracker_exit", MagicMock()), \
              patch.object(tracker, "_position_too_young", return_value=False), \
              patch.object(tracker, "_maybe_send_day_summary", AsyncMock()):
             await tracker.check_positions()
@@ -230,9 +230,9 @@ class TestFinalLegDoesNotDoubleCountPriorPartialExits:
         pos = _pos("PFC", qty=874, fill=345.85)
         tracker.register(pos)
         book = [{"symbol": "PFC", "quantity": 0, "ltp": 345.75, "today_realized_pnl": 87.40}]
-        with patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=book)), \
-             patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=87.40)), \
-             patch("signal_engine.tracker.db.save_tracker_exit", MagicMock()), \
+        with patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=book)), \
+             patch("signal_engine.engine.tracker.fetch_realised_pnl", AsyncMock(return_value=87.40)), \
+             patch("signal_engine.engine.tracker.db.save_tracker_exit", MagicMock()), \
              patch.object(tracker, "_position_too_young", return_value=False), \
              patch.object(tracker, "_maybe_send_day_summary", AsyncMock()):
             await tracker.check_positions()
@@ -263,7 +263,7 @@ class TestSandboxSingleCloseTrustsPriceNotTheBrokerFigure:
     async def test_analyze_mode_derives_pnl_from_price_not_the_sandbox_s_realised_figure(
         self, monkeypatch
     ):
-        from signal_engine import db
+        from signal_engine.engine import db
 
         monkeypatch.setattr(db, "_TRADE_MODE", "analyze")
         risk = MagicMock()
@@ -274,9 +274,9 @@ class TestSandboxSingleCloseTrustsPriceNotTheBrokerFigure:
         # to prove it is no longer trusted in ANALYZE mode. ltp=3558.92 is the real closing
         # price: (3558.92 - 3600.00) * 20 == -821.60, the true fill-derived loss.
         book = [{"symbol": "TCS", "quantity": 0, "ltp": 3558.92, "today_realized_pnl": -578.00}]
-        with patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=book)), \
-             patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=-578.00)), \
-             patch("signal_engine.tracker.db.save_tracker_exit", MagicMock()), \
+        with patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=book)), \
+             patch("signal_engine.engine.tracker.fetch_realised_pnl", AsyncMock(return_value=-578.00)), \
+             patch("signal_engine.engine.tracker.db.save_tracker_exit", MagicMock()), \
              patch.object(tracker, "_position_too_young", return_value=False), \
              patch.object(tracker, "_maybe_send_day_summary", AsyncMock()):
             await tracker.check_positions()
@@ -287,7 +287,7 @@ class TestSandboxSingleCloseTrustsPriceNotTheBrokerFigure:
         self, monkeypatch
     ):
         """Same shape as above, LIVE mode - must NOT switch to price-derived."""
-        from signal_engine import db
+        from signal_engine.engine import db
 
         monkeypatch.setattr(db, "_TRADE_MODE", "live")
         risk = MagicMock()
@@ -295,9 +295,9 @@ class TestSandboxSingleCloseTrustsPriceNotTheBrokerFigure:
         pos = _pos("TCS", qty=20, fill=3600.00)
         tracker.register(pos)
         book = [{"symbol": "TCS", "quantity": 0, "ltp": 3558.92, "today_realized_pnl": -578.00}]
-        with patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=book)), \
-             patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=-578.00)), \
-             patch("signal_engine.tracker.db.save_tracker_exit", MagicMock()), \
+        with patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=book)), \
+             patch("signal_engine.engine.tracker.fetch_realised_pnl", AsyncMock(return_value=-578.00)), \
+             patch("signal_engine.engine.tracker.db.save_tracker_exit", MagicMock()), \
              patch.object(tracker, "_position_too_young", return_value=False), \
              patch.object(tracker, "_maybe_send_day_summary", AsyncMock()):
             await tracker.check_positions()
@@ -315,7 +315,7 @@ class TestSandboxSingleCloseTrustsPriceNotTheBrokerFigure:
         caplog sees nothing here - add a real sink, matching test_sizing_transparency.py."""
         from loguru import logger as _loguru_logger
 
-        from signal_engine import db
+        from signal_engine.engine import db
 
         monkeypatch.setattr(db, "_TRADE_MODE", "analyze")
         lines = []
@@ -326,9 +326,9 @@ class TestSandboxSingleCloseTrustsPriceNotTheBrokerFigure:
             pos = _pos("TCS", qty=20, fill=3600.00)
             tracker.register(pos)
             book = [{"symbol": "TCS", "quantity": 0, "ltp": 0, "today_realized_pnl": -578.00}]
-            with patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=book)), \
-                 patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=-578.00)), \
-                 patch("signal_engine.tracker.db.save_tracker_exit", MagicMock()), \
+            with patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=book)), \
+                 patch("signal_engine.engine.tracker.fetch_realised_pnl", AsyncMock(return_value=-578.00)), \
+                 patch("signal_engine.engine.tracker.db.save_tracker_exit", MagicMock()), \
                  patch.object(tracker, "_position_too_young", return_value=False), \
                  patch.object(tracker, "_maybe_send_day_summary", AsyncMock()):
                 await tracker.check_positions()
@@ -358,9 +358,9 @@ class TestFinalLegAuditTrailIsNotMisattributedToTheEntry:
         pos.sl_order_id = "TRAILING-SL-3"  # the live stop that will close the remainder
         tracker.register(pos)
         book = [{"symbol": "BHARTIARTL", "quantity": 0, "ltp": 1833.8, "today_realized_pnl": 522.90}]
-        with patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=book)), \
-             patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=522.90)), \
-             patch("signal_engine.tracker.db.save_tracker_exit", MagicMock()) as save, \
+        with patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=book)), \
+             patch("signal_engine.engine.tracker.fetch_realised_pnl", AsyncMock(return_value=522.90)), \
+             patch("signal_engine.engine.tracker.db.save_tracker_exit", MagicMock()) as save, \
              patch.object(tracker, "_position_too_young", return_value=False), \
              patch.object(tracker, "_maybe_send_day_summary", AsyncMock()):
             await tracker.check_positions()
@@ -377,11 +377,11 @@ class TestFinalLegAuditTrailIsNotMisattributedToTheEntry:
         pos = _pos("PFC", qty=874, fill=345.85)
         pos.sl_order_id = "SL-ORIGINAL"
         tracker.register(pos)
-        from signal_engine.models import OrderStatus, TradeResult
-        with patch("signal_engine.tracker.cancel_order", AsyncMock(return_value=True)), \
-             patch("signal_engine.main.send_order",
+        from signal_engine.engine.models import OrderStatus, TradeResult
+        with patch("signal_engine.engine.tracker.cancel_order", AsyncMock(return_value=True)), \
+             patch("signal_engine.engine.main.send_order",
                    AsyncMock(return_value=TradeResult(status=OrderStatus.SUCCESS, order_id="MARKET-EXIT-9"))), \
-             patch("signal_engine.tracker.fetch_order_fill_price", AsyncMock(return_value=None)):
+             patch("signal_engine.engine.tracker.fetch_order_fill_price", AsyncMock(return_value=None)):
             await tracker._no_progress_market_exit(pos, timedelta(minutes=90), 345.75, 345.85, 0.09)
         assert pos.sl_order_id == "MARKET-EXIT-9"
 
@@ -403,19 +403,19 @@ class TestSignalDrivenExitRecordsItsOwnOrderId:
 
     @staticmethod
     async def _run_exit(pos, *, exit_qty, is_full_exit):
-        from signal_engine import main
-        from signal_engine.models import OrderStatus, TradeResult
+        from signal_engine.engine import main
+        from signal_engine.engine.models import OrderStatus, TradeResult
 
         tracker = PositionTracker(MagicMock())
         tracker.register(pos)
         signal = MagicMock(symbol=pos.symbol, strategy=pos.strategy, tp=326.64)
         exit_result = TradeResult(status=OrderStatus.SUCCESS, order_id="26100631709843")
-        with patch("signal_engine.main.tracker", tracker), \
-             patch("signal_engine.main.risk_engine", MagicMock()), \
-             patch("signal_engine.main._book_realised_pnl_delta",
+        with patch("signal_engine.engine.main.tracker", tracker), \
+             patch("signal_engine.engine.main.risk_engine", MagicMock()), \
+             patch("signal_engine.engine.main._book_realised_pnl_delta",
                    AsyncMock(return_value=(0.0, 0.0))), \
-             patch("signal_engine.main.fetch_order_fill_price", AsyncMock(return_value=326.45)), \
-             patch("signal_engine.tracker.db.save_tracker_exit", MagicMock()) as save, \
+             patch("signal_engine.engine.main.fetch_order_fill_price", AsyncMock(return_value=326.45)), \
+             patch("signal_engine.engine.tracker.db.save_tracker_exit", MagicMock()) as save, \
              patch.object(tracker, "maybe_send_day_summary", AsyncMock()), \
              patch.object(tracker, "_maybe_send_day_summary", AsyncMock()):
             await main._book_exit_result(signal, pos, "TP1", exit_qty, is_full_exit, exit_result)
@@ -449,14 +449,14 @@ class TestNoProgressExitBooksItsOwnFill:
         pos.direction = Direction.SHORT  # the actual 2026-09-22 position was SHORT
         pos.sl_order_id = "SL-ORIGINAL"
         tracker.register(pos)
-        from signal_engine.models import OrderStatus, TradeResult
+        from signal_engine.engine.models import OrderStatus, TradeResult
 
-        with patch("signal_engine.tracker.cancel_order", AsyncMock(return_value=True)), \
-             patch("signal_engine.main.send_order",
+        with patch("signal_engine.engine.tracker.cancel_order", AsyncMock(return_value=True)), \
+             patch("signal_engine.engine.main.send_order",
                    AsyncMock(return_value=TradeResult(status=OrderStatus.SUCCESS, order_id="MARKET-EXIT-9"))), \
-             patch("signal_engine.tracker.fetch_order_fill_price", AsyncMock(return_value=1024.40)), \
-             patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=281.00)), \
-             patch("signal_engine.tracker.db.save_tracker_exit", MagicMock()) as save, \
+             patch("signal_engine.engine.tracker.fetch_order_fill_price", AsyncMock(return_value=1024.40)), \
+             patch("signal_engine.engine.tracker.fetch_realised_pnl", AsyncMock(return_value=281.00)), \
+             patch("signal_engine.engine.tracker.db.save_tracker_exit", MagicMock()) as save, \
              patch.object(tracker, "maybe_send_day_summary", AsyncMock()):
             await tracker._no_progress_market_exit(pos, timedelta(minutes=95), 1024.40, 1021.80, 0.10)
 
@@ -476,13 +476,13 @@ class TestNoProgressExitBooksItsOwnFill:
         pos = _pos("INFY", qty=40, fill=1021.80)
         pos.sl_order_id = "SL-ORIGINAL"
         tracker.register(pos)
-        from signal_engine.models import OrderStatus, TradeResult
+        from signal_engine.engine.models import OrderStatus, TradeResult
 
-        with patch("signal_engine.tracker.cancel_order", AsyncMock(return_value=True)), \
-             patch("signal_engine.main.send_order",
+        with patch("signal_engine.engine.tracker.cancel_order", AsyncMock(return_value=True)), \
+             patch("signal_engine.engine.main.send_order",
                    AsyncMock(return_value=TradeResult(status=OrderStatus.SUCCESS, order_id="MARKET-EXIT-9"))), \
-             patch("signal_engine.tracker.fetch_order_fill_price", AsyncMock(return_value=None)), \
-             patch("signal_engine.tracker.db.save_tracker_exit", MagicMock()) as save:
+             patch("signal_engine.engine.tracker.fetch_order_fill_price", AsyncMock(return_value=None)), \
+             patch("signal_engine.engine.tracker.db.save_tracker_exit", MagicMock()) as save:
             await tracker._no_progress_market_exit(pos, timedelta(minutes=95), 1024.40, 1021.80, 0.10)
 
         save.assert_not_called()  # not booked here - the next poll's _book_broker_close does it
@@ -502,9 +502,9 @@ class TestExitTypeNamesTheRealCause:
         pos.exit_types = ["NO-PROGRESS"]
         tracker.register(pos)
         book = [{"symbol": "SBIN", "quantity": 0, "ltp": 805.0, "today_realized_pnl": 50.0}]
-        with patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=book)), \
-             patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=50.0)), \
-             patch("signal_engine.tracker.db.save_tracker_exit", MagicMock()) as save, \
+        with patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=book)), \
+             patch("signal_engine.engine.tracker.fetch_realised_pnl", AsyncMock(return_value=50.0)), \
+             patch("signal_engine.engine.tracker.db.save_tracker_exit", MagicMock()) as save, \
              patch.object(tracker, "_position_too_young", return_value=False), \
              patch.object(tracker, "_maybe_send_day_summary", AsyncMock()):
             await tracker.check_positions()
@@ -517,9 +517,9 @@ class TestExitTypeNamesTheRealCause:
         pos.exit_types = list(exit_types)
         tracker.register(pos)
         book = [{"symbol": "SBIN", "quantity": 0, "ltp": 800.0, "today_realized_pnl": 0.0}]
-        with patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=book)), \
-             patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=0.0)), \
-             patch("signal_engine.tracker.db.save_tracker_exit", MagicMock()) as save, \
+        with patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=book)), \
+             patch("signal_engine.engine.tracker.fetch_realised_pnl", AsyncMock(return_value=0.0)), \
+             patch("signal_engine.engine.tracker.db.save_tracker_exit", MagicMock()) as save, \
              patch.object(tracker, "_position_too_young", return_value=False), \
              patch.object(tracker, "_maybe_send_day_summary", AsyncMock()):
             await tracker.check_positions()

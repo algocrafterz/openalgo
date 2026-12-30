@@ -25,7 +25,7 @@ from dataclasses import dataclass
 
 from loguru import logger
 
-from signal_engine import db
+from signal_engine.engine import db
 
 #: Rupees of disagreement tolerated before it is called a mismatch. Not zero: the broker
 #: rounds, and a paise-level difference between two float sums is arithmetic, not a defect.
@@ -100,7 +100,7 @@ class Reconciliation:
 
 async def reconcile_day(mode: str = None, day: str = None) -> Reconciliation:
     """Compare the engine's day against the broker's. Never raises."""
-    from signal_engine.api_client import fetch_realised_pnl
+    from signal_engine.engine.api_client import fetch_realised_pnl
 
     mode = mode or db._TRADE_MODE
     try:

@@ -17,7 +17,7 @@ Two reasons, both load-bearing:
      A stored history of "scan X fired on symbol Y at time T" can be joined against subsequent
      price to measure whether it predicted anything, BEFORE any of it is wired to capital.
 
-Plain sqlite3 rather than an ORM, matching signal_engine/db.py, which is the convention inside
+Plain sqlite3 rather than an ORM, matching signal_engine/engine/db.py, which is the convention inside
 this subsystem.
 """
 

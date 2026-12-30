@@ -5,7 +5,7 @@ import re
 
 from loguru import logger
 
-from signal_engine.models import Direction, Signal
+from signal_engine.engine.models import Direction, Signal
 
 _KV_PATTERN = re.compile(r"^(\w+)\s*:\s*(.+)$", re.IGNORECASE)
 _VALID_DIRECTIONS = {d.value for d in Direction}

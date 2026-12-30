@@ -6,12 +6,12 @@ import datetime as dt
 
 import pytest
 
-from signal_engine.models import Direction
+from signal_engine.engine.models import Direction
 from signal_engine.pipeline.cycle import run_cycle
 from signal_engine.pipeline.exit_driver import ExitDriver, plan_for
 from signal_engine.pipeline.sink import RecordingSink
 from signal_engine.common.timeutils import IST
-from signal_engine.tracker import TrackedPosition
+from signal_engine.engine.tracker import TrackedPosition
 
 from signal_engine.tests.pipeline.test_pipeline_cycle import ALL_TIMES, bars, fire, logs, make, t  # noqa: F401
 

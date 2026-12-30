@@ -23,10 +23,10 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from loguru import logger
 
-from signal_engine import main, startup
-from signal_engine.models import Direction
+from signal_engine.engine import main, startup
+from signal_engine.engine.models import Direction
 from signal_engine.tests.tracker_fixtures import _make_engine
-from signal_engine.tracker import BookEntry, PositionTracker
+from signal_engine.engine.tracker import BookEntry, PositionTracker
 
 EVWAP = "EVWAP-EARLY-PY"
 CAP4 = "EVWAP-EARLY-PY-CAP4"
@@ -82,7 +82,7 @@ async def _restore(
     unmatched: list = []
     still_open = [{"strategy": s, "symbol": symbol} for s in open_legs or []]
     with (
-        patch("signal_engine.db.fetch_all_open_positions", return_value=still_open),
+        patch("signal_engine.engine.db.fetch_all_open_positions", return_value=still_open),
         patch.object(
             startup,
             "settings",
@@ -93,7 +93,7 @@ async def _restore(
             "fetch_last_entry_trade",
             side_effect=lambda sym, strat, include_unconfirmed=False: rows.get((sym, strat)),
         ),
-        patch("signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=book)),
+        patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(return_value=book)),
     ):
         sl_orders = await startup._recover_sl_order_ids(broker)
         n = startup._restore_tracker_positions(
@@ -307,7 +307,7 @@ class TestExitCancelsOnlyItsOwnStop:
             patch.object(main, "cancel_order", side_effect=cancel) as cancel_mock,
             patch.object(main, "fetch_orderbook", side_effect=read_book),
             patch.object(main, "fetch_order_status", AsyncMock(return_value="cancelled")),
-            patch("signal_engine.executor.asyncio.sleep", AsyncMock()),
+            patch("signal_engine.engine.executor.asyncio.sleep", AsyncMock()),
         ):
             ok = await main._cancel_sl_before_exit(_leg(tracker, EVWAP))
         assert ok is True
@@ -347,7 +347,7 @@ class TestStopFillBooksTheOwningLeg:
 
         shared_row = {SYM: BookEntry(60, 693.0)}  # the netted row still holds EVWAP's 60
         with (
-            patch("signal_engine.tracker.fetch_order_fill_price", side_effect=fill),
+            patch("signal_engine.engine.tracker.fetch_order_fill_price", side_effect=fill),
             patch.object(tracker, "_book_broker_close", side_effect=book_close),
         ):
             for strategy in (EVWAP, CAP4):

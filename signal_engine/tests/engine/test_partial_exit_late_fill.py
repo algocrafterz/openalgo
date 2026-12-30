@@ -10,9 +10,9 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine import order_reconcile as oc
-from signal_engine.main import sweep_unresolved_orders
-from signal_engine.models import OrderStatus, TradeResult
+from signal_engine.engine import order_reconcile as oc
+from signal_engine.engine.main import sweep_unresolved_orders
+from signal_engine.engine.models import OrderStatus, TradeResult
 from signal_engine.tests.engine.test_exit_status_verification import _exit, _row
 from signal_engine.tests.engine.test_flatness_proof import _Poll
 from signal_engine.tests.engine.test_main_characterization import harness
@@ -76,7 +76,7 @@ async def test_after_a_late_partial_the_stop_retry_places_a_stop_for_the_remaini
     _, tracker, pos = await _held_partial()
     placed = TradeResult(order_id="SLNEW", status=OrderStatus.SUCCESS, message="ok")
     with _Poll([_row(25)], status="open"), patch(
-        "signal_engine.tracker.place_sl_order", new_callable=AsyncMock, return_value=placed
+        "signal_engine.engine.tracker.place_sl_order", new_callable=AsyncMock, return_value=placed
     ) as place:
         await tracker.check_positions()
     place.assert_awaited_once()

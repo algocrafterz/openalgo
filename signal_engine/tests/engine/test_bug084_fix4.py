@@ -8,8 +8,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import executor
-from signal_engine.strategies import ORB
+from signal_engine.engine import executor
+from signal_engine.engine.strategies import ORB
 from signal_engine.tests.log_capture import capturing
 from signal_engine.tests.engine.test_bug084_fix2 import _setup
 
@@ -25,9 +25,9 @@ async def _guard2(tr, a, orderbook, stop_fill):
     # Round 5: the entry reads "cancelled"; the stop reads "complete" when it filled, else "cancelled".
     status = AsyncMock(side_effect=lambda oid, strat: "cancelled" if (oid == "EA" or stop_fill is None) else "complete")
     with (
-        patch("signal_engine.tracker.fetch_order_status", status),
-        patch("signal_engine.tracker.fetch_order_fill_price", stop),
-        patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=orderbook)),
+        patch("signal_engine.engine.tracker.fetch_order_status", status),
+        patch("signal_engine.engine.tracker.fetch_order_fill_price", stop),
+        patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=orderbook)),
         patch.object(tr, "_release_orphan", AsyncMock()) as orphan,
         patch.object(tr._risk_engine, "record_close") as risk_close,
         patch.object(tr, "_record_closed_trade", AsyncMock()) as rec,
@@ -39,16 +39,16 @@ async def _guard2(tr, a, orderbook, stop_fill):
 
 
 async def _abort(tr, a, orderbook, stop_fill):
-    from signal_engine import main
+    from signal_engine.engine import main
 
     stop = AsyncMock(return_value=stop_fill)
     tstatus = AsyncMock(side_effect=lambda oid, strat: "cancelled" if stop_fill is None else "complete")
     a.exit_pending = True
     with (
         patch.object(main, "fetch_order_status", AsyncMock(return_value="cancelled")),
-        patch("signal_engine.tracker.fetch_order_status", tstatus),
-        patch("signal_engine.tracker.fetch_order_fill_price", stop),
-        patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=orderbook)),
+        patch("signal_engine.engine.tracker.fetch_order_status", tstatus),
+        patch("signal_engine.engine.tracker.fetch_order_fill_price", stop),
+        patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=orderbook)),
         patch.object(main, "tracker", tr),
         patch.object(main, "risk_engine", MagicMock()) as risk,
         patch.object(main, "cancel_order", AsyncMock()) as cancel,

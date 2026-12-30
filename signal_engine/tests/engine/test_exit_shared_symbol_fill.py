@@ -19,10 +19,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import main, order_reconcile
-from signal_engine.models import Direction, OrderStatus, TradeResult
+from signal_engine.engine import main, order_reconcile
+from signal_engine.engine.models import Direction, OrderStatus, TradeResult
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.tracker import PositionTracker
 
 SYM = "BHARTIARTL"
 BASE, CAP4 = "EVWAP-EARLY-PY", "EVWAP-EARLY-PY-CAP4"
@@ -42,7 +42,7 @@ def _clean_state(monkeypatch):
     for t in tables:
         t.clear()
     monkeypatch.setattr(main, "_exit_locks", {})
-    from signal_engine import db
+    from signal_engine.engine import db
 
     monkeypatch.setattr(db, "_TRADE_MODE", "analyze")
     yield
@@ -83,7 +83,7 @@ class _Env:
             patch.object(main, "fetch_order_status", self.status),
             patch.object(main, "_book_realised_pnl_delta", self.delta),
             patch.object(PositionTracker, "fetch_own_position_proven", self.own),
-            patch("signal_engine.tracker.db.save_tracker_exit", self.save),
+            patch("signal_engine.engine.tracker.db.save_tracker_exit", self.save),
             patch.object(self.tracker, "maybe_send_day_summary", AsyncMock()),
             patch.object(self.tracker, "_maybe_send_day_summary", AsyncMock()),
         )
@@ -171,7 +171,7 @@ async def test_the_held_exit_is_booked_later_from_the_orders_own_fill():
         # The tracker poll then sees the leg closed and books it from that order's fill.
         own_fill = AsyncMock(return_value=EXIT)
         with (
-            patch("signal_engine.tracker.fetch_order_fill_price", own_fill),
+            patch("signal_engine.engine.tracker.fetch_order_fill_price", own_fill),
             patch.object(
                 env.tracker,
                 "_advance_realised_baseline",

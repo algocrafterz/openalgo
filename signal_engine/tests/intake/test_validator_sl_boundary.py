@@ -14,7 +14,7 @@ import dataclasses
 import pytest
 
 from signal_engine.common.config import settings
-from signal_engine.models import Direction, ValidationStatus
+from signal_engine.engine.models import Direction, ValidationStatus
 from signal_engine.tests.conftest import make_signal as _make_signal
 from signal_engine.intake.validator import _SL_FLOOR_EPS, _recent_signals, validate
 

@@ -43,7 +43,7 @@ SNAP_DIR = os.path.join(
 # ---------------------------------------------------------------------------
 
 async def _fetch_tradebook() -> list[dict]:
-    from signal_engine.api_client import _auth, _post_tolerant
+    from signal_engine.engine.api_client import _auth, _post_tolerant
 
     response = await _post_tolerant("tradebook", _auth())
     try:

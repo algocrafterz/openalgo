@@ -15,7 +15,7 @@ import pytest
 
 import signal_engine.common.config as _se_config
 from signal_engine.intake import ingest_outbox, validator
-from signal_engine import strategies
+from signal_engine.engine import strategies
 from signal_engine.analysis.breakingtrade import (
     alerts,
     eod_summary,
@@ -32,7 +32,7 @@ from signal_engine.analysis.breakingtrade.extractor import (
 )
 from signal_engine.common.config import TelegramChannel, _parse_channel, validate_channels
 from signal_engine.common.config import settings as real_settings
-from signal_engine.models import Direction, ValidationStatus
+from signal_engine.engine.models import Direction, ValidationStatus
 from signal_engine.intake.normalizer import normalize
 from signal_engine.intake.parser import parse
 from signal_engine.tests.conftest import make_signal
@@ -390,8 +390,8 @@ class TestPriceBand:
         assert market["bar_calls"] == []
 
     def test_band_comes_from_the_profile_and_both_engines_apply_it(self):
-        from signal_engine.risk_store import RiskStore
-        from signal_engine.runtime import apply_trade_mode, build_risk_engine
+        from signal_engine.engine.risk_store import RiskStore
+        from signal_engine.engine.runtime import apply_trade_mode, build_risk_engine
 
         profile = real_settings.strategy_profiles["BREAKINGTRADE-TAIL"]
         assert (profile["min_entry_price"], profile["max_entry_price"]) == (250.0, 10000.0)
@@ -473,7 +473,7 @@ class TestRouting:
     @pytest.mark.asyncio
     async def test_drain_gates_pass_without_a_chat_id(self, monkeypatch):
         """Gate 1 (name + enabled) and gate 2 (phase) both pass for the id-less entry."""
-        from signal_engine import mode_guard
+        from signal_engine.engine import mode_guard
 
         monkeypatch.setattr(ingest_outbox, "settings", _settings(True))
 
@@ -602,8 +602,8 @@ class TestMinRrOverride:
         assert parsed["A"]["min_rr"] == 0.4 and "min_rr" not in parsed["B"]
 
     def test_effective_limits_line_shows_it(self, tmp_path):
-        from signal_engine.risk_store import RiskStore
-        from signal_engine.runtime import apply_trade_mode, build_risk_engine, log_effective_limits
+        from signal_engine.engine.risk_store import RiskStore
+        from signal_engine.engine.runtime import apply_trade_mode, build_risk_engine, log_effective_limits
 
         engine = build_risk_engine(RiskStore(db_path=str(tmp_path / "r.db")), trade_mode="analyze")
         apply_trade_mode(engine, "analyze")

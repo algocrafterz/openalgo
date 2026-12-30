@@ -16,14 +16,14 @@ import sqlite3
 
 import pytest
 
-from signal_engine.db import DECLINED_ORDER_ID, save_declined
-from signal_engine.models import Direction, Signal
+from signal_engine.engine.db import DECLINED_ORDER_ID, save_declined
+from signal_engine.engine.models import Direction, Signal
 
 
 @pytest.fixture
 def db(tmp_path, monkeypatch):
     path = tmp_path / "trades.db"
-    monkeypatch.setattr("signal_engine.db._DB_PATH", str(path))
+    monkeypatch.setattr("signal_engine.engine.db._DB_PATH", str(path))
     return path
 
 
@@ -91,7 +91,7 @@ class TestSaveDeclined:
     def test_a_failure_to_persist_never_propagates(self, db, monkeypatch):
         """Persistence is bookkeeping. It must not be able to break signal handling."""
         monkeypatch.setattr(
-            "signal_engine.db._get_connection",
+            "signal_engine.engine.db._get_connection",
             lambda: (_ for _ in ()).throw(sqlite3.OperationalError("locked")),
         )
         save_declined(_signal(), stage="risk_gates", reason="slot full")  # must not raise

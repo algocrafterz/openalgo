@@ -3,7 +3,7 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 
-from signal_engine.models import Direction
+from signal_engine.engine.models import Direction
 from signal_engine.pipeline.bars import ReplaySource
 from signal_engine.pipeline.clock import SimClock
 from signal_engine.pipeline.context import RollingContext

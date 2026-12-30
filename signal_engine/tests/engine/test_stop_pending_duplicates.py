@@ -22,9 +22,9 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine import executor
+from signal_engine.engine import executor
 from signal_engine.common.config import settings as _real_settings
-from signal_engine.models import Direction, OrderStatus, TradeResult
+from signal_engine.engine.models import Direction, OrderStatus, TradeResult
 
 TIMEOUT = TradeResult(order_id="", status=OrderStatus.TIMEOUT, message="Request timed out")
 KEY = ("EVWAP-EARLY-PY", "INFY", "SELL")
@@ -147,8 +147,8 @@ class TestDuplicateCleanupNeverClaimsWhatItCannotProve:
         live = [_stop("A"), _stop("B"), _stop("K")]
         with (
             patch.object(executor, "settings", _cfg()),
-            patch("signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=live)),
-            patch("signal_engine.api_client.cancel_order", AsyncMock(return_value=False)),
+            patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(return_value=live)),
+            patch("signal_engine.engine.api_client.cancel_order", AsyncMock(return_value=False)),
             patch.object(executor.logger, "warning") as warn,
             patch.object(executor.logger, "error") as err,
         ):
@@ -164,8 +164,8 @@ class TestDuplicateCleanupNeverClaimsWhatItCannotProve:
         )
         with (
             patch.object(executor, "settings", _cfg()),
-            patch("signal_engine.api_client.fetch_orderbook", book),
-            patch("signal_engine.api_client.cancel_order", AsyncMock(return_value=True)),
+            patch("signal_engine.engine.api_client.fetch_orderbook", book),
+            patch("signal_engine.engine.api_client.cancel_order", AsyncMock(return_value=True)),
             patch.object(executor.logger, "warning") as warn,
         ):
             await executor._remove_duplicate_stops("INFY", "EVWAP-EARLY-PY", "SELL", "K")
@@ -179,8 +179,8 @@ class TestDuplicateCleanupNeverClaimsWhatItCannotProve:
         )
         with (
             patch.object(executor, "settings", _cfg()),
-            patch("signal_engine.api_client.fetch_orderbook", book),
-            patch("signal_engine.api_client.cancel_order", AsyncMock(return_value=False)),
+            patch("signal_engine.engine.api_client.fetch_orderbook", book),
+            patch("signal_engine.engine.api_client.cancel_order", AsyncMock(return_value=False)),
             patch.object(executor.logger, "error") as err,
         ):
             await executor._remove_duplicate_stops("INFY", "EVWAP-EARLY-PY", "SELL", "K")
@@ -202,8 +202,8 @@ class TestPendingDuplicateRecovery:
         )
         cancel = AsyncMock(return_value=True)
         with (
-            patch("signal_engine.api_client.fetch_orderbook", book),
-            patch("signal_engine.api_client.cancel_order", cancel),
+            patch("signal_engine.engine.api_client.fetch_orderbook", book),
+            patch("signal_engine.engine.api_client.cancel_order", cancel),
         ):
             done = await executor.resolve_pending_duplicate_stops(force=True)
         assert {c.args[0] for c in cancel.await_args_list} == {"A", "B"}
@@ -216,8 +216,8 @@ class TestPendingDuplicateRecovery:
         self._pend()
         cancel = AsyncMock(return_value=True)
         with (
-            patch("signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=None)),
-            patch("signal_engine.api_client.cancel_order", cancel),
+            patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(return_value=None)),
+            patch("signal_engine.engine.api_client.cancel_order", cancel),
         ):
             done = await executor.resolve_pending_duplicate_stops(force=True)
         cancel.assert_not_awaited()
@@ -229,8 +229,8 @@ class TestPendingDuplicateRecovery:
         self._pend()
         live = [_stop("A"), _stop("K")]
         with (
-            patch("signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=live)),
-            patch("signal_engine.api_client.cancel_order", AsyncMock(return_value=False)),
+            patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(return_value=live)),
+            patch("signal_engine.engine.api_client.cancel_order", AsyncMock(return_value=False)),
         ):
             done = await executor.resolve_pending_duplicate_stops(force=True)
         assert done == []
@@ -248,8 +248,8 @@ class TestPendingDuplicateRecovery:
         )
         cancel = AsyncMock(return_value=True)
         with (
-            patch("signal_engine.api_client.fetch_orderbook", book),
-            patch("signal_engine.api_client.cancel_order", cancel),
+            patch("signal_engine.engine.api_client.fetch_orderbook", book),
+            patch("signal_engine.engine.api_client.cancel_order", cancel),
         ):
             await executor.resolve_pending_duplicate_stops(force=True)
         assert [c.args[0] for c in cancel.await_args_list] == ["B"]
@@ -259,8 +259,8 @@ class TestPendingDuplicateRecovery:
         self._pend("")
         cancel = AsyncMock(return_value=True)
         with (
-            patch("signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=[_stop("A")])),
-            patch("signal_engine.api_client.cancel_order", cancel),
+            patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(return_value=[_stop("A")])),
+            patch("signal_engine.engine.api_client.cancel_order", cancel),
         ):
             done = await executor.resolve_pending_duplicate_stops(force=True)
         cancel.assert_not_awaited()
@@ -273,8 +273,8 @@ class TestPendingDuplicateRecovery:
         after = [_stop("K"), _stop("A", "cancelled"), _stop("P1", strategy="BREAKOUT-PY")]
         cancel = AsyncMock(return_value=True)
         with (
-            patch("signal_engine.api_client.fetch_orderbook", AsyncMock(side_effect=[live, after])),
-            patch("signal_engine.api_client.cancel_order", cancel),
+            patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(side_effect=[live, after])),
+            patch("signal_engine.engine.api_client.cancel_order", cancel),
         ):
             await executor.resolve_pending_duplicate_stops(force=True)
         assert [c.args[0] for c in cancel.await_args_list] == ["A"]
@@ -284,8 +284,8 @@ class TestPendingDuplicateRecovery:
         self._pend()
         book = AsyncMock(return_value=[_stop("A"), _stop("K")])
         with (
-            patch("signal_engine.api_client.fetch_orderbook", book),
-            patch("signal_engine.api_client.cancel_order", AsyncMock(return_value=False)),
+            patch("signal_engine.engine.api_client.fetch_orderbook", book),
+            patch("signal_engine.engine.api_client.cancel_order", AsyncMock(return_value=False)),
         ):
             await executor.resolve_pending_duplicate_stops()
             reads_after_first = book.await_count
@@ -295,7 +295,7 @@ class TestPendingDuplicateRecovery:
     @pytest.mark.asyncio
     async def test_empty_registry_costs_no_api_call(self):
         book = AsyncMock(return_value=[])
-        with patch("signal_engine.api_client.fetch_orderbook", book):
+        with patch("signal_engine.engine.api_client.fetch_orderbook", book):
             assert await executor.resolve_pending_duplicate_stops() == []
         book.assert_not_awaited()
 
@@ -306,10 +306,10 @@ class TestPendingDuplicateRecovery:
         cancel = AsyncMock(return_value=True)
         with (
             patch(
-                "signal_engine.api_client.fetch_orderbook",
+                "signal_engine.engine.api_client.fetch_orderbook",
                 AsyncMock(side_effect=RuntimeError("net")),
             ),
-            patch("signal_engine.api_client.cancel_order", cancel),
+            patch("signal_engine.engine.api_client.cancel_order", cancel),
         ):
             with pytest.raises(RuntimeError):
                 await executor.resolve_pending_duplicate_stops(force=True)
@@ -325,7 +325,7 @@ class TestStopsThatLandAfterTheClientGaveUp:
         with (
             patch.object(executor, "settings", _cfg()),
             patch.object(executor, "send_order", send),
-            patch("signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=[])),
+            patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(return_value=[])),
         ):
             result = await _place()
         assert result.status != OrderStatus.SUCCESS
@@ -337,8 +337,8 @@ class TestStopsThatLandAfterTheClientGaveUp:
         )
         cancel = AsyncMock(return_value=True)
         with (
-            patch("signal_engine.api_client.fetch_orderbook", book),
-            patch("signal_engine.api_client.cancel_order", cancel),
+            patch("signal_engine.engine.api_client.fetch_orderbook", book),
+            patch("signal_engine.engine.api_client.cancel_order", cancel),
         ):
             await executor.resolve_pending_duplicate_stops(force=True)
         assert [c.args[0] for c in cancel.await_args_list] == ["S2", "S3"]
@@ -358,10 +358,10 @@ class TestAdoptionRemovesTwins:
             patch.object(executor, "settings", _cfg()),
             patch.object(executor, "send_order", send),
             patch(
-                "signal_engine.api_client.fetch_orderbook",
+                "signal_engine.engine.api_client.fetch_orderbook",
                 AsyncMock(side_effect=[live, live, after]),
             ),
-            patch("signal_engine.api_client.cancel_order", cancel),
+            patch("signal_engine.engine.api_client.cancel_order", cancel),
         ):
             result = await _place()
         assert result.order_id == "A"
@@ -376,8 +376,8 @@ class TestAdoptionRemovesTwins:
         with (
             patch.object(executor, "settings", _cfg()),
             patch.object(executor, "send_order", AsyncMock()),
-            patch("signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=live)),
-            patch("signal_engine.api_client.cancel_order", AsyncMock(return_value=False)),
+            patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(return_value=live)),
+            patch("signal_engine.engine.api_client.cancel_order", AsyncMock(return_value=False)),
         ):
             result = await _place()
         assert result.order_id == "A"
@@ -394,7 +394,7 @@ class TestUnknownOutcomeIsNotConfirmedFailure:
         with (
             patch.object(executor, "settings", _cfg(**cfg)),
             patch.object(executor, "send_order", send),
-            patch("signal_engine.api_client.fetch_orderbook", book or AsyncMock(return_value=[])),
+            patch("signal_engine.engine.api_client.fetch_orderbook", book or AsyncMock(return_value=[])),
         ):
             return await _place()
 
@@ -459,7 +459,7 @@ class TestUnknownOutcomeIsNotConfirmedFailure:
         landed = [_stop("A"), _stop("B")]
         after = [_stop("A"), _stop("B", "cancelled")]
         cancel = AsyncMock(return_value=True)
-        with patch("signal_engine.api_client.cancel_order", cancel):
+        with patch("signal_engine.engine.api_client.cancel_order", cancel):
             result = await self._run(send, book=AsyncMock(side_effect=[landed, landed, after]))
         assert result.order_id == "A"
         assert send.await_count == sent
@@ -485,7 +485,7 @@ class TestAdoptRestingStopWithoutSending:
             patch.object(
                 executor, "send_order", AsyncMock(side_effect=AssertionError("must not send"))
             ),
-            patch("signal_engine.api_client.cancel_order", cancel or AsyncMock(return_value=True)),
+            patch("signal_engine.engine.api_client.cancel_order", cancel or AsyncMock(return_value=True)),
         ):
             return await executor.adopt_resting_stop(
                 symbol="INFY",
@@ -518,7 +518,7 @@ class TestAdoptRestingStopWithoutSending:
         cleanup_reads = AsyncMock(
             side_effect=[[_stop("A"), _stop("B")], [_stop("A"), _stop("B", "cancelled")]]
         )
-        with patch("signal_engine.api_client.fetch_orderbook", cleanup_reads):
+        with patch("signal_engine.engine.api_client.fetch_orderbook", cleanup_reads):
             got = await self._adopt(scan_read, cancel)
         assert got.order_id == "A"
         assert [c.args[0] for c in cancel.await_args_list] == ["B"]
@@ -556,8 +556,8 @@ class TestRestartRecoveryFindsDuplicatesWithoutMemory:
         after = [_stop("A", "cancelled"), _stop("B"), _stop("C", "cancelled")]
         cancel = AsyncMock(return_value=True)
         with (
-            patch("signal_engine.api_client.fetch_orderbook", AsyncMock(side_effect=[book, after])),
-            patch("signal_engine.api_client.cancel_order", cancel),
+            patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(side_effect=[book, after])),
+            patch("signal_engine.engine.api_client.cancel_order", cancel),
         ):
             done = await executor.resolve_pending_duplicate_stops(force=True)
         assert done == [KEY]
@@ -575,7 +575,7 @@ class TestKeepLagAndLastStop:
     async def test_a_lone_live_stop_with_the_kept_one_not_yet_visible_stays_pending(self):
         executor._PENDING_DUPLICATE_STOPS.add(KEY, "K")
         with patch(
-            "signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=[_stop("X")])
+            "signal_engine.engine.api_client.fetch_orderbook", AsyncMock(return_value=[_stop("X")])
         ):
             done = await executor.resolve_pending_duplicate_stops(force=True)
         assert done == []
@@ -586,17 +586,17 @@ class TestKeepLagAndLastStop:
         executor._PENDING_DUPLICATE_STOPS.add(KEY, "K")
         cancel = AsyncMock(return_value=True)
         with (
-            patch("signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=[_stop("X")])),
-            patch("signal_engine.api_client.cancel_order", cancel),
+            patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(return_value=[_stop("X")])),
+            patch("signal_engine.engine.api_client.cancel_order", cancel),
         ):
             await executor.resolve_pending_duplicate_stops(force=True)
         landed = [_stop("X"), _stop("K")]
         after = [_stop("X", "cancelled"), _stop("K")]
         with (
             patch(
-                "signal_engine.api_client.fetch_orderbook", AsyncMock(side_effect=[landed, after])
+                "signal_engine.engine.api_client.fetch_orderbook", AsyncMock(side_effect=[landed, after])
             ),
-            patch("signal_engine.api_client.cancel_order", cancel),
+            patch("signal_engine.engine.api_client.cancel_order", cancel),
         ):
             done = await executor.resolve_pending_duplicate_stops(force=True)
         assert done == [KEY]
@@ -608,8 +608,8 @@ class TestKeepLagAndLastStop:
         cancel = AsyncMock(return_value=True)
         book = [_stop("K", "cancelled"), _stop("X")]
         with (
-            patch("signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=book)),
-            patch("signal_engine.api_client.cancel_order", cancel),
+            patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(return_value=book)),
+            patch("signal_engine.engine.api_client.cancel_order", cancel),
         ):
             done = await executor.resolve_pending_duplicate_stops(force=True)
         assert done == [KEY]
@@ -620,7 +620,7 @@ class TestKeepLagAndLastStop:
         executor._PENDING_DUPLICATE_STOPS.add(KEY, "K")
         executor._PENDING_DUPLICATE_STOPS.get(KEY).since -= executor._KEEP_LAG_TTL_S + 1
         with (
-            patch("signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=[_stop("X")])),
+            patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(return_value=[_stop("X")])),
             patch.object(executor.logger, "error") as err,
         ):
             done = await executor.resolve_pending_duplicate_stops(force=True)
@@ -634,8 +634,8 @@ class TestEscalation:
         executor._PENDING_DUPLICATE_STOPS.add(KEY, "K")
         live = [_stop("A"), _stop("K")]
         with (
-            patch("signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=live)),
-            patch("signal_engine.api_client.cancel_order", AsyncMock(return_value=False)),
+            patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(return_value=live)),
+            patch("signal_engine.engine.api_client.cancel_order", AsyncMock(return_value=False)),
         ):
             for _ in range(executor._ESCALATE_AFTER_FAILURES):
                 assert executor.escalations() == []
@@ -647,7 +647,7 @@ class TestEscalation:
     @pytest.mark.asyncio
     async def test_unreadable_books_also_count_as_failures(self):
         executor._PENDING_DUPLICATE_STOPS.add(KEY, "K")
-        with patch("signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=None)):
+        with patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(return_value=None)):
             for _ in range(executor._ESCALATE_AFTER_FAILURES):
                 await executor.resolve_pending_duplicate_stops(force=True)
         assert executor.escalations() == [KEY]
@@ -661,8 +661,8 @@ class TestUnconfirmedFlagIsKeptUntilCleanupIsProven:
         with (
             patch.object(executor, "settings", _cfg()),
             patch.object(executor, "send_order", AsyncMock()),
-            patch("signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=live)),
-            patch("signal_engine.api_client.cancel_order", AsyncMock(return_value=False)),
+            patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(return_value=live)),
+            patch("signal_engine.engine.api_client.cancel_order", AsyncMock(return_value=False)),
         ):
             await _place()
         assert KEY in executor._UNCONFIRMED_SL
@@ -675,8 +675,8 @@ class TestUnconfirmedFlagIsKeptUntilCleanupIsProven:
         with (
             patch.object(executor, "settings", _cfg()),
             patch.object(executor, "send_order", send),
-            patch("signal_engine.api_client.fetch_orderbook", book),
-            patch("signal_engine.api_client.cancel_order", AsyncMock(return_value=False)),
+            patch("signal_engine.engine.api_client.fetch_orderbook", book),
+            patch("signal_engine.engine.api_client.cancel_order", AsyncMock(return_value=False)),
         ):
             result = await _place()
         assert result.order_id == "B"
@@ -691,10 +691,10 @@ class TestUnconfirmedFlagIsKeptUntilCleanupIsProven:
             patch.object(executor, "settings", _cfg()),
             patch.object(executor, "send_order", AsyncMock()),
             patch(
-                "signal_engine.api_client.fetch_orderbook",
+                "signal_engine.engine.api_client.fetch_orderbook",
                 AsyncMock(side_effect=[live, live, after]),
             ),
-            patch("signal_engine.api_client.cancel_order", AsyncMock(return_value=True)),
+            patch("signal_engine.engine.api_client.cancel_order", AsyncMock(return_value=True)),
         ):
             await _place()
         assert KEY not in executor._UNCONFIRMED_SL
@@ -708,8 +708,8 @@ class TestStopThatFiredDuringTheTimeout:
         with (
             patch.object(executor, "settings", _cfg()),
             patch.object(executor, "send_order", send),
-            patch("signal_engine.api_client.fetch_orderbook", book),
-            patch("signal_engine.api_client.cancel_order", AsyncMock(return_value=True)),
+            patch("signal_engine.engine.api_client.fetch_orderbook", book),
+            patch("signal_engine.engine.api_client.cancel_order", AsyncMock(return_value=True)),
         ):
             return await _place()
 
@@ -781,8 +781,8 @@ class TestInfyScenarioAgainstAStatefulBroker:
         with (
             patch.object(executor, "settings", _cfg()),
             patch.object(executor, "send_order", send),
-            patch("signal_engine.api_client.fetch_orderbook", broker.fetch_orderbook),
-            patch("signal_engine.api_client.cancel_order", broker.cancel_order),
+            patch("signal_engine.engine.api_client.fetch_orderbook", broker.fetch_orderbook),
+            patch("signal_engine.engine.api_client.cancel_order", broker.cancel_order),
         ):
             result = await _place()
             assert result.status != OrderStatus.SUCCESS
@@ -800,8 +800,8 @@ class TestInfyScenarioAgainstAStatefulBroker:
         broker.apply_cancels_from_call = 2  # the first two cancel requests are lost
         executor._PENDING_DUPLICATE_STOPS.add(KEY, "K")
         with (
-            patch("signal_engine.api_client.fetch_orderbook", broker.fetch_orderbook),
-            patch("signal_engine.api_client.cancel_order", broker.cancel_order),
+            patch("signal_engine.engine.api_client.fetch_orderbook", broker.fetch_orderbook),
+            patch("signal_engine.engine.api_client.cancel_order", broker.cancel_order),
         ):
             first = await executor.resolve_pending_duplicate_stops(force=True)
             assert first == []
@@ -816,8 +816,8 @@ class TestInfyScenarioAgainstAStatefulBroker:
         broker.land("A", "K")
         executor._PENDING_DUPLICATE_STOPS.add(KEY, "K")
         with (
-            patch("signal_engine.api_client.fetch_orderbook", broker.fetch_orderbook),
-            patch("signal_engine.api_client.cancel_order", broker.cancel_order),
+            patch("signal_engine.engine.api_client.fetch_orderbook", broker.fetch_orderbook),
+            patch("signal_engine.engine.api_client.cancel_order", broker.cancel_order),
         ):
             await executor.resolve_pending_duplicate_stops(force=True)
             calls = len(broker.cancel_calls)
@@ -860,15 +860,15 @@ class TestTrackerPollRetriesPendingDuplicates:
     async def test_the_poll_runs_the_retry_even_when_the_positionbook_cannot_be_read(self):
         from unittest.mock import MagicMock
 
-        from signal_engine.tracker import PositionTracker
+        from signal_engine.engine.tracker import PositionTracker
 
         t = PositionTracker(MagicMock())
         t._note_positionbook_failure = AsyncMock()
         retry = AsyncMock(return_value=[])
         with (
-            patch("signal_engine.main.sweep_unresolved_orders", AsyncMock()),
-            patch("signal_engine.tracker.resolve_pending_duplicate_stops", retry),
-            patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=None)),
+            patch("signal_engine.engine.main.sweep_unresolved_orders", AsyncMock()),
+            patch("signal_engine.engine.tracker.resolve_pending_duplicate_stops", retry),
+            patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=None)),
         ):
             await t.check_positions()
         retry.assert_awaited_once()
@@ -877,17 +877,17 @@ class TestTrackerPollRetriesPendingDuplicates:
     async def test_a_failing_retry_does_not_break_the_poll(self):
         from unittest.mock import MagicMock
 
-        from signal_engine.tracker import PositionTracker
+        from signal_engine.engine.tracker import PositionTracker
 
         t = PositionTracker(MagicMock())
         t._note_positionbook_failure = AsyncMock()
         with (
-            patch("signal_engine.main.sweep_unresolved_orders", AsyncMock()),
+            patch("signal_engine.engine.main.sweep_unresolved_orders", AsyncMock()),
             patch(
-                "signal_engine.tracker.resolve_pending_duplicate_stops",
+                "signal_engine.engine.tracker.resolve_pending_duplicate_stops",
                 AsyncMock(side_effect=RuntimeError("x")),
             ),
-            patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=None)),
+            patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=None)),
         ):
             await t.check_positions()
         t._note_positionbook_failure.assert_awaited_once()
@@ -979,8 +979,8 @@ def _env(venue, clock):
         patch.object(executor, "settings", _cfg()),
         patch.object(executor, "send_order", venue.send),
         patch.object(executor, "time", clock),
-        patch("signal_engine.api_client.fetch_orderbook", venue.book),
-        patch("signal_engine.api_client.cancel_order", AsyncMock(return_value=True)),
+        patch("signal_engine.engine.api_client.fetch_orderbook", venue.book),
+        patch("signal_engine.engine.api_client.cancel_order", AsyncMock(return_value=True)),
     )
 
 
@@ -1289,7 +1289,7 @@ class TestInflightStampDiesWithItsFlag:
         book = AsyncMock(return_value=[_pfc_row("26120148584204")])
         with (
             patch.object(executor, "time", clock),
-            patch("signal_engine.api_client.fetch_orderbook", book),
+            patch("signal_engine.engine.api_client.fetch_orderbook", book),
         ):
             settled = await executor.resolve_pending_duplicate_stops(force=True)
             assert PFC_KEY in settled
@@ -1313,7 +1313,7 @@ class TestInflightStampDiesWithItsFlag:
             assert PFC_KEY not in executor._UNCONFIRMED_SL
             assert PFC_KEY not in executor._INFLIGHT_SEEN
             executor._PENDING_DUPLICATE_STOPS.discard(PFC_KEY)
-            with patch("signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=[])):
+            with patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(return_value=[])):
                 await _later_plain_timeout_behaves_as_before(clock)
 
     @pytest.mark.asyncio
@@ -1329,7 +1329,7 @@ class TestInflightStampDiesWithItsFlag:
             assert PFC_KEY not in executor._UNCONFIRMED_SL
             assert PFC_KEY not in executor._INFLIGHT_SEEN
             executor._PENDING_DUPLICATE_STOPS.discard(PFC_KEY)
-            with patch("signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=[])):
+            with patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(return_value=[])):
                 await _later_plain_timeout_behaves_as_before(clock)
 
     @pytest.mark.asyncio
@@ -1627,7 +1627,7 @@ class TestKeptIdResetWithLiveTwinsPriorKeep:
         with ExitStack() as stack:
             for cm in _env(venue, clock):
                 stack.enter_context(cm)
-            stack.enter_context(patch("signal_engine.api_client.cancel_order", cancel))
+            stack.enter_context(patch("signal_engine.engine.api_client.cancel_order", cancel))
             executor._PENDING_DUPLICATE_STOPS.add(PFC_KEY, "KEEP1")  # the tracked stop
             held = await _place_sym("PFC", 100, 250.0)  # a third copy, refused as in flight
             assert held.message == executor.HOLD_MESSAGE

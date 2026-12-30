@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from signal_engine import order_reconcile as oc
+from signal_engine.engine import order_reconcile as oc
 from signal_engine.common.timeutils import IST
 
 SINCE = datetime(2026, 10, 13, 13, 56, 45, tzinfo=IST)

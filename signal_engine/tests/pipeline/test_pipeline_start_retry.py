@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 from loguru import logger
 
-from signal_engine import startup
+from signal_engine.engine import startup
 from signal_engine.pipeline import service
 from signal_engine.pipeline.clock import SimClock
 from signal_engine.pipeline.service import STRATEGY_FACTORIES

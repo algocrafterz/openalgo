@@ -49,7 +49,7 @@ Behaviour-preserving. No trading, sizing, order, risk or config change.
   `PORTFOLIO`/`live` even when the broker is in ANALYZE. A LIVE session later that day restores
   that figure as its day-start capital. This is the source of the four `PORTFOLIO`/`live` rows
   (sandbox override 100000.0) in the live `risk.db`; the test suite is not (a full run wrote no
-  row). Separately, importing `signal_engine.main` opens the real `data/risk.db`, and
+  row). Separately, importing `signal_engine.engine.main` opens the real `data/risk.db`, and
   `tests/conftest.py` redirects `trades.db` but not `risk.db`.
 - `tests/test_flattrade_transform.py::TestMppFallback::test_sl_m_without_auth_token` reads the
   real `symtoken` table, so it passes only against a populated `db/openalgo.db`.
@@ -174,14 +174,14 @@ must *not* count as a trade.
 ### Test impact
 
 - 48 characterization tests passed **unchanged** through the whole refactor.
-- 32 `patch("signal_engine.main.tracker")` sites moved to a shared `tracker_mock()`
+- 32 `patch("signal_engine.engine.main.tracker")` sites moved to a shared `tracker_mock()`
   factory, because a bare `MagicMock` returns non-awaitable attributes and `book_close`
   is a coroutine.
 - 2 assertions retargeted: with the tracker mocked, `notify_position_closed` now fires
   inside the mock, so those tests assert the pipeline *booked the close*. Real-tracker
   coverage of the notification lives in the characterization suite.
-- The characterization harness patches `signal_engine.tracker.notifier` alongside
-  `signal_engine.main.notifier`, since close notifications are now emitted by the tracker.
+- The characterization harness patches `signal_engine.engine.tracker.notifier` alongside
+  `signal_engine.engine.main.notifier`, since close notifications are now emitted by the tracker.
 
 517 tests green. `main.py` 98%, `tracker.py` 86%, suite 88%.
 
@@ -343,7 +343,7 @@ None to trading behaviour. Two things worth recording:
 - **`main.py` (1,114 lines) and `tracker.py` (982) remain over the 800-line cap.**
   Decomposition adds signatures and docstrings, so the count barely moved. Closing the
   gap means moving the entry/exit pipelines into their own modules, but both read the
-  module-level `tracker` / `risk_engine` singletons that ~380 `patch("signal_engine.main.X")`
+  module-level `tracker` / `risk_engine` singletons that ~380 `patch("signal_engine.engine.main.X")`
   targets bind to. Either thread an explicit dependency object through every pipeline
   function (no test churn, `deps.` prefix everywhere) or move the singletons to
   `runtime.py` and rewrite those patch targets. Not worth doing silently on live-money

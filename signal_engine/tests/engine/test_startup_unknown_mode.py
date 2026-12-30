@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import startup
+from signal_engine.engine import startup
 
 
 @pytest.fixture(autouse=True)

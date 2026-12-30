@@ -23,9 +23,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import db, main, order_reconcile, startup
-from signal_engine.executor import StopSweep
-from signal_engine.models import (
+from signal_engine.engine import db, main, order_reconcile, startup
+from signal_engine.engine.executor import StopSweep
+from signal_engine.engine.models import (
     Action,
     Direction,
     Order,
@@ -383,14 +383,14 @@ class TestCancellationLogsSeparateRequestedFromProven:
     @pytest.mark.asyncio
     async def test_the_tracker_sweep_reports_confirmed_apart_from_requested(self):
         from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
-        from signal_engine.tracker import PositionTracker
+        from signal_engine.engine.tracker import PositionTracker
 
         tracker = PositionTracker(_make_engine())
         pos = _make_position()
         sweep = StopSweep(
             clear=False, cancelled=("A", "B"), confirmed_cancelled=("A",), unresolved=("B",)
         )
-        import signal_engine.tracker as tracker_mod
+        import signal_engine.engine.tracker as tracker_mod
 
         with (
             patch.object(

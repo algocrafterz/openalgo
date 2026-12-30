@@ -59,7 +59,7 @@ REDUCE_ONLY_FEED_MAX_AGE_SECONDS = 10.0
 STOP_TRIGGER_FEED_ALIVE_SECONDS = 30.0
 STOP_TRIGGER_FEED_MAX_AGE_SECONDS = 5.0
 
-#: Prefix of the rejection message; the signal engine matches on it (signal_engine/main.py).
+#: Prefix of the rejection message; the signal engine matches on it (signal_engine/engine/main.py).
 INFLIGHT_REJECTION_PREFIX = "Duplicate order in flight"
 
 

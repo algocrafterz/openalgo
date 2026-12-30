@@ -692,14 +692,14 @@ async def _openalgo_api_smoke_test() -> tuple:
     endpoints returned 403 "Invalid openalgo apikey" continuously for ~90 minutes while
     verify_broker_auth's own healthcheck logged a live broker balance every 15 minutes
     the entire time - the broker session was never the problem. This calls the exact
-    endpoints and the real configured API key that signal_engine.main depends on for
+    endpoints and the real configured API key that signal_engine.engine.main depends on for
     every trade, so a repeat is caught here instead of discovered later as a day of
     missing paper trades.
 
     Returns:
         (ok: bool, detail: str)
     """
-    from signal_engine import api_client
+    from signal_engine.engine import api_client
 
     try:
         mode, is_analyze = await api_client.fetch_trading_mode()
@@ -723,7 +723,7 @@ def _verify_openalgo_api(max_attempts: int = 3, retry_delay: float = 5.0) -> tup
 
     Retries with a short delay before giving up - a stack that just (re)started may
     need a few seconds to settle, same reasoning as fetch_available_capital()'s own
-    retry loop in signal_engine/api_client.py.
+    retry loop in signal_engine/engine/api_client.py.
 
     Returns:
         (ok: bool, detail: str) - detail is the last attempt's message either way.
@@ -1207,7 +1207,7 @@ def _run_squareoff():
     the book cannot be read, or an MIS position is still open, a CRITICAL line is logged and the
     process exits non-zero.
     """
-    from signal_engine.api_client import cancel_all_orders, close_all_positions, fetch_positionbook
+    from signal_engine.engine.api_client import cancel_all_orders, close_all_positions, fetch_positionbook
     from signal_engine.common.config import settings
     from utils.logging import get_logger
 

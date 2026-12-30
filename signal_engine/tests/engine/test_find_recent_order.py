@@ -10,8 +10,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine.api_client import find_recent_complete_order_id
-from signal_engine.models import Action, Order, OrderStatus
+from signal_engine.engine.api_client import find_recent_complete_order_id
+from signal_engine.engine.models import Action, Order, OrderStatus
 from signal_engine.common.timeutils import IST
 
 SINCE = datetime(2026, 10, 7, 14, 55, 3, tzinfo=IST)
@@ -83,26 +83,26 @@ def _sell_order():
 @pytest.mark.asyncio
 class TestTheMainHelperStillBehavesTheSame:
     async def test_it_returns_a_success_result_carrying_the_order_id(self):
-        from signal_engine.main import _find_recent_market_exit_fill
+        from signal_engine.engine.main import _find_recent_market_exit_fill
 
-        with patch("signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=[_order()])):
+        with patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(return_value=[_order()])):
             result = await _find_recent_market_exit_fill(_sell_order(), SINCE)
         assert result is not None
         assert (result.status, result.order_id) == (OrderStatus.SUCCESS, "OID-1")
         assert result.message == "recovered after timeout"
 
     async def test_it_returns_none_when_the_book_is_read_and_empty(self):
-        from signal_engine.main import _find_recent_market_exit_fill
+        from signal_engine.engine.main import _find_recent_market_exit_fill
 
-        with patch("signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=[])):
+        with patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(return_value=[])):
             assert await _find_recent_market_exit_fill(_sell_order(), SINCE) is None
 
     async def test_an_unreadable_book_is_reported_not_taken_as_absent(self):
         """2026-10-26: None (unreadable) used to read the same as [] (no copy). Only a read book
         can show the close absent; an unreadable one must hold."""
-        from signal_engine.main import _find_recent_market_exit_fill
+        from signal_engine.engine.main import _find_recent_market_exit_fill
 
-        with patch("signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=None)):
+        with patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(return_value=None)):
             result = await _find_recent_market_exit_fill(_sell_order(), SINCE)
         assert result is not None and result.status == OrderStatus.TIMEOUT
         assert "unreadable" in result.message
@@ -129,7 +129,7 @@ class TestFlattradeDayFirstStamps:
 
 
 def _match(book, **kw):
-    from signal_engine.api_client import match_recent_complete_order
+    from signal_engine.engine.api_client import match_recent_complete_order
 
     args = {"symbol": "PFC", "action": "SELL", "quantity": 930, "since": SINCE}
     args.update(kw)
@@ -177,12 +177,12 @@ class TestMatchRecentCompleteOrder:
 @pytest.mark.asyncio
 class TestTheMainHelperHoldsAnAmbiguousMatch:
     async def test_an_ambiguous_copy_is_reported_not_adopted(self):
-        from signal_engine.main import _find_recent_market_exit_fill
+        from signal_engine.engine.main import _find_recent_market_exit_fill
 
         book = [_order(timestamp="not a time")]
         with (
-            patch("signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=book)),
-            patch("signal_engine.main.fetch_order_ids_today", lambda symbol: set()),
+            patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(return_value=book)),
+            patch("signal_engine.engine.main.fetch_order_ids_today", lambda symbol: set()),
         ):
             result = await _find_recent_market_exit_fill(_sell_order(), SINCE)
         assert result is not None
@@ -190,10 +190,10 @@ class TestTheMainHelperHoldsAnAmbiguousMatch:
         assert "OID-1" in result.message and "ambiguous" in result.message.lower()
 
     async def test_a_booked_copy_is_not_adopted(self):
-        from signal_engine.main import _find_recent_market_exit_fill
+        from signal_engine.engine.main import _find_recent_market_exit_fill
 
         with (
-            patch("signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=[_order()])),
-            patch("signal_engine.main.fetch_order_ids_today", lambda symbol: {"OID-1"}),
+            patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(return_value=[_order()])),
+            patch("signal_engine.engine.main.fetch_order_ids_today", lambda symbol: {"OID-1"}),
         ):
             assert await _find_recent_market_exit_fill(_sell_order(), SINCE) is None

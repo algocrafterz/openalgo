@@ -67,8 +67,8 @@ class TestSigIds:
             assert st.seen_sig_id("X")
 
     def test_default_lookup_reads_the_trades_db_including_declined_rows(self, tmp_path):
-        from signal_engine import db
-        from signal_engine.models import Direction, Signal
+        from signal_engine.engine import db
+        from signal_engine.engine.models import Direction, Signal
 
         sig = Signal(
             strategy="BREAKOUT",

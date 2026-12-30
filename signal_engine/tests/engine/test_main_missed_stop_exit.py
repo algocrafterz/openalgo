@@ -10,12 +10,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import main
-from signal_engine.models import Direction, OrderStatus, Signal, TradeResult
+from signal_engine.engine import main
+from signal_engine.engine.models import Direction, OrderStatus, Signal, TradeResult
 from signal_engine.strategy_core.trade_policy import MISSED_STOP_SAFETY
 from signal_engine.tests.pipeline_fixtures import tracker_mock
 from signal_engine.common.timeutils import IST
-from signal_engine.tracker import TrackedPosition
+from signal_engine.engine.tracker import TrackedPosition
 
 TAG = "EVWAP-EARLY-PY"
 
@@ -61,17 +61,17 @@ async def _run(tp_level: str, cancel_ok: bool, broker_own: int | None):
         return_value=(MagicMock(), TradeResult(status=OrderStatus.SUCCESS, order_id="X"))
     )
     with (
-        patch("signal_engine.main.tracker", new_callable=tracker_mock) as tr,
-        patch("signal_engine.main.cancel_order", new_callable=AsyncMock, return_value=cancel_ok),
-        patch("signal_engine.main._place_exit_order", placed),
-        patch("signal_engine.main._book_exit_result", new_callable=AsyncMock, return_value=True),
-        patch("signal_engine.main._reconcile_sl_hit", new_callable=AsyncMock) as reconcile,
+        patch("signal_engine.engine.main.tracker", new_callable=tracker_mock) as tr,
+        patch("signal_engine.engine.main.cancel_order", new_callable=AsyncMock, return_value=cancel_ok),
+        patch("signal_engine.engine.main._place_exit_order", placed),
+        patch("signal_engine.engine.main._book_exit_result", new_callable=AsyncMock, return_value=True),
+        patch("signal_engine.engine.main._reconcile_sl_hit", new_callable=AsyncMock) as reconcile,
         patch(
-            "signal_engine.main._abort_exit_on_rejected_entry",
+            "signal_engine.engine.main._abort_exit_on_rejected_entry",
             new_callable=AsyncMock,
             return_value=False,
         ),
-        patch("signal_engine.main.save"),
+        patch("signal_engine.engine.main.save"),
     ):
         tr._time_exit_active = False
         tr.find_position.return_value = pos

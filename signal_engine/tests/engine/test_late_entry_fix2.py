@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import db, executor, main, order_reconcile
+from signal_engine.engine import db, executor, main, order_reconcile
 from signal_engine.tests.engine.test_late_entry_hold import (  # noqa: F401 - fixtures + helpers
     KEY, _clean, _hold, _no_real_sleep, _row, engine,
 )
@@ -37,13 +37,13 @@ def test_manual_keys_are_snapshotted_by_conftest_and_cleared_at_startup():
     assert hasattr(executor, "UNRESOLVED_MANUAL_KEYS")
     assert executor.UNRESOLVED_MANUAL_KEYS == set()
     import inspect
-    from signal_engine import startup
+    from signal_engine.engine import startup
     assert "UNRESOLVED_MANUAL_KEYS.clear()" in inspect.getsource(startup)
 
 
 @pytest.mark.asyncio
 async def test_zero_position_sweep_runs_only_the_entry_hold_sweep(engine):
-    from signal_engine.tracker import PositionTracker
+    from signal_engine.engine.tracker import PositionTracker
 
     _hold(engine)
     t = PositionTracker(MagicMock())
@@ -56,7 +56,7 @@ async def test_zero_position_sweep_runs_only_the_entry_hold_sweep(engine):
         patch.object(main, "_absent_exit_decision", AsyncMock()) as absent,
         patch.object(main, "_restore_stop_after_absent_exit", AsyncMock()) as restore,
         patch.object(main, "_sweep_entry_hold", AsyncMock()) as entry,
-        patch("signal_engine.tracker.PositionTracker._check_mode_flip", AsyncMock()),
+        patch("signal_engine.engine.tracker.PositionTracker._check_mode_flip", AsyncMock()),
     ):
         await t._sweep_holds_only()
     entry.assert_awaited_once()
@@ -68,7 +68,7 @@ async def test_zero_position_sweep_runs_only_the_entry_hold_sweep(engine):
 
 @pytest.mark.asyncio
 async def test_zero_position_sweep_leaves_an_exit_hold_untouched(engine):
-    from signal_engine.tracker import PositionTracker
+    from signal_engine.engine.tracker import PositionTracker
 
     pending = _hold(engine)
     pending.kind = "EXIT"
@@ -76,7 +76,7 @@ async def test_zero_position_sweep_leaves_an_exit_hold_untouched(engine):
     with (
         patch.object(main, "fetch_orderbook", AsyncMock()) as fob,
         patch.object(main, "_sweep_late_duplicates", AsyncMock()) as dup,
-        patch("signal_engine.tracker.PositionTracker._check_mode_flip", AsyncMock()),
+        patch("signal_engine.engine.tracker.PositionTracker._check_mode_flip", AsyncMock()),
     ):
         await t._sweep_holds_only()
     fob.assert_not_awaited()
@@ -86,12 +86,12 @@ async def test_zero_position_sweep_leaves_an_exit_hold_untouched(engine):
 
 @pytest.mark.asyncio
 async def test_zero_position_sweep_still_picks_up_an_operator_resolution(engine):
-    from signal_engine.tracker import PositionTracker
+    from signal_engine.engine.tracker import PositionTracker
 
     a = _hold(engine)
     db.record_timeout_resolution(a.row_id, {"operator": "x", "at": "t", "order_id": "B1",
                                             "status": "cancelled", "filled_qty": 0, "note": "n"})
     t = PositionTracker(MagicMock())
-    with patch("signal_engine.tracker.PositionTracker._check_mode_flip", AsyncMock()):
+    with patch("signal_engine.engine.tracker.PositionTracker._check_mode_flip", AsyncMock()):
         await t._sweep_holds_only()
     assert order_reconcile.get_uncertain("BREAKOUT-PY", "NTPC") is None

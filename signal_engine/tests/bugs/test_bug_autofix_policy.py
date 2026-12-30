@@ -57,7 +57,7 @@ def test_a_fix_in_ops_code_with_a_new_test_is_in_scope():
 def test_trading_code_config_and_the_core_are_out_of_scope():
     test = ("signal_engine/tests/test_x.py", 5, 0)
     for path in (
-        "signal_engine/executor.py",
+        "signal_engine/engine/executor.py",
         "signal_engine/config.yaml",
         "signal_engine/strategies/orb.py",
         "services/risk/trailing.py",

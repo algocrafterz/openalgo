@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import db, executor, main, order_reconcile
+from signal_engine.engine import db, executor, main, order_reconcile
 from signal_engine.tests.engine.test_late_entry_hold import (  # noqa: F401  (fixtures + helpers)
     KEY,
     _clean,
@@ -35,7 +35,7 @@ _CHILD = (
     "t0 = time.time()\n"
     "while go != '-' and not os.path.exists(go) and time.time() - t0 < 30:\n"
     "    time.sleep(0.005)\n"
-    "from signal_engine.intake import ingest_outbox\nfrom signal_engine import db\n"
+    "from signal_engine.intake import ingest_outbox\nfrom signal_engine.engine import db\n"
     "rc = ingest_outbox.main(sys.argv[2:])\n"
     "print('RESOLVED_DB=' + str(db._DB_PATH))\n"
     "sys.exit(rc)\n"
@@ -43,9 +43,9 @@ _CHILD = (
 
 
 def _live_data_dir() -> str:
-    from signal_engine import db as _d
+    from signal_engine.engine import db as _d
 
-    return os.path.join(os.path.dirname(os.path.abspath(_d.__file__)), "data")
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(_d.__file__))), "data")
 
 
 def _env():

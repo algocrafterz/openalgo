@@ -14,10 +14,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import api_client
-from signal_engine import executor as executor_module
-from signal_engine import main as main_module
-from signal_engine.models import Direction
+from signal_engine.engine import api_client
+from signal_engine.engine import executor as executor_module
+from signal_engine.engine import main as main_module
+from signal_engine.engine.models import Direction
 from signal_engine.tests.log_capture import capturing
 from signal_engine.tests.engine.test_order_scope_pre_cancel import _MainHarness
 from signal_engine.tests.engine.test_product_restore import A, B, SYM, _entry, _only, _row
@@ -25,7 +25,7 @@ from signal_engine.tests.engine.test_product_restore_fix3 import (
     _critical, _entry_order, _local, _nothing_destructive, _run,
 )
 from signal_engine.tests.engine.test_product_runtime import _cfg
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.tracker import PositionTracker
 
 KEY = (SYM, "NSE")
 
@@ -280,7 +280,7 @@ class TestPositionbookUnknownNotEmpty:
     @pytest.mark.asyncio
     async def test_tracker_poll_books_no_close_on_a_dataless_answer(self):
         from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
-        from signal_engine.strategies import ORB
+        from signal_engine.engine.strategies import ORB
 
         engine = _make_engine()
         engine._state(ORB).open_positions = 1

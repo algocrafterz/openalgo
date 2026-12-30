@@ -19,8 +19,8 @@ Path abbreviations: `PINE` = `signal_engine/strategy_library/intraday/orb/breako
 `EXITS` = `signal_engine/strategy_core/exits.py`; `ENG` = `signal_engine/backtest/engine.py`;
 `TYPES` = `signal_engine/backtest/types.py`; `BTAD` = `signal_engine/backtest/strategies/breakout.py`;
 `SIM` = `signal_engine/pipeline/sim_sink.py`; `CYC` = `signal_engine/pipeline/cycle.py`;
-`DRV` = `signal_engine/pipeline/exit_driver.py`; `MAIN` = `signal_engine/main.py`;
-`RISK` = `signal_engine/risk.py`; `VAL` = `signal_engine/intake/validator.py`; `TRK` = `signal_engine/tracker.py`;
+`DRV` = `signal_engine/pipeline/exit_driver.py`; `MAIN` = `signal_engine/engine/main.py`;
+`RISK` = `signal_engine/engine/risk.py`; `VAL` = `signal_engine/intake/validator.py`; `TRK` = `signal_engine/engine/tracker.py`;
 `CFG` = `signal_engine/config.yaml`; `RSPEC` = `signal_engine/docs/PYTHON-RUNNER-SPEC.md`;
 `ACC` = `signal_engine/docs/STRATEGY-ACCEPTANCE-CRITERIA.md`; `INV` = `signal_engine/docs/ACCOUNTING-INVARIANTS.md`.
 
@@ -635,7 +635,7 @@ Action and record (live, as implemented):
   holds the position, restore the stop, write no close row, move no counter (`INV` I4, I5).
 - On a confirmed close: `risk_engine.record_close(realized_pnl, strategy, symbol)`; ledger row with
   `exit_class = BAD_FILL_CLOSE`, `exit_type` `ENTRY_REJECTED_SLIPPAGE` or `ENTRY_REJECTED_TP_OVERSHOT`
-  (`signal_engine/db.py:370-426`; `MAIN:1823-1846`).
+  (`signal_engine/engine/db.py:370-426`; `MAIN:1823-1846`).
 - Required fields: `sig_id`, strategy, symbol, direction, quantity, `signal_ref` (`signal_entry`),
   `sl`, `tp1`, `R`, `max_entry_slippage_r`, `entry_order_id`, `entry_fill`, `slippage_r`,
   `slippage_rs` (adverse rupees per share x quantity), `exit_order_id`, `exit_fill`, `pnl` (realised
@@ -743,7 +743,7 @@ live report:
   P&L. Used to diagnose whether the logic has edge (win rate, average R of decided trades, setup
   breakdown). Not used to pass G1.
 - Classification source: `exit_class` on every ledger row, `db.NOT_DECIDED_EXIT_TYPES`
-  (`signal_engine/db.py:378`). The backtest must emit the same classes.
+  (`signal_engine/engine/db.py:378`). The backtest must emit the same classes.
 
 Data caveat: ledger exit P&L for 2026-09-21 to 2026-10-01 is an estimate
 (`docs/ACCOUNTING-DEFECT-2026-09-ESTIMATED-EXIT-PNL.md`) and must not be used as strategy evidence.

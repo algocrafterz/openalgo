@@ -17,13 +17,13 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine import db
-from signal_engine import tracker as tracker_mod
-from signal_engine.models import Action, Direction, Order, OrderStatus, Signal, TradeResult
-from signal_engine.strategies import ORB, RSI_TP_MR
+from signal_engine.engine import db
+from signal_engine.engine import tracker as tracker_mod
+from signal_engine.engine.models import Action, Direction, Order, OrderStatus, Signal, TradeResult
+from signal_engine.engine.strategies import ORB, RSI_TP_MR
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
 from signal_engine.common.timeutils import IST
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.tracker import PositionTracker
 
 
 @pytest.fixture(autouse=True)
@@ -67,12 +67,12 @@ async def _run_time_exit(
     tracker, *, orderbook=None, fill=2510.0, book=None, realised=0.0, book_fn=None,
 ):
     with (
-        patch("signal_engine.api_client.cancel_all_orders", new_callable=AsyncMock),
+        patch("signal_engine.engine.api_client.cancel_all_orders", new_callable=AsyncMock),
         patch.object(PositionTracker, "_close_strategy", _fake_close),
-        patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=realised)),
-        patch("signal_engine.tracker.fetch_positionbook", book_fn or AsyncMock(return_value=book)),
-        patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=orderbook)),
-        patch("signal_engine.tracker.fetch_order_fill_price", AsyncMock(return_value=fill)),
+        patch("signal_engine.engine.tracker.fetch_realised_pnl", AsyncMock(return_value=realised)),
+        patch("signal_engine.engine.tracker.fetch_positionbook", book_fn or AsyncMock(return_value=book)),
+        patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=orderbook)),
+        patch("signal_engine.engine.tracker.fetch_order_fill_price", AsyncMock(return_value=fill)),
         patch("asyncio.sleep", new_callable=AsyncMock)
     ):
         await tracker.time_exit_all()
@@ -253,7 +253,7 @@ class TestTimeExitAndThePollDoNotBookTheSameClose:
         tracker, _ = _tracker_with(_position())
         tracker._time_exit_active = True
         with (
-            patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=_closed_book()))
+            patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=_closed_book()))
         ):
             await tracker.check_positions()
         assert tracker.tracked_count == 1
@@ -276,10 +276,10 @@ class TestTimeExitAndThePollDoNotBookTheSameClose:
         engine.record_close(-500.0, strategy=pos.strategy, symbol=pos.symbol)
         tracker.unregister(pos.symbol, pos.strategy)
         with (
-            patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=-500.0)),
-            patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=_closed_book())),
-            patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=[_sell_order()])),
-            patch("signal_engine.tracker.fetch_order_fill_price", AsyncMock(return_value=2490.0))
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", AsyncMock(return_value=-500.0)),
+            patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=_closed_book())),
+            patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=[_sell_order()])),
+            patch("signal_engine.engine.tracker.fetch_order_fill_price", AsyncMock(return_value=2490.0))
         ):
             await tracker._book_time_exit_trades(
                 snapshot, settings, tracker_mod._now_ist().replace(microsecond=0)

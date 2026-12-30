@@ -5,7 +5,7 @@ from unittest.mock import patch
 import pandas as pd
 import pytest
 
-from signal_engine.models import Direction, Signal, ValidationStatus
+from signal_engine.engine.models import Direction, Signal, ValidationStatus
 from signal_engine.pipeline import pretrade
 
 IST = "Asia/Kolkata"

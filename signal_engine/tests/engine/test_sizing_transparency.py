@@ -13,7 +13,7 @@ T2  Under fixed_fractional the notional is risk_per_trade / (sl_pct x (1+slippag
 import pytest
 from loguru import logger
 
-from signal_engine import main
+from signal_engine.engine import main
 from signal_engine.tests.conftest import make_signal as _make_signal
 
 

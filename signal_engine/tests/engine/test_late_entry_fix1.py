@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from loguru import logger
 
-from signal_engine import db, executor, main, order_reconcile, startup
+from signal_engine.engine import db, executor, main, order_reconcile, startup
 from signal_engine.intake import ingest_outbox
 from signal_engine.tests.risk_fixtures import _engine
 from signal_engine.tests.engine.test_late_entry_hold import (  # noqa: F401 - fixtures + helpers
@@ -71,8 +71,8 @@ async def test_b1_same_day_dead_zero_never_auto_releases(engine):
 
 async def _one_poll(trk, *, halted=False):
     """Run PositionTracker.start() for exactly one loop pass."""
-    from signal_engine import mode_guard
-    from signal_engine import tracker as tracker_mod
+    from signal_engine.engine import mode_guard
+    from signal_engine.engine import tracker as tracker_mod
 
     async def stop(_s):
         trk._running = False
@@ -93,7 +93,7 @@ async def _one_poll(trk, *, halted=False):
 
 @pytest.mark.asyncio
 async def test_b2_hold_is_swept_with_zero_positions(engine):
-    from signal_engine import tracker as tracker_mod
+    from signal_engine.engine import tracker as tracker_mod
 
     _hold(engine)
     trk = tracker_mod.PositionTracker(_engine(max_open_positions=3, max_trades_per_day=10))
@@ -104,7 +104,7 @@ async def test_b2_hold_is_swept_with_zero_positions(engine):
 
 @pytest.mark.asyncio
 async def test_b2_no_hold_no_position_does_nothing(engine):
-    from signal_engine import tracker as tracker_mod
+    from signal_engine.engine import tracker as tracker_mod
 
     trk = tracker_mod.PositionTracker(_engine(max_open_positions=3, max_trades_per_day=10))
     sweep, check = await _one_poll(trk)
@@ -113,7 +113,7 @@ async def test_b2_no_hold_no_position_does_nothing(engine):
 
 @pytest.mark.asyncio
 async def test_b2_halted_mode_skips_the_sweep_and_a_failing_sweep_keeps_the_loop(engine):
-    from signal_engine import tracker as tracker_mod
+    from signal_engine.engine import tracker as tracker_mod
 
     _hold(engine)
     trk = tracker_mod.PositionTracker(_engine(max_open_positions=3, max_trades_per_day=10))
@@ -126,7 +126,7 @@ async def test_b2_halted_mode_skips_the_sweep_and_a_failing_sweep_keeps_the_loop
         trk2._running = False
 
     boom = AsyncMock(side_effect=RuntimeError("book down"))
-    from signal_engine import mode_guard
+    from signal_engine.engine import mode_guard
 
     with (
         patch.object(trk2, "_load_realised_baseline", AsyncMock()),

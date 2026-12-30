@@ -16,8 +16,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine.main import _handle_entry, _handle_exit
-from signal_engine.models import (
+from signal_engine.engine.main import _handle_entry, _handle_exit
+from signal_engine.engine.models import (
     Action,
     Direction,
     Order,
@@ -27,7 +27,7 @@ from signal_engine.models import (
 )
 from signal_engine.tests.log_capture import capture
 from signal_engine.common.timeutils import IST
-from signal_engine.tracker import PositionTracker, TrackedPosition
+from signal_engine.engine.tracker import PositionTracker, TrackedPosition
 
 # --------------------------------------------------------------------------
 # Harness
@@ -216,18 +216,18 @@ def harness(settings=None, tracker=None, **stubs):
 
     stack = ExitStack()
     h = Harness(stack, settings, tracker, risk_engine)
-    stack.enter_context(patch("signal_engine.main.settings", settings))
-    stack.enter_context(patch("signal_engine.main.tracker", tracker))
-    stack.enter_context(patch("signal_engine.main.risk_engine", risk_engine))
+    stack.enter_context(patch("signal_engine.engine.main.settings", settings))
+    stack.enter_context(patch("signal_engine.engine.main.tracker", tracker))
+    stack.enter_context(patch("signal_engine.engine.main.risk_engine", risk_engine))
     # The failure lines main logs (once Telegram alerts; outgoing notifications were removed in
     # November 2026) are captured so a test can assert that the failure is still recorded.
     h.logged = capture(stack)
-    stack.enter_context(patch("signal_engine.tracker.fetch_net_position", _net_position))
+    stack.enter_context(patch("signal_engine.engine.tracker.fetch_net_position", _net_position))
     for name, stub in defaults.items():
         if name == "fetch_open_position":
             h.fetch_open_position = stub
             continue
-        setattr(h, name, stack.enter_context(patch(f"signal_engine.main.{name}", stub)))
+        setattr(h, name, stack.enter_context(patch(f"signal_engine.engine.main.{name}", stub)))
     return h
 
 
@@ -290,13 +290,13 @@ class TestExitGuards:
         # readable exact zero keeps this existing behaviour (positive / unknown: new test file).
         h.stack.enter_context(
             patch(
-                "signal_engine.tracker.fetch_orderbook",
+                "signal_engine.engine.tracker.fetch_orderbook",
                 AsyncMock(return_value=[{"orderid": "E1", "filled_quantity": 0}]),
             )
         )
         # Round 5: a readable exact zero is released only when the stop is positively cancelled.
         h.stack.enter_context(
-            patch("signal_engine.tracker.fetch_order_status", AsyncMock(return_value="cancelled"))
+            patch("signal_engine.engine.tracker.fetch_order_status", AsyncMock(return_value="cancelled"))
         )
         with h.stack:
             await _handle_exit(_exit_signal(tp_level="TP1"))
@@ -317,11 +317,11 @@ def _with_ownership_evidence(h, row_qty):
     the resolved product (MIS) and the strategy's own open entry. This sets up the first two and
     that no other strategy holds the symbol; the entry comes from h.fetch_last_entry_trade."""
     row = {"symbol": "RELIANCE", "exchange": "NSE", "product": "MIS", "quantity": row_qty}
-    h.stack.enter_context(patch("signal_engine.executor.UNRESOLVED_REGISTRY_READY", True))
+    h.stack.enter_context(patch("signal_engine.engine.executor.UNRESOLVED_REGISTRY_READY", True))
     h.stack.enter_context(
-        patch("signal_engine.main.fetch_positionbook", AsyncMock(return_value=[row]))
+        patch("signal_engine.engine.main.fetch_positionbook", AsyncMock(return_value=[row]))
     )
-    h.stack.enter_context(patch("signal_engine.main.fetch_all_open_positions", return_value=[]))
+    h.stack.enter_context(patch("signal_engine.engine.main.fetch_all_open_positions", return_value=[]))
 
 
 class TestExitRestartRecovery:
@@ -499,7 +499,7 @@ class TestExitOrderPlacement:
         )
         # Flat is proven by a position-book row at quantity 0, not by a bare zero read.
         flat_book = AsyncMock(return_value=[{"symbol": "RELIANCE", "quantity": 0}])
-        with h.stack, patch("signal_engine.tracker.fetch_positionbook", flat_book):
+        with h.stack, patch("signal_engine.engine.tracker.fetch_positionbook", flat_book):
             await _handle_exit(_exit_signal(tp_level="TP1"))
             assert not h.logged.has("EXIT FAILED ", level="ERROR")
             h.risk.record_close.assert_not_called()  # no 0.0 close; the poll books the real one
@@ -649,14 +649,14 @@ class TestEntryPreflightRejections:
 class TestEntryMargin:
     @pytest.mark.asyncio
     async def test_margin_api_error_aborts_the_trade(self):
-        from signal_engine.main import MarginAPIError
+        from signal_engine.engine.main import MarginAPIError
 
         h = harness()
         h.risk.get_sizing_capital.return_value = 100000.0
         h.risk.calculate_quantity.return_value = 10
         with h.stack:
             with patch(
-                "signal_engine.main.adjust_qty_for_margin",
+                "signal_engine.engine.main.adjust_qty_for_margin",
                 new=AsyncMock(side_effect=MarginAPIError("span down")),
             ):
                 await _handle_entry(_entry_signal())
@@ -669,7 +669,7 @@ class TestEntryMargin:
         h.risk.get_sizing_capital.return_value = 100000.0
         h.risk.calculate_quantity.return_value = 10
         with h.stack:
-            with patch("signal_engine.main.adjust_qty_for_margin", new=AsyncMock(return_value=0)):
+            with patch("signal_engine.engine.main.adjust_qty_for_margin", new=AsyncMock(return_value=0)):
                 await _handle_entry(_entry_signal())
             assert h.logged.count("Insufficient capital after margin check") == 1
             h.send_order.assert_not_awaited()
@@ -682,8 +682,8 @@ class TestEntryMargin:
         h.risk.calculate_quantity.return_value = 10
         with h.stack:
             with (
-                patch("signal_engine.main.adjust_qty_for_margin", new=AsyncMock(return_value=0)),
-                patch("signal_engine.main._decline", new=AsyncMock()) as decline,
+                patch("signal_engine.engine.main.adjust_qty_for_margin", new=AsyncMock(return_value=0)),
+                patch("signal_engine.engine.main._decline", new=AsyncMock()) as decline,
             ):
                 await _handle_entry(_entry_signal())
         decline.assert_awaited_once()
@@ -695,7 +695,7 @@ class TestEntryMargin:
         h.risk.get_sizing_capital.return_value = 100000.0
         h.risk.calculate_quantity.return_value = 10
         with h.stack:
-            with patch("signal_engine.main.adjust_qty_for_margin", new=AsyncMock()) as adj:
+            with patch("signal_engine.engine.main.adjust_qty_for_margin", new=AsyncMock()) as adj:
                 await _handle_entry(_entry_signal())
             adj.assert_not_awaited()
             h.send_order.assert_awaited()
@@ -706,7 +706,7 @@ class TestEntryMargin:
         h.risk.get_sizing_capital.return_value = 100000.0
         h.risk.calculate_quantity.return_value = 50
         with h.stack:
-            with patch("signal_engine.main.adjust_qty_for_margin", new=AsyncMock(return_value=50)):
+            with patch("signal_engine.engine.main.adjust_qty_for_margin", new=AsyncMock(return_value=50)):
                 await _handle_entry(_entry_signal())
             assert h.build_order.call_args[0][1] == 3
 
@@ -720,7 +720,7 @@ class TestEntryPostFill:
     def _sized(self, h, qty=10):
         h.risk.get_sizing_capital.return_value = 100000.0
         h.risk.calculate_quantity.return_value = qty
-        return patch("signal_engine.main.adjust_qty_for_margin", new=AsyncMock(return_value=qty))
+        return patch("signal_engine.engine.main.adjust_qty_for_margin", new=AsyncMock(return_value=qty))
 
     @pytest.mark.asyncio
     async def test_bracket_sl_failure_alerts_but_keeps_position(self):
@@ -804,7 +804,7 @@ class TestEntryPostFill:
             await _handle_entry(_entry_signal())
         # POLICY CHANGE (late-entry MVP): a matching completed order is reported as evidence, not
         # adopted: nothing is tracked and the entry stays an unresolved hold.
-        from signal_engine import order_reconcile as _oc
+        from signal_engine.engine import order_reconcile as _oc
 
         pending = _oc.get_uncertain("ORB", "RELIANCE")
         try:
@@ -876,56 +876,56 @@ class TestEntryPostFill:
 class TestAdjustQtyForMargin:
     @pytest.mark.asyncio
     async def test_equity_within_margin_returns_full_qty(self):
-        from signal_engine.main import adjust_qty_for_margin
+        from signal_engine.engine.main import adjust_qty_for_margin
 
         sig = _entry_signal(exchange="NSE")
-        with patch("signal_engine.main.settings", _settings_stub(mis_margin_pct=0.20)):
+        with patch("signal_engine.engine.main.settings", _settings_stub(mis_margin_pct=0.20)):
             # 10 * 2500 * 0.20 = 5,000 <= 50,000
             assert await adjust_qty_for_margin(sig, 10, 50000.0) == 10
 
     @pytest.mark.asyncio
     async def test_equity_over_margin_is_binary_reject_not_scaled(self):
         """Equity never scales down — a part-sized position is not worth the costs."""
-        from signal_engine.main import adjust_qty_for_margin
+        from signal_engine.engine.main import adjust_qty_for_margin
 
         sig = _entry_signal(exchange="NSE")
-        with patch("signal_engine.main.settings", _settings_stub(mis_margin_pct=0.20)):
+        with patch("signal_engine.engine.main.settings", _settings_stub(mis_margin_pct=0.20)):
             # 100 * 2500 * 0.20 = 50,000 > 10,000
             assert await adjust_qty_for_margin(sig, 100, 10000.0) == 0
 
     @pytest.mark.asyncio
     async def test_derivatives_within_margin_returns_full_qty(self):
-        from signal_engine.main import adjust_qty_for_margin
+        from signal_engine.engine.main import adjust_qty_for_margin
 
         sig = _entry_signal(exchange="NFO")
         with (
-            patch("signal_engine.main.settings", _settings_stub()),
-            patch("signal_engine.main.fetch_margin", new=AsyncMock(return_value=8000.0)),
+            patch("signal_engine.engine.main.settings", _settings_stub()),
+            patch("signal_engine.engine.main.fetch_margin", new=AsyncMock(return_value=8000.0)),
         ):
             assert await adjust_qty_for_margin(sig, 50, 20000.0) == 50
 
     @pytest.mark.asyncio
     async def test_derivatives_over_margin_scales_proportionally(self):
         """Unlike equity, derivatives DO scale down — margin is linear with qty."""
-        from signal_engine.main import adjust_qty_for_margin
+        from signal_engine.engine.main import adjust_qty_for_margin
 
         sig = _entry_signal(exchange="NFO")
         with (
-            patch("signal_engine.main.settings", _settings_stub()),
-            patch("signal_engine.main.fetch_margin", new=AsyncMock(return_value=40000.0)),
+            patch("signal_engine.engine.main.settings", _settings_stub()),
+            patch("signal_engine.engine.main.fetch_margin", new=AsyncMock(return_value=40000.0)),
         ):
             # floor(50 * 10000 / 40000) = 12
             assert await adjust_qty_for_margin(sig, 50, 10000.0) == 12
 
     @pytest.mark.asyncio
     async def test_derivatives_margin_api_error_propagates(self):
-        from signal_engine.main import MarginAPIError, adjust_qty_for_margin
+        from signal_engine.engine.main import MarginAPIError, adjust_qty_for_margin
 
         sig = _entry_signal(exchange="NFO")
         with (
-            patch("signal_engine.main.settings", _settings_stub()),
+            patch("signal_engine.engine.main.settings", _settings_stub()),
             patch(
-                "signal_engine.main.fetch_margin",
+                "signal_engine.engine.main.fetch_margin",
                 new=AsyncMock(side_effect=MarginAPIError("span down")),
             ),
         ):
@@ -935,9 +935,9 @@ class TestAdjustQtyForMargin:
 
 class TestResolveExitQty:
     def _resolve(self, signal, pos, settings=None):
-        from signal_engine.main import _resolve_exit_qty
+        from signal_engine.engine.main import _resolve_exit_qty
 
-        with patch("signal_engine.main.settings", settings or _settings_stub()):
+        with patch("signal_engine.engine.main.settings", settings or _settings_stub()):
             return _resolve_exit_qty(signal, pos)
 
     def test_no_hint_anywhere_defaults_to_full_exit(self):
@@ -967,7 +967,7 @@ class TestResolveExitQty:
 
 class TestComputeNextTpEdges:
     def test_zero_r_distance_returns_none(self):
-        from signal_engine.main import compute_next_tp
+        from signal_engine.engine.main import compute_next_tp
 
         pos = _position(entry_price=2500.0, tp=2500.0)
         assert compute_next_tp(pos, "TP1") is None
@@ -975,18 +975,18 @@ class TestComputeNextTpEdges:
     def test_tp2_returns_tp3(self):
         """TP2 -> TP3 at 3R: only reachable once TP2 becomes a partial exit under extended
         runner tiers (previously TP2 always closed the position outright)."""
-        from signal_engine.main import compute_next_tp
+        from signal_engine.engine.main import compute_next_tp
 
         pos = _position()  # entry=2500.0, tp=2540.0 -> R=40
         assert compute_next_tp(pos, "TP2") == ("TP3", 2620.0)
 
     def test_terminal_level_returns_none(self):
-        from signal_engine.main import compute_next_tp
+        from signal_engine.engine.main import compute_next_tp
 
         assert compute_next_tp(_position(), "TP3") is None
 
     def test_short_next_tp_is_below_entry(self):
-        from signal_engine.main import compute_next_tp
+        from signal_engine.engine.main import compute_next_tp
 
         pos = _position(direction=Direction.SHORT, entry_price=2500.0, tp=2460.0)
         label, price = compute_next_tp(pos, "TP1")
@@ -997,9 +997,9 @@ class TestComputeNextTpEdges:
 class TestBeSeriesLookup:
     def test_db_error_fails_open_and_allows_the_trade(self):
         """A bad symtoken lookup must never silently block a valid trade."""
-        from signal_engine.main import _is_be_series
+        from signal_engine.engine.main import _is_be_series
 
-        with patch("signal_engine.main.sqlite3.connect", side_effect=OSError("locked")):
+        with patch("signal_engine.engine.main.sqlite3.connect", side_effect=OSError("locked")):
             assert _is_be_series("RELIANCE", "NSE") is False
 
 
@@ -1009,7 +1009,7 @@ class TestSizingLogBranches:
         """max_sl_pct_for_sizing caps the risk-per-share used in the sizing log."""
         h = harness(settings=_settings_stub(max_sl_pct_for_sizing=0.002))
         with h.stack:
-            with patch("signal_engine.main.adjust_qty_for_margin", new=AsyncMock(return_value=10)):
+            with patch("signal_engine.engine.main.adjust_qty_for_margin", new=AsyncMock(return_value=10)):
                 # risk/share = 15.0, cap = 2500 * 0.002 = 5.0 -> capped
                 await _handle_entry(_entry_signal())
             h.send_order.assert_awaited()
@@ -1029,7 +1029,7 @@ class TestPartialExitDefensiveGuard:
         )
         with h.stack:
             # Force the impossible combination: partial flag with a full-size qty
-            with patch("signal_engine.main._resolve_exit_qty", return_value=(10, False)):
+            with patch("signal_engine.engine.main._resolve_exit_qty", return_value=(10, False)):
                 await _handle_exit(_exit_signal(tp_level="TP1"))
             h.risk.record_close.assert_called_once_with(
                 pnl=400.0, strategy="ORB", symbol="RELIANCE"

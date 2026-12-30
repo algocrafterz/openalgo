@@ -4,7 +4,7 @@ from datetime import date
 
 import pytest
 
-from signal_engine.risk_store import RiskStore
+from signal_engine.engine.risk_store import RiskStore
 
 
 @pytest.fixture

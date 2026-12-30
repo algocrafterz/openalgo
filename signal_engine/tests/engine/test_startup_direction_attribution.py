@@ -13,9 +13,9 @@ tests write real rows and read them back through the real function.
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from signal_engine import startup
-from signal_engine.db import save
-from signal_engine.models import Action, Direction, Order, OrderStatus, TradeResult
+from signal_engine.engine import startup
+from signal_engine.engine.db import save
+from signal_engine.engine.models import Action, Direction, Order, OrderStatus, TradeResult
 from signal_engine.tests.conftest import make_signal
 
 

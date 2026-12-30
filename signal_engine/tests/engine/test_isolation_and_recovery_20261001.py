@@ -14,9 +14,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import executor
-from signal_engine.main import _handle_entry, _handle_exit
-from signal_engine.models import Direction, OrderStatus, TradeResult
+from signal_engine.engine import executor
+from signal_engine.engine.main import _handle_entry, _handle_exit
+from signal_engine.engine.models import Direction, OrderStatus, TradeResult
 from signal_engine.tests.engine.test_main_characterization import (
     _entry_signal,
     _exit_signal,
@@ -68,11 +68,11 @@ def _timeout_harness(orderbook, known_ids=()):
 
 def _sized(h, qty=10):
     h.risk.calculate_quantity.return_value = qty
-    return patch("signal_engine.main.adjust_qty_for_margin", new=AsyncMock(return_value=qty))
+    return patch("signal_engine.engine.main.adjust_qty_for_margin", new=AsyncMock(return_value=qty))
 
 
 def _net(qty):
-    return patch("signal_engine.tracker.fetch_net_position", new=AsyncMock(return_value=qty))
+    return patch("signal_engine.engine.tracker.fetch_net_position", new=AsyncMock(return_value=qty))
 
 
 class TestEntryTimeoutRecoveryIgnoresStaleOrders:
@@ -89,7 +89,7 @@ class TestEntryTimeoutRecoveryIgnoresStaleOrders:
 
     @pytest.mark.asyncio
     async def test_new_fill_is_reported_not_adopted_even_when_a_stale_twin_is_listed_first(self):
-        from signal_engine import order_reconcile
+        from signal_engine.engine import order_reconcile
 
         old = _entry_order("26100185347601")
         new = _entry_order("26100112637622")
@@ -119,7 +119,7 @@ class TestEntryTimeoutRecoveryIgnoresStaleOrders:
     @pytest.mark.asyncio
     async def test_untagged_orderbook_row_is_still_matched_as_evidence(self):
         """Brokers that carry no strategy field keep matching (as evidence, never adopted)."""
-        from signal_engine import order_reconcile
+        from signal_engine.engine import order_reconcile
 
         row = _entry_order("NEW1", strategy="")
         tracker, h = _timeout_harness([row])
@@ -136,7 +136,7 @@ class TestEntryTimeoutRecoveryIgnoresStaleOrders:
     async def test_a_row_with_no_timestamp_is_held_not_adopted(self):
         """Owner rule 2026-10-26: without a readable stamp the row may be an earlier untracked
         fill of the same size; the entry is held unconfirmed, not adopted."""
-        from signal_engine import order_reconcile
+        from signal_engine.engine import order_reconcile
 
         row = _entry_order("NOSTAMP", timestamp=None)
         tracker, h = _timeout_harness([row])
@@ -206,7 +206,7 @@ class TestOwnNetPosition:
             _position(symbol="TCS", strategy="B", quantity=40, direction=Direction.SHORT)
         )
         with patch(
-            "signal_engine.tracker.fetch_net_position", new=AsyncMock(return_value=-171 - 40)
+            "signal_engine.engine.tracker.fetch_net_position", new=AsyncMock(return_value=-171 - 40)
         ):
             own = await tracker.fetch_own_position("TCS", "A", "NSE", "MIS")
         assert own == -171
@@ -214,7 +214,7 @@ class TestOwnNetPosition:
     @pytest.mark.asyncio
     async def test_unknown_broker_position_is_none_not_a_quantity(self):
         tracker = _real_tracker()
-        with patch("signal_engine.tracker.fetch_net_position", new=AsyncMock(return_value=None)):
+        with patch("signal_engine.engine.tracker.fetch_net_position", new=AsyncMock(return_value=None)):
             assert await tracker.fetch_own_position("TCS", "A", "NSE", "MIS") is None
 
 
@@ -226,7 +226,7 @@ class TestExitDriverSafetyCheckSeesOnlyOwnShares:
 
         tracker = _real_tracker()
         pos = _position(symbol="ADANIPORTS", strategy="BREAKOUT-PY", quantity=171)
-        with patch("signal_engine.tracker.fetch_net_position", new=AsyncMock(return_value=-171)):
+        with patch("signal_engine.engine.tracker.fetch_net_position", new=AsyncMock(return_value=-171)):
             assert await make_broker_qty(tracker)(pos) == 171
 
     @pytest.mark.asyncio
@@ -238,7 +238,7 @@ class TestExitDriverSafetyCheckSeesOnlyOwnShares:
         tracker = _real_tracker()
         tracker.register(_position(symbol="TCS", strategy="BREAKOUT", quantity=90))
         pos = _position(symbol="TCS", strategy="BREAKOUT-PY", quantity=107)
-        with patch("signal_engine.tracker.fetch_net_position", new=AsyncMock(return_value=90)):
+        with patch("signal_engine.engine.tracker.fetch_net_position", new=AsyncMock(return_value=90)):
             assert await make_broker_qty(tracker)(pos) == 0
 
     @pytest.mark.asyncio
@@ -247,7 +247,7 @@ class TestExitDriverSafetyCheckSeesOnlyOwnShares:
 
         tracker = _real_tracker()
         pos = _position(symbol="TCS", strategy="BREAKOUT-PY", quantity=107)
-        with patch("signal_engine.tracker.fetch_net_position", new=AsyncMock(return_value=None)):
+        with patch("signal_engine.engine.tracker.fetch_net_position", new=AsyncMock(return_value=None)):
             assert await make_broker_qty(tracker)(pos) == -1
 
 
@@ -286,7 +286,7 @@ class TestSlTimeoutDoesNotStackDuplicates:
         with (
             patch.object(executor, "settings", _sl_settings()),
             patch.object(executor, "send_order", send),
-            patch("signal_engine.api_client.fetch_orderbook", book),
+            patch("signal_engine.engine.api_client.fetch_orderbook", book),
             patch.object(executor, "round_to_tick", lambda p, d: p),
         ):
             result = await executor.place_sl_order(
@@ -308,7 +308,7 @@ class TestSlTimeoutDoesNotStackDuplicates:
         with (
             patch.object(executor, "settings", _sl_settings(sl_timeout_settle_seconds=2.5)),
             patch.object(executor, "send_order", send),
-            patch("signal_engine.api_client.fetch_orderbook", book),
+            patch("signal_engine.engine.api_client.fetch_orderbook", book),
             patch.object(executor, "round_to_tick", lambda p, d: p),
             patch.object(asyncio, "sleep", fake_sleep),
         ):
@@ -324,7 +324,7 @@ class TestSlTimeoutDoesNotStackDuplicates:
         with (
             patch.object(executor, "settings", _sl_settings()),
             patch.object(executor, "send_order", send),
-            patch("signal_engine.api_client.fetch_orderbook", book),
+            patch("signal_engine.engine.api_client.fetch_orderbook", book),
             patch.object(executor, "round_to_tick", lambda p, d: p),
         ):
             result = await executor.place_sl_order(
@@ -337,7 +337,7 @@ class TestSlTimeoutDoesNotStackDuplicates:
 class TestRunnerSlNeedsAKnownEntry:
     @pytest.mark.asyncio
     async def test_unknown_entry_places_no_runner_stop(self):
-        from signal_engine.main import _replace_runner_sl
+        from signal_engine.engine.main import _replace_runner_sl
 
         pos = _position(symbol="TCS", strategy="BREAKOUT", entry_price=0.0, tp=2091.75, sl=0.0)
         h = harness(tracker=_real_tracker())
@@ -412,11 +412,11 @@ class TestTrackerDetectedStopCloseUsesTheStopsFill:
         )
         book = [{"symbol": "MCX", "quantity": 0, "ltp": 3250.0, "today_realized_pnl": 99999.0}]
         with (
-            patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=book)),
-            patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=0.0)),
-            patch("signal_engine.tracker.fetch_order_fill_price", AsyncMock(return_value=3297.0)),
-            patch("signal_engine.tracker.cancel_order", AsyncMock(return_value=False)),
-            patch("signal_engine.tracker.db.save_tracker_exit", MagicMock()),
+            patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=book)),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", AsyncMock(return_value=0.0)),
+            patch("signal_engine.engine.tracker.fetch_order_fill_price", AsyncMock(return_value=3297.0)),
+            patch("signal_engine.engine.tracker.cancel_order", AsyncMock(return_value=False)),
+            patch("signal_engine.engine.tracker.db.save_tracker_exit", MagicMock()),
             patch.object(tracker, "_position_too_young", return_value=False),
             patch.object(tracker, "_maybe_send_day_summary", AsyncMock()),
         ):
@@ -434,7 +434,7 @@ class TestTimeExitIsPricedPerPosition:
             {"symbol": "AAA", "quantity": 0, "ltp": 110.0},
             {"symbol": "BBB", "quantity": 0, "ltp": 195.0},
         ]
-        with patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=book)):
+        with patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=book)):
             out = await tracker._time_exit_leg_pnls({"AAA:S1": a, "BBB:S1": b})
         assert out == {"AAA:S1": 100.0, "BBB:S1": -50.0}
 
@@ -442,5 +442,5 @@ class TestTimeExitIsPricedPerPosition:
     async def test_unreadable_book_prices_nothing(self):
         tracker = _real_tracker()
         a = _position(symbol="AAA", strategy="S1")
-        with patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=None)):
+        with patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=None)):
             assert await tracker._time_exit_leg_pnls({"AAA:S1": a}) == {}

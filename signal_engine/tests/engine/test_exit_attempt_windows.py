@@ -17,9 +17,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from loguru import logger
 
-from signal_engine import order_reconcile as oc
-from signal_engine.main import _send_exit_with_retries
-from signal_engine.models import Action, Direction, Order, OrderStatus, TradeResult
+from signal_engine.engine import order_reconcile as oc
+from signal_engine.engine.main import _send_exit_with_retries
+from signal_engine.engine.models import Action, Direction, Order, OrderStatus, TradeResult
 from signal_engine.common.timeutils import IST
 
 SETTINGS = SimpleNamespace(
@@ -83,15 +83,15 @@ async def _replay(world, own_qty=0):
     pos = SimpleNamespace(symbol="AXISBANK", strategy="EVWAP-EARLY-PY", quantity=154,
                           exchange="NSE", product="MIS", direction=Direction.LONG)
     with (
-        patch("signal_engine.main.settings", SETTINGS),
-        patch("signal_engine.main.datetime", _clock(world)),
-        patch("signal_engine.main.send_order", AsyncMock(side_effect=world.send)),
-        patch("signal_engine.main.fetch_orderbook", AsyncMock(side_effect=world.book)),
-        patch("signal_engine.main.fetch_order_ids_today", MagicMock(return_value=set())),
-        patch("signal_engine.main.tracker",
+        patch("signal_engine.engine.main.settings", SETTINGS),
+        patch("signal_engine.engine.main.datetime", _clock(world)),
+        patch("signal_engine.engine.main.send_order", AsyncMock(side_effect=world.send)),
+        patch("signal_engine.engine.main.fetch_orderbook", AsyncMock(side_effect=world.book)),
+        patch("signal_engine.engine.main.fetch_order_ids_today", MagicMock(return_value=set())),
+        patch("signal_engine.engine.main.tracker",
               MagicMock(fetch_own_position=AsyncMock(return_value=own_qty))),
-        patch("signal_engine.main._watch_for_late_duplicate", MagicMock()),
-        patch("signal_engine.order_reconcile.asyncio", SimpleNamespace(sleep=world.sleep)),
+        patch("signal_engine.engine.main._watch_for_late_duplicate", MagicMock()),
+        patch("signal_engine.engine.order_reconcile.asyncio", SimpleNamespace(sleep=world.sleep)),
     ):
         result = await _send_exit_with_retries(order, pos)
     return result
@@ -161,7 +161,7 @@ def _response(status_code, body):
 
 
 def _order_for_interpret():
-    from signal_engine.executor import _interpret_placeorder
+    from signal_engine.engine.executor import _interpret_placeorder
 
     order = Order(
         symbol="AXISBANK", exchange="NSE", action=Action.SELL, quantity=154, strategy_tag="T",
@@ -171,7 +171,7 @@ def _order_for_interpret():
 
 
 def test_http_409_with_the_inflight_flag_is_in_flight_even_with_a_different_message():
-    from signal_engine.main import _is_inflight_rejection
+    from signal_engine.engine.main import _is_inflight_rejection
 
     order, interpret = _order_for_interpret()
     body = {"status": "error", "message": "something else entirely", "inflight": True}
@@ -183,7 +183,7 @@ def test_http_409_with_the_inflight_flag_is_in_flight_even_with_a_different_mess
 def test_lock_busy_409_without_the_flag_is_not_in_flight():
     """The core also answers 409 when a DIFFERENT order holds the position lock (nothing was
     placed). That is an ordinary rejection: normal retry path, no 120 s wait for a copy."""
-    from signal_engine.main import _is_inflight_rejection
+    from signal_engine.engine.main import _is_inflight_rejection
 
     order, interpret = _order_for_interpret()
     body = {
@@ -197,7 +197,7 @@ def test_lock_busy_409_without_the_flag_is_not_in_flight():
 
 
 def test_bare_409_with_an_unrelated_message_is_not_in_flight():
-    from signal_engine.main import _is_inflight_rejection
+    from signal_engine.engine.main import _is_inflight_rejection
 
     order, interpret = _order_for_interpret()
     body = {"status": "error", "message": "something else entirely"}
@@ -206,7 +206,7 @@ def test_bare_409_with_an_unrelated_message_is_not_in_flight():
 
 
 def test_409_with_the_core_message_text_is_in_flight_by_the_fallback():
-    from signal_engine.main import _is_inflight_rejection
+    from signal_engine.engine.main import _is_inflight_rejection
 
     order, interpret = _order_for_interpret()
     body = {"status": "error", "message": INFLIGHT}
@@ -216,7 +216,7 @@ def test_409_with_the_core_message_text_is_in_flight_by_the_fallback():
 
 
 def test_inflight_flag_is_an_inflight_rejection_even_with_a_different_message():
-    from signal_engine.main import _is_inflight_rejection
+    from signal_engine.engine.main import _is_inflight_rejection
 
     order, interpret = _order_for_interpret()
     body = {"status": "error", "message": "reworded", "inflight": True}
@@ -225,7 +225,7 @@ def test_inflight_flag_is_an_inflight_rejection_even_with_a_different_message():
 
 
 def test_ordinary_rejection_is_not_inflight_and_text_fallback_still_matches():
-    from signal_engine.main import _is_inflight_rejection
+    from signal_engine.engine.main import _is_inflight_rejection
 
     order, interpret = _order_for_interpret()
     body = {"status": "error", "message": "Insufficient funds"}

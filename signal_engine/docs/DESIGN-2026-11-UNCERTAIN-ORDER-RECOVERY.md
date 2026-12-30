@@ -35,9 +35,9 @@ is unknown. The existing uncertain-order code is reused. No new order-management
   proves that another order for the same position is still in flight.
 
 **Fact 2. There is no idempotency handle.** The place-order payload has no client order id or
-remarks field (`signal_engine/executor.py:234-249`, `restx_api/schemas.py:22-47`). A late order
+remarks field (`signal_engine/engine/executor.py:234-249`, `restx_api/schemas.py:22-47`). A late order
 is matched by symbol, side, quantity and a time stamp at or after the send
-(`signal_engine/order_reconcile.py:215-292`). That separates the request from older orders. It
+(`signal_engine/engine/order_reconcile.py:215-292`). That separates the request from older orders. It
 cannot separate the request from its own resend. On the live order book a copy whose response
 was lost carries no strategy tag at all (`services/orderbook_service.py:166-171`).
 

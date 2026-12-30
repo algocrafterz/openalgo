@@ -11,12 +11,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import startup
-from signal_engine import tracker as tracker_module
-from signal_engine.strategies import ORB, RSI_TP_MR
+from signal_engine.engine import startup
+from signal_engine.engine import tracker as tracker_module
+from signal_engine.engine.strategies import ORB, RSI_TP_MR
 from signal_engine.tests.log_capture import capturing
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.tracker import PositionTracker
 
 
 def _poll_events(logs) -> list[str]:
@@ -162,7 +162,7 @@ async def test_one_position_raising_does_not_skip_the_next():
 
     t._check_one_position = one
     with (
-        patch("signal_engine.main.sweep_unresolved_orders", AsyncMock()),
+        patch("signal_engine.engine.main.sweep_unresolved_orders", AsyncMock()),
         patch.object(tracker_module, "fetch_positionbook", AsyncMock(return_value=[{}])),
         patch.object(tracker_module, "_index_positionbook", MagicMock(return_value={})),
         patch.object(t, "_reconcile_stops", AsyncMock()),

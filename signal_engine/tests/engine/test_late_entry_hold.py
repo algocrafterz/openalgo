@@ -16,9 +16,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from loguru import logger
 
-from signal_engine import db, executor, main, order_reconcile, startup
+from signal_engine.engine import db, executor, main, order_reconcile, startup
 from signal_engine.intake import ingest_outbox
-from signal_engine.models import Action, Direction, Order, OrderStatus, Signal, TradeResult
+from signal_engine.engine.models import Action, Direction, Order, OrderStatus, Signal, TradeResult
 from signal_engine.tests.risk_fixtures import _engine
 from signal_engine.common.timeutils import IST
 
@@ -297,7 +297,7 @@ async def test_mixed_or_unreadable_evidence_keeps_the_hold(engine, book):
     ([{"orderid": "E1", "filled_quantity": 0}], True),
 ])
 async def test_tracker_cancelled_entry_reads_the_fill_before_releasing(book, expect_release):
-    from signal_engine import tracker as tracker_mod
+    from signal_engine.engine import tracker as tracker_mod
 
     trk = tracker_mod.PositionTracker(_engine(max_open_positions=3, max_trades_per_day=10))
     pos = MagicMock(fill_price=0.0, entry_order_id="E1", strategy="S", ever_seen_nonzero_qty=False)
@@ -392,7 +392,7 @@ async def test_untracked_exit_recovery_refused_for_a_held_symbol(engine):
 
 @pytest.mark.asyncio
 async def test_time_exit_sends_and_cancels_nothing_for_a_held_symbol(engine):
-    from signal_engine import tracker as tracker_mod
+    from signal_engine.engine import tracker as tracker_mod
 
     _hold(engine)
     trk = tracker_mod.PositionTracker(engine)

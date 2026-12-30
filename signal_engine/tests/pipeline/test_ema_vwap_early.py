@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 
 from signal_engine.features.price import atr, ema
-from signal_engine.models import Direction
+from signal_engine.engine.models import Direction
 from signal_engine.pipeline.signals import fire_to_signal
 from signal_engine.pipeline.strategies.ema_vwap_early import TAG, EarlyDisplacementStrategy
 from signal_engine.pipeline.trail_driver import TrailExitDriver
@@ -24,7 +24,7 @@ from signal_engine.strategy_core.ema_vwap_early import (
     trigger,
 )
 from signal_engine.common.timeutils import IST
-from signal_engine.tracker import TrackedPosition
+from signal_engine.engine.tracker import TrackedPosition
 
 P = EarlyDisplacementParams()
 

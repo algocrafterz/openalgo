@@ -21,10 +21,10 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine import main as main_mod
-from signal_engine import order_reconcile
-from signal_engine import tracker as tracker_mod
-from signal_engine.models import Direction, OrderStatus, TradeResult
+from signal_engine.engine import main as main_mod
+from signal_engine.engine import order_reconcile
+from signal_engine.engine import tracker as tracker_mod
+from signal_engine.engine.models import Direction, OrderStatus, TradeResult
 from signal_engine.tests.engine.test_time_exit_hard_deadline import (
     EXPECTED_HEALTHY_SEQUENCE,
     STRAT,
@@ -35,7 +35,7 @@ from signal_engine.tests.engine.test_time_exit_hard_deadline import (
     _tracker,
 )
 from signal_engine.tests.tracker_fixtures import _make_position
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.tracker import PositionTracker
 
 IST = tracker_mod.IST
 ORDER_TIMEOUT = 20.0
@@ -201,7 +201,7 @@ class TestB_FirstAttemptTimeoutUnderTheDeadline:
 
             h._send = real  # the class method is the mock's side_effect: rebind below
             main_patch = patch(
-                "signal_engine.main._send_exit_with_retries", AsyncMock(side_effect=real)
+                "signal_engine.engine.main._send_exit_with_retries", AsyncMock(side_effect=real)
             )
             with main_patch:
                 await tracker.time_exit_all()
@@ -218,7 +218,7 @@ class TestB_FirstAttemptTimeoutUnderTheDeadline:
                 "orderid": "LATE1", "symbol": "PFC", "action": "SELL", "quantity": pos.quantity,
                 "order_status": "complete", "timestamp": stamp, "strategy": STRAT,
             }
-            with patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=[late])):
+            with patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=[late])):
                 label = await tracker._closing_label(tracker._key("PFC", STRAT), pos, False)
         assert label == "TIME"
 
@@ -281,7 +281,7 @@ class TestD_NoSendThatCouldEndAfterTheDeadline:
             return TradeResult(status=OrderStatus.ERROR, message=main_mod.DEADLINE_NOT_SENT)
 
         with Harness(w, b, tracker, close=None) as h:
-            with patch("signal_engine.main._send_exit_with_retries", AsyncMock(side_effect=refuse)):
+            with patch("signal_engine.engine.main._send_exit_with_retries", AsyncMock(side_effect=refuse)):
                 tracker._time_exit_hard_deadline = w.t + 40
                 tracker._time_exit_deadline = w.t + 40
                 pos = tracker.find_position("PFC", STRAT)
@@ -414,7 +414,7 @@ class TestK_SharedSymbolOppositePositionsStaySeparate:
             return TradeResult(status=OrderStatus.SUCCESS, order_id=f"X{len(orders)}", message="ok")
 
         with Harness(w, b, tracker) as h, patch(
-            "signal_engine.main._send_exit_with_retries", AsyncMock(side_effect=send)
+            "signal_engine.engine.main._send_exit_with_retries", AsyncMock(side_effect=send)
         ):
             await tracker.time_exit_all()
         assert orders == [("A", "SELL", 10), ("B", "BUY", 10)]
@@ -457,7 +457,7 @@ class TestL_CancelRacingAFill:
             return False
 
         with Harness(w, b, tracker):
-            with patch("signal_engine.tracker.cancel_order", AsyncMock(side_effect=racing_cancel)):
+            with patch("signal_engine.engine.tracker.cancel_order", AsyncMock(side_effect=racing_cancel)):
                 complete, filled = await tracker._cancel_working_by_id([_row("SL1")], {STRAT})
         assert (complete, filled) == (True, ["SL1"])
         assert tracker._cancel_accepted == {}
@@ -476,7 +476,7 @@ class TestL_CancelRacingAFill:
             return False
 
         with Harness(w, b, tracker) as h:
-            with patch("signal_engine.tracker.cancel_order", AsyncMock(side_effect=racing_cancel)):
+            with patch("signal_engine.engine.tracker.cancel_order", AsyncMock(side_effect=racing_cancel)):
                 await tracker.time_exit_all()
         # RETARGET: a completed stop is reported as such, no exit is sent beside it
         (line,) = [m for m in h.logged if m.startswith("EOD still open")]
@@ -572,10 +572,10 @@ class TestN_BookingReadsAreGatedOneByOne:
         tracker._time_exit_started = w.now
         with Harness(w, b, tracker) as h, patch.object(
             PositionTracker, "_save_close_row", lambda *a, **k: None
-        ), patch("signal_engine.tracker.fetch_realised_pnl", timed("pnl", 5.0, 0.0)), patch(
-            "signal_engine.tracker.fetch_positionbook", timed("positionbook", 19.0, [])
-        ), patch("signal_engine.tracker.fetch_orderbook", timed("orderbook", 19.0, [])), patch(
-            "signal_engine.tracker.fetch_order_fill_price", timed("fill", 17.0, 100.0)
+        ), patch("signal_engine.engine.tracker.fetch_realised_pnl", timed("pnl", 5.0, 0.0)), patch(
+            "signal_engine.engine.tracker.fetch_positionbook", timed("positionbook", 19.0, [])
+        ), patch("signal_engine.engine.tracker.fetch_orderbook", timed("orderbook", 19.0, [])), patch(
+            "signal_engine.engine.tracker.fetch_order_fill_price", timed("fill", 17.0, 100.0)
         ):
             from signal_engine.common.config import settings
 
@@ -618,7 +618,7 @@ class TestP_HealthyPathUnchanged:
             return result
 
         with Harness(w, b, tracker) as h, patch(
-            "signal_engine.main._send_exit_with_retries", AsyncMock(side_effect=real)
+            "signal_engine.engine.main._send_exit_with_retries", AsyncMock(side_effect=real)
         ):
             await tracker.time_exit_all()
         seq = [(k, d if k != "orderbook" else None) for k, d in b.log]

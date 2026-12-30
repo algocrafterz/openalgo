@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from signal_engine.intake import freshness, listener
-from signal_engine import main
+from signal_engine.engine import main
 from signal_engine.tests.engine.test_main_characterization import (
     _exit_signal,
     _position,

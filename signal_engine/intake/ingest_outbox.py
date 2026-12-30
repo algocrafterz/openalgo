@@ -769,7 +769,7 @@ def _exit_written_since(strategy: str, symbol: str, since: str, message: str | N
     text, so another level's exit (a different slice) does not prove this one ran. A partial exit
     whose outcome is unknown is still never repeated: recover() sends it to 'unconfirmed'.
     """
-    from signal_engine import db
+    from signal_engine.engine import db
 
     rows = (
         db._get_connection()
@@ -803,7 +803,7 @@ def _ledger_levels(raw_message: str | None, context: str | None) -> set[str]:
 
 def _describe(text: str):
     """(is_exit, full_exit, strategy) of a signal message, or (False, False, None) if unreadable."""
-    from signal_engine.models import Direction
+    from signal_engine.engine.models import Direction
     from signal_engine.intake.normalizer import normalize
     from signal_engine.intake.parser import parse
 
@@ -820,7 +820,7 @@ def _describe(text: str):
 
 def _entry_side(text: str) -> str:
     """BUY or SELL for an entry message (LONG buys, SHORT sells); '-' when unreadable."""
-    from signal_engine.models import Direction
+    from signal_engine.engine.models import Direction
     from signal_engine.intake.normalizer import normalize
     from signal_engine.intake.parser import parse
 
@@ -876,7 +876,7 @@ def _wrap_send_order(module) -> None:
 
 def install_send_probe() -> None:
     """Wrap every place the engine reaches send_order by name. Safe to call any number of times."""
-    from signal_engine import executor, main
+    from signal_engine.engine import executor, main
 
     _wrap_send_order(main)
     _wrap_send_order(executor)
@@ -1123,7 +1123,7 @@ class OutboxDrain:
 
         try:
             if not is_exit and row.get("engine_sig_id"):
-                from signal_engine import db
+                from signal_engine.engine import db
 
                 if db.sig_id_exists(row["engine_sig_id"]):
                     self._ledger_failures.pop(rid, None)
@@ -1407,7 +1407,7 @@ class OutboxDrain:
     @staticmethod
     def _entry_in_ledger(row: dict) -> bool:
         """True when the entry's sig_id is in the ledger. Unknown counts as not found."""
-        from signal_engine import db
+        from signal_engine.engine import db
 
         try:
             return bool(row.get("engine_sig_id")) and db.sig_id_exists(row["engine_sig_id"])
@@ -1445,7 +1445,7 @@ class OutboxDrain:
         level = _tp_level(row["message"]) or "-"
         held = "unknown"
         try:
-            from signal_engine import main
+            from signal_engine.engine import main
 
             pos = main.tracker.find_position(row["symbol"], row["strategy"])
             if pos is not None:
@@ -1499,7 +1499,7 @@ class OutboxDrain:
 
     async def recover(self) -> dict:
         """Settle rows a dead run left 'claimed'. See the module docstring for the rule."""
-        from signal_engine import db
+        from signal_engine.engine import db
 
         counts = {CONSUMED: 0, PENDING: 0, EXPIRED: 0, UNCONFIRMED: 0, FAILED: 0}
         for row in await self._io(fetch_claimed):
@@ -1607,7 +1607,7 @@ def resolve_entry_hold(
     import getpass
     from datetime import datetime as _dt
 
-    from signal_engine import db
+    from signal_engine.engine import db
     from signal_engine.common.timeutils import IST
 
     if trades_db:

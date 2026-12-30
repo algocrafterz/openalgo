@@ -36,8 +36,8 @@ import pytest
 import signal_engine.common.config as _se_config
 from signal_engine.analysis.breakingtrade import alerts, store, tp_watch
 from signal_engine.common.config import TelegramChannel
-from signal_engine.models import Direction, OrderStatus, TradeResult
-from signal_engine.tracker import TrackedPosition
+from signal_engine.engine.models import Direction, OrderStatus, TradeResult
+from signal_engine.engine.tracker import TrackedPosition
 
 SIGNAL_ENGINE = Path(__file__).resolve().parents[2]
 REPO_ROOT = SIGNAL_ENGINE.parent
@@ -316,7 +316,7 @@ def _scan_tree() -> dict[str, set[str]]:
 def test_guard_scans_the_files_it_claims_to():
     """A guard that scans nothing passes vacuously."""
     rels = {p.relative_to(REPO_ROOT).as_posix() for p in _scanned_files()}
-    assert "signal_engine/main.py" in rels
+    assert "signal_engine/engine/main.py" in rels
     assert "signal_engine/analysis/breakingtrade/alerts.py" in rels
     assert "signal_engine/scripts/openalgoctl.sh" in rels
     assert "signal_engine/scripts/openalgoctl.ps1" in rels
@@ -530,7 +530,7 @@ _DETECTED = [
     (
         "from signal_engine import notifier",
         "x.py",
-        "from signal_engine import main, notifier\n",
+        "from signal_engine import engine, notifier\n",
         "from signal_engine import notifier",
     ),
     ("strategy_cards", "x.py", "import signal_engine.strategy_cards\n", "strategy_cards"),
@@ -1231,7 +1231,7 @@ def _signal():
 
 @pytest.mark.asyncio
 async def test_sl_failure_is_a_structured_error_line_and_returns_no_stop_id(logged, no_http):
-    from signal_engine import main
+    from signal_engine.engine import main
 
     failed = TradeResult(status=OrderStatus.REJECTED, message="RMS: margin shortfall")
     with patch.object(main, "send_bracket_legs", AsyncMock(return_value=(failed, None))):
@@ -1243,7 +1243,7 @@ async def test_sl_failure_is_a_structured_error_line_and_returns_no_stop_id(logg
 
 @pytest.mark.asyncio
 async def test_sl_placed_is_an_info_line_and_returns_the_stop_id(logged, no_http):
-    from signal_engine import main
+    from signal_engine.engine import main
 
     ok = TradeResult(status=OrderStatus.SUCCESS, order_id="SL9", message="ok")
     with patch.object(main, "send_bracket_legs", AsyncMock(return_value=(ok, None))):
@@ -1256,7 +1256,7 @@ async def test_sl_placed_is_an_info_line_and_returns_the_stop_id(logged, no_http
 async def test_exit_failure_with_the_position_still_open_logs_error_and_frees_the_retry(
     logged, no_http
 ):
-    from signal_engine import main
+    from signal_engine.engine import main
 
     pos = _position(exit_pending=True)
     failed = TradeResult(status=OrderStatus.REJECTED, message="exchange closed")
@@ -1277,7 +1277,7 @@ async def test_exit_failure_with_the_position_still_open_logs_error_and_frees_th
 async def test_exit_failure_after_the_stop_was_cancelled_logs_critical_and_reprotects(
     logged, no_http
 ):
-    from signal_engine import main
+    from signal_engine.engine import main
 
     pos = _position(exit_pending=True)
     failed = TradeResult(status=OrderStatus.REJECTED, message="exchange closed")
@@ -1300,7 +1300,7 @@ async def test_exit_failure_after_the_stop_was_cancelled_logs_critical_and_repro
 async def test_order_rejection_is_a_warning_line_naming_status_symbol_and_strategy(
     logged, no_http, status, message
 ):
-    from signal_engine import main
+    from signal_engine.engine import main
 
     result = TradeResult(status=status, message=message)
     assert await main._notify_entry_outcome(_signal(), result, 1.5) is None
@@ -1310,7 +1310,7 @@ async def test_order_rejection_is_a_warning_line_naming_status_symbol_and_strate
 
 @pytest.mark.asyncio
 async def test_order_accepted_is_an_info_line_only(logged, no_http):
-    from signal_engine import main
+    from signal_engine.engine import main
 
     result = TradeResult(status=OrderStatus.SUCCESS, order_id="O1", message="ok")
     await main._notify_entry_outcome(_signal(), result, 1.5)

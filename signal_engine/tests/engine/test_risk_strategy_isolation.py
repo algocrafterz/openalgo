@@ -8,7 +8,7 @@ so one strategy's activity can never starve or contaminate another's.
 
 from datetime import date
 
-from signal_engine.risk_store import RiskStore
+from signal_engine.engine.risk_store import RiskStore
 from signal_engine.tests.conftest import make_signal as _make_signal
 from signal_engine.tests.risk_fixtures import _engine
 

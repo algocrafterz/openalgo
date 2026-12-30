@@ -22,8 +22,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import api_client
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine import api_client
+from signal_engine.engine.tracker import PositionTracker
 
 
 class TestFillPriceFailureIsReported:
@@ -94,14 +94,14 @@ class TestPositionbookOutageIsEscalated:
     async def test_a_single_failure_does_not_alert(self, logged):
         """One failed poll is noise - the next cycle is 5 seconds away."""
         tracker = self._tracker()
-        with patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=None)):
+        with patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=None)):
             await tracker.check_positions()
         assert logged.count(self.BLIND, level="CRITICAL") == 0
 
     @pytest.mark.asyncio
     async def test_a_sustained_outage_alerts_once(self, logged):
         tracker = self._tracker()
-        with patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=None)):
+        with patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=None)):
             for _ in range(tracker._POSITIONBOOK_OUTAGE_POLLS + 3):
                 await tracker.check_positions()
         assert logged.count(self.BLIND, level="CRITICAL") == 1
@@ -111,7 +111,7 @@ class TestPositionbookOutageIsEscalated:
     async def test_recovery_is_logged_and_the_next_outage_logs_again(self, logged):
         tracker = self._tracker()
         fetch = AsyncMock(return_value=None)
-        with patch("signal_engine.tracker.fetch_positionbook", fetch):
+        with patch("signal_engine.engine.tracker.fetch_positionbook", fetch):
             for _ in range(tracker._POSITIONBOOK_OUTAGE_POLLS):
                 await tracker.check_positions()
             assert logged.count(self.BLIND, level="CRITICAL") == 1
@@ -127,7 +127,7 @@ class TestPositionbookOutageIsEscalated:
     async def test_the_counter_resets_on_every_good_poll(self, logged):
         tracker = self._tracker()
         fetch = AsyncMock(return_value=None)
-        with patch("signal_engine.tracker.fetch_positionbook", fetch):
+        with patch("signal_engine.engine.tracker.fetch_positionbook", fetch):
             for _ in range(tracker._POSITIONBOOK_OUTAGE_POLLS - 1):
                 await tracker.check_positions()
             fetch.return_value = []

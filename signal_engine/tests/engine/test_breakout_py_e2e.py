@@ -11,8 +11,8 @@ from unittest.mock import AsyncMock, patch
 import pandas as pd
 import pytest
 
-from signal_engine.main import _handle_entry, _handle_exit, dispatch_signal
-from signal_engine.models import Direction, Signal, ValidationResult, ValidationStatus
+from signal_engine.engine.main import _handle_entry, _handle_exit, dispatch_signal
+from signal_engine.engine.models import Direction, Signal, ValidationResult, ValidationStatus
 from signal_engine.pipeline.exit_driver import ExitDriver, plan_for
 from signal_engine.tests.engine.test_main_characterization import (
     _ok,
@@ -52,8 +52,8 @@ class TestEntry:
     async def test_dispatch_reaches_handle_entry_with_the_python_tag(self):
         valid = ValidationResult(status=ValidationStatus.VALID)
         with (
-            patch("signal_engine.main.validate", return_value=valid),
-            patch("signal_engine.main._handle_entry", new_callable=AsyncMock) as entry,
+            patch("signal_engine.engine.main.validate", return_value=valid),
+            patch("signal_engine.engine.main._handle_entry", new_callable=AsyncMock) as entry,
         ):
             sig = _entry()
             await dispatch_signal(sig)

@@ -8,7 +8,7 @@ call settings.bracket_retry_delay). The loops are the code under test elsewhere
 and here they still run in full: only the wait is removed. Each requested delay is
 recorded and the fake still yields to the event loop once, like a real sleep does.
 
-Only the name `asyncio` inside signal_engine.api_client is replaced, by a proxy that
+Only the name `asyncio` inside signal_engine.engine.api_client is replaced, by a proxy that
 forwards everything except `sleep`. The real asyncio.sleep stays untouched for the
 test's own coordination code and for other modules.
 
@@ -42,5 +42,5 @@ class _AsyncioProxy:
 def instant_backoff(monkeypatch):
     """Make api_client's retry sleeps instant; yield the list of requested delays."""
     recorded: list[float] = []
-    monkeypatch.setattr("signal_engine.api_client.asyncio", _AsyncioProxy(recorded))
+    monkeypatch.setattr("signal_engine.engine.api_client.asyncio", _AsyncioProxy(recorded))
     return recorded

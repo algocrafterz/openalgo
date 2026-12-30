@@ -29,7 +29,7 @@ class TestFetchTradebook:
             captured["payload"] = payload
             return _fake_response(200, {"status": "success", "data": [{"orderid": "1"}]})
 
-        monkeypatch.setattr("signal_engine.api_client._post_tolerant", fake_post_tolerant)
+        monkeypatch.setattr("signal_engine.engine.api_client._post_tolerant", fake_post_tolerant)
 
         trades = await analysis_main._fetch_tradebook()
 
@@ -42,7 +42,7 @@ class TestFetchTradebook:
         async def fake_post_tolerant(path, payload):
             return _fake_response(400, {"status": "error", "message": {"apikey": ["Missing data"]}})
 
-        monkeypatch.setattr("signal_engine.api_client._post_tolerant", fake_post_tolerant)
+        monkeypatch.setattr("signal_engine.engine.api_client._post_tolerant", fake_post_tolerant)
 
         with pytest.raises(RuntimeError, match=r"HTTP 400.*Missing data"):
             await analysis_main._fetch_tradebook()
@@ -56,7 +56,7 @@ class TestFetchTradebook:
             response.text = "internal server error"
             return response
 
-        monkeypatch.setattr("signal_engine.api_client._post_tolerant", fake_post_tolerant)
+        monkeypatch.setattr("signal_engine.engine.api_client._post_tolerant", fake_post_tolerant)
 
         with pytest.raises(RuntimeError, match=r"HTTP 500"):
             await analysis_main._fetch_tradebook()

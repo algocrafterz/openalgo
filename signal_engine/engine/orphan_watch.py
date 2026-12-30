@@ -29,7 +29,7 @@ from datetime import date, datetime
 
 from loguru import logger
 
-from signal_engine.order_reconcile import _COMPLETE, read_filled_quantity
+from signal_engine.engine.order_reconcile import _COMPLETE, read_filled_quantity
 
 # What an entry hold's book evidence says, worst first. The words are what the operator reads.
 COMPLETE = "COMPLETE"

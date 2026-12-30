@@ -2,10 +2,10 @@
 
 Usage:
     # Quick connectivity + pipeline health check (~10s)
-    PYTHONPATH=. uv run python -m signal_engine.main --smoke-test
+    PYTHONPATH=. uv run python -m signal_engine.engine.main --smoke-test
 
     # Full dry run: synthetic signal through entire pipeline without placing orders (~15s)
-    PYTHONPATH=. uv run python -m signal_engine.main --dry-run
+    PYTHONPATH=. uv run python -m signal_engine.engine.main --dry-run
 
 Checks performed:
     SMOKE TEST
@@ -29,7 +29,7 @@ import time
 from dataclasses import dataclass, field
 from unittest.mock import patch
 
-from signal_engine.risk_store import RISK_DB_PATH, RiskStore
+from signal_engine.engine.risk_store import RISK_DB_PATH, RiskStore
 from signal_engine.common.timeutils import ist_today
 
 
@@ -175,7 +175,7 @@ async def check_quote_api() -> str:
 
 def check_signal_pipeline() -> str:
     """Run a synthetic ORB LONG signal through normalize -> parse -> validate."""
-    from signal_engine.models import Direction, ValidationStatus
+    from signal_engine.engine.models import Direction, ValidationStatus
     from signal_engine.intake.normalizer import normalize
     from signal_engine.intake.parser import parse
     from signal_engine.intake.validator import validate
@@ -208,7 +208,7 @@ def check_signal_pipeline() -> str:
 def check_risk_engine_state() -> str:
     """Show current risk engine counters so user can confirm day state is clean."""
     from signal_engine.common.config import settings
-    from signal_engine.runtime import build_risk_engine
+    from signal_engine.engine.runtime import build_risk_engine
 
     store = RiskStore(RISK_DB_PATH)
     engine = build_risk_engine(store)
@@ -251,12 +251,12 @@ async def dry_run_entry_pipeline() -> str:
     Patches send_order to intercept and inspect the final order before it's sent.
     Confirms: capital fetch, sizing, margin skip (NSE equity), order construction.
     """
-    from signal_engine.api_client import fetch_available_capital, fetch_trading_mode
+    from signal_engine.engine.api_client import fetch_available_capital, fetch_trading_mode
     from signal_engine.common.config import settings
-    from signal_engine.models import OrderStatus, TradeResult, ValidationStatus
+    from signal_engine.engine.models import OrderStatus, TradeResult, ValidationStatus
     from signal_engine.intake.normalizer import normalize
     from signal_engine.intake.parser import parse
-    from signal_engine.runtime import build_risk_engine
+    from signal_engine.engine.runtime import build_risk_engine
     from signal_engine.intake.validator import validate
 
     raw = (
@@ -296,7 +296,7 @@ async def dry_run_entry_pipeline() -> str:
         return f"OK (would skip) — qty=0 at capital={capital:,.0f}, entry={signal.entry}, sl={signal.sl}"
 
     # Build order — intercept send_order
-    from signal_engine.executor import build_order
+    from signal_engine.engine.executor import build_order
     _, is_analyze = await fetch_trading_mode()
     order = build_order(signal, quantity)
 
@@ -306,7 +306,7 @@ async def dry_run_entry_pipeline() -> str:
         captured["order"] = o
         return TradeResult(status=OrderStatus.SUCCESS, order_id="DRY-RUN-0001")
 
-    with patch("signal_engine.executor.send_order", side_effect=_mock_send):
+    with patch("signal_engine.engine.executor.send_order", side_effect=_mock_send):
         await _mock_send(order)
 
     o = captured["order"]

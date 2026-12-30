@@ -9,8 +9,8 @@ the two constructions had already drifted by three parameters before this was sh
 from loguru import logger
 
 from signal_engine.common.config import resolve_mode_profile, settings
-from signal_engine.risk import RiskEngine
-from signal_engine.strategies import REGISTRY
+from signal_engine.engine.risk import RiskEngine
+from signal_engine.engine.strategies import REGISTRY
 
 #: Risk limits a mode_profile may override. Deliberately a fixed list rather than "anything
 #: in the profile": a typo in config would otherwise set an attribute nothing reads, and the

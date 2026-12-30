@@ -4,11 +4,11 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine.strategies import ORB
+from signal_engine.engine.strategies import ORB
 from signal_engine.tests.risk_fixtures import _engine
 from signal_engine.tests.engine.test_exit_status_verification import _exit
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.tracker import PositionTracker
 
 
 def test_partial_leg_books_pnl_and_keeps_the_slot():
@@ -60,10 +60,10 @@ async def test_time_exit_books_only_the_closing_leg_when_earlier_legs_exist():
     pos.realized_pnl = 500.0  # an earlier leg, already booked when it filled
     tracker.register(pos)
     with (
-        patch("signal_engine.api_client.cancel_all_orders", new_callable=AsyncMock),
+        patch("signal_engine.engine.api_client.cancel_all_orders", new_callable=AsyncMock),
         patch.object(PositionTracker, "_close_strategy", new_callable=AsyncMock),
-        patch("signal_engine.tracker.fetch_net_position", new_callable=AsyncMock, return_value=0),
-        patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=-300.0),
+        patch("signal_engine.engine.tracker.fetch_net_position", new_callable=AsyncMock, return_value=0),
+        patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=-300.0),
         patch("asyncio.sleep", new_callable=AsyncMock)
     ):
         await tracker.time_exit_all()

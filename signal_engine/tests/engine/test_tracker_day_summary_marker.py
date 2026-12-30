@@ -13,9 +13,9 @@ from datetime import datetime
 
 import pytest
 
-from signal_engine import tracker as tracker_module
+from signal_engine.engine import tracker as tracker_module
 from signal_engine.tests.tracker_fixtures import _make_engine
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.tracker import PositionTracker
 
 
 @pytest.fixture(autouse=True)
@@ -26,7 +26,7 @@ def isolated_marker(tmp_path, monkeypatch):
 @pytest.fixture
 def canary(monkeypatch):
     """Count the reconciliation canary runs; the summary path must keep calling it."""
-    from signal_engine import reconcile
+    from signal_engine.engine import reconcile
 
     calls: list[int] = []
 

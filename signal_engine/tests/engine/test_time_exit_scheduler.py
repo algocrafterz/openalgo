@@ -10,10 +10,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import tracker as tracker_mod
+from signal_engine.engine import tracker as tracker_mod
 from signal_engine.tests.log_capture import capturing
 from signal_engine.common.timeutils import IST
-from signal_engine.tracker import TimeExitScheduler
+from signal_engine.engine.tracker import TimeExitScheduler
 
 
 def _clock(hour: int, minute: int):
@@ -66,7 +66,7 @@ async def test_a_failing_time_exit_is_logged_and_the_loop_survives():
 
 def _failing_tracker(partial: dict):
     from signal_engine.tests.tracker_fixtures import _make_engine
-    from signal_engine.tracker import PositionTracker
+    from signal_engine.engine.tracker import PositionTracker
 
     tracker = PositionTracker(_make_engine())
 
@@ -81,8 +81,8 @@ def _failing_tracker(partial: dict):
 @pytest.mark.asyncio
 async def test_failed_pass_logs_fail_summary_clears_counters_and_sends_no_order():
     tracker = _failing_tracker({"eligible": 2, "closed": 1, "times": ["14:45"], "strategies": {"ORB"}})
-    with patch("signal_engine.main._send_exit_with_retries", AsyncMock()) as send, \
-         patch("signal_engine.tracker.cancel_order", AsyncMock()) as cancel, _clock(14, 45), capturing() as logs:
+    with patch("signal_engine.engine.main._send_exit_with_retries", AsyncMock()) as send, \
+         patch("signal_engine.engine.tracker.cancel_order", AsyncMock()) as cancel, _clock(14, 45), capturing() as logs:
         scheduler = TimeExitScheduler(tracker, 14, 45)
         await _run_one_cycle(scheduler)
     assert logs.has("TIME EXIT ERROR", "ERROR")

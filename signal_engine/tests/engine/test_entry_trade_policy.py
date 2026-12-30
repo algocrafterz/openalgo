@@ -11,9 +11,9 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from signal_engine import db, main
+from signal_engine.engine import db, main
 from signal_engine.common.config import RunnerStrategy
-from signal_engine.models import Action, Direction, Order, OrderStatus, Signal, TradeResult
+from signal_engine.engine.models import Action, Direction, Order, OrderStatus, Signal, TradeResult
 from signal_engine.common.timeutils import IST
 
 PY = "BREAKOUT-PY"

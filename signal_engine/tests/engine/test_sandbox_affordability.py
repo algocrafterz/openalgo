@@ -24,7 +24,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine import api_client, main
+from signal_engine.engine import api_client, main
 from signal_engine.tests.conftest import make_signal as _make_signal
 
 

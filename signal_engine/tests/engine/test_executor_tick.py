@@ -6,7 +6,7 @@ executor cannot see, so it rounds to the coarsest tick that could apply (every t
 multiple of the finer ones, so that price is valid under any of them).
 """
 
-from signal_engine.executor import _trigger_matches, round_to_tick
+from signal_engine.engine.executor import _trigger_matches, round_to_tick
 
 
 class TestRoundToTick:

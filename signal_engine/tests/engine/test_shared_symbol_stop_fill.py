@@ -4,9 +4,9 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine.strategies import ORB, RSI_TP_MR
+from signal_engine.engine.strategies import ORB, RSI_TP_MR
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
-from signal_engine.tracker import BookEntry, PositionTracker
+from signal_engine.engine.tracker import BookEntry, PositionTracker
 
 
 class _Cfg:
@@ -31,9 +31,9 @@ async def _check(tracker, pos, stop_fill):
     book = {"RELIANCE": BookEntry(50, 2490.0)}  # the shared row still holds the other leg
     key = tracker._key(pos.symbol, pos.strategy)
     with (
-        patch("signal_engine.tracker.fetch_order_fill_price", AsyncMock(return_value=stop_fill)),
-        patch("signal_engine.tracker.fetch_realised_pnl", AsyncMock(return_value=0.0)),
-        patch("signal_engine.tracker.cancel_order", AsyncMock(return_value=True)),
+        patch("signal_engine.engine.tracker.fetch_order_fill_price", AsyncMock(return_value=stop_fill)),
+        patch("signal_engine.engine.tracker.fetch_realised_pnl", AsyncMock(return_value=0.0)),
+        patch("signal_engine.engine.tracker.cancel_order", AsyncMock(return_value=True)),
     ):
         return await tracker._check_one_position(key, pos, book, _Cfg())
 
@@ -64,7 +64,7 @@ async def test_a_symbol_held_by_one_leg_is_not_checked():
     a = _make_position(symbol="RELIANCE", strategy=ORB, sl_order_id="SLA")
     tracker.register(a)
     fill = AsyncMock(return_value=2485.0)
-    with patch("signal_engine.tracker.fetch_order_fill_price", fill):
+    with patch("signal_engine.engine.tracker.fetch_order_fill_price", fill):
         out = await tracker._check_one_position(
             tracker._key("RELIANCE", ORB), a, {"RELIANCE": BookEntry(50, 2490.0)}, _Cfg()
         )

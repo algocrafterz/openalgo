@@ -12,9 +12,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine.models import Direction, OrderStatus, TradeResult
+from signal_engine.engine.models import Direction, OrderStatus, TradeResult
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
-from signal_engine.tracker import BookEntry, PositionTracker
+from signal_engine.engine.tracker import BookEntry, PositionTracker
 
 _IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -61,7 +61,7 @@ async def _run(*, market_exit, cancel_ok, stop_status="", book=None, sends=None,
     """sends: results of main.send_order in turn (default one SUCCESS). exit_book: what the
     exit reconcile reads from the order book (None = unreadable). own_qty: this strategy's broker
     position after the exit, which an adopted exit must show (default 0: the full exit filled)."""
-    from signal_engine import main as main_module
+    from signal_engine.engine import main as main_module
 
     tracker = PositionTracker(_make_engine())
     pos = _make_position(
@@ -77,19 +77,19 @@ async def _run(*, market_exit, cancel_ok, stop_status="", book=None, sends=None,
     ok = TradeResult(status=OrderStatus.SUCCESS, order_id="NEW", message="")
     with ExitStack() as stack:
         enter = stack.enter_context
-        enter(patch("signal_engine.tracker.cancel_order", new_callable=AsyncMock, return_value=cancel_ok))
-        enter(patch("signal_engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value=stop_status))
-        enter(patch("signal_engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=book))
-        enter(patch("signal_engine.executor.asyncio.sleep", new_callable=AsyncMock))
-        send = enter(patch("signal_engine.main.send_order", AsyncMock(side_effect=list(sends or [ok]))))
-        enter(patch("signal_engine.main.fetch_orderbook", AsyncMock(return_value=exit_book)))
-        enter(patch("signal_engine.main.settings", _MAIN_SETTINGS))
-        enter(patch("signal_engine.main.fetch_order_ids_today", MagicMock(return_value=set())))
+        enter(patch("signal_engine.engine.tracker.cancel_order", new_callable=AsyncMock, return_value=cancel_ok))
+        enter(patch("signal_engine.engine.tracker.fetch_order_status", new_callable=AsyncMock, return_value=stop_status))
+        enter(patch("signal_engine.engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=book))
+        enter(patch("signal_engine.engine.executor.asyncio.sleep", new_callable=AsyncMock))
+        send = enter(patch("signal_engine.engine.main.send_order", AsyncMock(side_effect=list(sends or [ok]))))
+        enter(patch("signal_engine.engine.main.fetch_orderbook", AsyncMock(return_value=exit_book)))
+        enter(patch("signal_engine.engine.main.settings", _MAIN_SETTINGS))
+        enter(patch("signal_engine.engine.main.fetch_order_ids_today", MagicMock(return_value=set())))
         enter(patch.object(main_module.tracker, "fetch_own_position", AsyncMock(return_value=own_qty)))
-        enter(patch("signal_engine.main._LATE_FILL_WATCH_SECONDS", 0.0))
-        enter(patch("signal_engine.order_reconcile.asyncio.sleep", AsyncMock()))
-        place = enter(patch("signal_engine.tracker.place_sl_order", new_callable=AsyncMock, return_value=ok))
-        enter(patch("signal_engine.tracker.fetch_order_fill_price", new_callable=AsyncMock, return_value=None))
+        enter(patch("signal_engine.engine.main._LATE_FILL_WATCH_SECONDS", 0.0))
+        enter(patch("signal_engine.engine.order_reconcile.asyncio.sleep", AsyncMock()))
+        place = enter(patch("signal_engine.engine.tracker.place_sl_order", new_callable=AsyncMock, return_value=ok))
+        enter(patch("signal_engine.engine.tracker.fetch_order_fill_price", new_callable=AsyncMock, return_value=None))
         _settings(enter(patch("signal_engine.common.config.settings")), market_exit)
         await tracker._check_no_progress({"RELIANCE": BookEntry(1, 544.70)})
     return pos, send, place, tracker
@@ -150,7 +150,7 @@ class TestMarketExitTimeout:
 
     @pytest.mark.asyncio
     async def test_a_timed_out_exit_that_filled_is_adopted_not_resent(self):
-        from signal_engine import order_reconcile
+        from signal_engine.engine import order_reconcile
 
         stamp = datetime.now(_IST).strftime("%Y-%m-%d %H:%M:%S")
         pos, send, place, _ = await _run(
@@ -164,7 +164,7 @@ class TestMarketExitTimeout:
 
     @pytest.mark.asyncio
     async def test_an_unresolved_timeout_holds_and_places_no_stop(self):
-        from signal_engine import order_reconcile
+        from signal_engine.engine import order_reconcile
 
         try:
             pos, send, place, tracker = await _run(

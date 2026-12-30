@@ -6,7 +6,7 @@ siblings. A change of row order between two polls must not swap the rows' price 
 
 from unittest.mock import MagicMock
 
-from signal_engine.tracker import _STALE_PRICE_SECONDS, PositionTracker, _index_positionbook
+from signal_engine.engine.tracker import _STALE_PRICE_SECONDS, PositionTracker, _index_positionbook
 
 
 def _book(*rows):

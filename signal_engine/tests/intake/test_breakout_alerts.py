@@ -3,7 +3,7 @@
 Source: signal_engine/strategy_library/intraday/orb/breakout.pine
 """
 
-from signal_engine.models import Direction
+from signal_engine.engine.models import Direction
 from signal_engine.intake.normalizer import normalize
 from signal_engine.intake.parser import parse
 

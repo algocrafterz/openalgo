@@ -14,9 +14,9 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine import executor
+from signal_engine.engine import executor
 from signal_engine.common.config import settings as _real_settings
-from signal_engine.models import Direction, OrderStatus, TradeResult
+from signal_engine.engine.models import Direction, OrderStatus, TradeResult
 
 TIMEOUT = TradeResult(order_id="", status=OrderStatus.TIMEOUT, message="Request timed out")
 
@@ -101,8 +101,8 @@ class TestDuplicateStopAfterAmbiguousTimeout:
         with (
             patch.object(executor, "settings", _cfg()),
             patch.object(executor, "send_order", send),
-            patch("signal_engine.api_client.fetch_orderbook", book),
-            patch("signal_engine.api_client.cancel_order", cancel),
+            patch("signal_engine.engine.api_client.fetch_orderbook", book),
+            patch("signal_engine.engine.api_client.cancel_order", cancel),
         ):
             result = await _place()
         assert result.status == OrderStatus.SUCCESS
@@ -122,8 +122,8 @@ class TestDuplicateStopAfterAmbiguousTimeout:
         with (
             patch.object(executor, "settings", _cfg()),
             patch.object(executor, "send_order", send),
-            patch("signal_engine.api_client.fetch_orderbook", book),
-            patch("signal_engine.api_client.cancel_order", cancel),
+            patch("signal_engine.engine.api_client.fetch_orderbook", book),
+            patch("signal_engine.engine.api_client.cancel_order", cancel),
         ):
             await _place()
         assert [c.args[0] for c in cancel.await_args_list] == ["A"]
@@ -135,7 +135,7 @@ class TestDuplicateStopAfterAmbiguousTimeout:
         with (
             patch.object(executor, "settings", _cfg()),
             patch.object(executor, "send_order", send),
-            patch("signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=None)),
+            patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(return_value=None)),
         ):
             result = await _place()
         assert result.status == OrderStatus.TIMEOUT
@@ -150,7 +150,7 @@ class TestDuplicateStopAfterAmbiguousTimeout:
         with (
             patch.object(executor, "settings", _cfg()),
             patch.object(executor, "send_order", send),
-            patch("signal_engine.api_client.fetch_orderbook",
+            patch("signal_engine.engine.api_client.fetch_orderbook",
                   AsyncMock(return_value=[_stop("A")])),
         ):
             result = await _place()
@@ -165,7 +165,7 @@ class TestDuplicateStopAfterAmbiguousTimeout:
         with (
             patch.object(executor, "settings", _cfg()),
             patch.object(executor, "send_order", send),
-            patch("signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=None)),
+            patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(return_value=None)),
         ):
             result = await _place()
         assert result.status == OrderStatus.TIMEOUT
@@ -179,7 +179,7 @@ class TestDuplicateStopAfterAmbiguousTimeout:
         with (
             patch.object(executor, "settings", _cfg()),
             patch.object(executor, "send_order", send),
-            patch("signal_engine.api_client.fetch_orderbook",
+            patch("signal_engine.engine.api_client.fetch_orderbook",
                   AsyncMock(side_effect=[[], [_stop("NEW")]])),
         ):
             result = await _place()
@@ -194,7 +194,7 @@ class TestDuplicateStopAfterAmbiguousTimeout:
         with (
             patch.object(executor, "settings", _cfg()),
             patch.object(executor, "send_order", send),
-            patch("signal_engine.api_client.fetch_orderbook", book),
+            patch("signal_engine.engine.api_client.fetch_orderbook", book),
         ):
             result = await _place()
         assert result.order_id == "SL1"
@@ -210,8 +210,8 @@ class TestDuplicateStopAfterAmbiguousTimeout:
         with (
             patch.object(executor, "settings", _cfg()),
             patch.object(executor, "send_order", send),
-            patch("signal_engine.api_client.fetch_orderbook", book),
-            patch("signal_engine.api_client.cancel_order", cancel),
+            patch("signal_engine.engine.api_client.fetch_orderbook", book),
+            patch("signal_engine.engine.api_client.cancel_order", cancel),
             patch.object(executor.asyncio, "sleep", AsyncMock()),
             patch.object(executor.logger, "error") as err,
         ):
@@ -320,8 +320,8 @@ class TestReviewFixes:
         with (
             patch.object(executor, "settings", _cfg()),
             patch.object(executor, "send_order", send),
-            patch("signal_engine.api_client.fetch_orderbook", book),
-            patch("signal_engine.api_client.cancel_order", cancel),
+            patch("signal_engine.engine.api_client.fetch_orderbook", book),
+            patch("signal_engine.engine.api_client.cancel_order", cancel),
         ):
             result = await _place()
         assert result.order_id == "MINE"
@@ -336,7 +336,7 @@ class TestReviewFixes:
         with (
             patch.object(executor, "settings", _cfg()),
             patch.object(executor, "send_order", send),
-            patch("signal_engine.api_client.fetch_orderbook", book),
+            patch("signal_engine.engine.api_client.fetch_orderbook", book),
         ):
             result = await _place()
         assert result.order_id == "MINE"
@@ -409,8 +409,8 @@ class TestInflightRefusalWording:
                 patch.object(executor, "settings", _cfg()),
                 patch.object(executor, "send_order", send),
                 patch.object(executor.asyncio, "sleep", sleep),
-                patch("signal_engine.api_client.fetch_orderbook", book),
-                patch("signal_engine.api_client.cancel_order", AsyncMock(return_value=True)),
+                patch("signal_engine.engine.api_client.fetch_orderbook", book),
+                patch("signal_engine.engine.api_client.cancel_order", AsyncMock(return_value=True)),
             ):
                 result = await _place(symbol="PFC", quantity=503, sl_price=250.0)
                 # (1) timeout + first refusal = two sends; no blind five-send retry loop.
@@ -492,7 +492,7 @@ class TestInflightDeferral:
         executor._UNCONFIRMED_SL.add(self.KEY)
         executor._PENDING_DUPLICATE_STOPS.add(self.KEY, "")
         executor._INFLIGHT_SEEN[self.KEY] = real_time.monotonic() - 100
-        with patch("signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=[])):
+        with patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(return_value=[])):
             for _ in range(5):  # more passes than _ESCALATE_AFTER_FAILURES
                 await executor.resolve_pending_duplicate_stops(force=True)
         assert self.KEY in executor._UNCONFIRMED_SL
@@ -586,8 +586,8 @@ class TestInflightDeferral:
             patch.object(executor, "settings", _cfg()),
             patch.object(executor, "send_order", send),
             patch.object(executor.asyncio, "sleep", AsyncMock()),
-            patch("signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=[])),
-            patch("signal_engine.api_client.cancel_order", AsyncMock(return_value=True)),
+            patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(return_value=[])),
+            patch("signal_engine.engine.api_client.cancel_order", AsyncMock(return_value=True)),
         ):
             res = await _place()
         assert send.await_count == 1  # grace (25 s) over: not held for 300 s
@@ -633,8 +633,8 @@ class TestTwoKeysDoNotInterfere:
                 patch.object(executor, "settings", _cfg()),
                 patch.object(executor, "send_order", send),
                 patch.object(executor.asyncio, "sleep", AsyncMock()),
-                patch("signal_engine.api_client.fetch_orderbook", book),
-                patch("signal_engine.api_client.cancel_order", AsyncMock(return_value=True)),
+                patch("signal_engine.engine.api_client.fetch_orderbook", book),
+                patch("signal_engine.engine.api_client.cancel_order", AsyncMock(return_value=True)),
             ):
                 await _place(symbol="PFC", quantity=503, sl_price=250.0)
                 await _place(symbol="BSE", quantity=100, sl_price=250.0)

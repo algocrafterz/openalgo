@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine.tracker import BookEntry, PositionTracker
+from signal_engine.engine.tracker import BookEntry, PositionTracker
 
 _IST = timezone(timedelta(hours=5, minutes=30))
 _AGED = datetime.now(_IST) - timedelta(minutes=5)  # past Guard 1 (30s min age)
@@ -19,7 +19,7 @@ class TestNoProgressProfitLock:
     @pytest.mark.asyncio
     async def test_profit_lock_raises_sl_above_entry(self):
         """With profit_lock_ratio=0.4 and ltp > entry, new SL should be above entry."""
-        from signal_engine.models import Direction
+        from signal_engine.engine.models import Direction
 
         engine = _make_engine()
         tracker = PositionTracker(engine)
@@ -36,10 +36,10 @@ class TestNoProgressProfitLock:
         book_data = {"RELIANCE": BookEntry(1, 544.70)}
 
         with (
-            patch("signal_engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True),
-            patch("signal_engine.tracker.place_sl_order") as mock_place,
+            patch("signal_engine.engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True),
+            patch("signal_engine.engine.tracker.place_sl_order") as mock_place,
         ):
-            from signal_engine.models import OrderStatus, TradeResult
+            from signal_engine.engine.models import OrderStatus, TradeResult
             mock_place.return_value = TradeResult(
                 status=OrderStatus.SUCCESS, order_id="NEW_SL", message=""
             )
@@ -68,7 +68,7 @@ class TestNoProgressProfitLock:
     @pytest.mark.asyncio
     async def test_strict_breakeven_when_lock_ratio_zero(self):
         """With profit_lock_ratio=0.0, SL should move to exact entry price."""
-        from signal_engine.models import Direction
+        from signal_engine.engine.models import Direction
 
         engine = _make_engine()
         tracker = PositionTracker(engine)
@@ -85,10 +85,10 @@ class TestNoProgressProfitLock:
         book_data = {"RELIANCE": BookEntry(1, 544.70)}
 
         with (
-            patch("signal_engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True),
-            patch("signal_engine.tracker.place_sl_order") as mock_place,
+            patch("signal_engine.engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True),
+            patch("signal_engine.engine.tracker.place_sl_order") as mock_place,
         ):
-            from signal_engine.models import OrderStatus, TradeResult
+            from signal_engine.engine.models import OrderStatus, TradeResult
             mock_place.return_value = TradeResult(
                 status=OrderStatus.SUCCESS, order_id="NEW_SL", message=""
             )
@@ -121,7 +121,7 @@ class TestNoProgressProfitLock:
         Rate = 0.312/150 = 0.00208/min. Minutes needed = 0.688/0.00208 = 331min.
         With time exit 60min away: 331 > 60 → market exit fires.
         """
-        from signal_engine.models import Direction, OrderStatus, TradeResult
+        from signal_engine.engine.models import Direction, OrderStatus, TradeResult
 
         engine = _make_engine()
         tracker = PositionTracker(engine)
@@ -141,10 +141,10 @@ class TestNoProgressProfitLock:
         exit_time = now + timedelta(minutes=60)  # 331min needed > 60min remaining → market exit
 
         with (
-            patch("signal_engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True),
-            patch("signal_engine.main.send_order", new_callable=AsyncMock,
+            patch("signal_engine.engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True),
+            patch("signal_engine.engine.main.send_order", new_callable=AsyncMock,
                   return_value=TradeResult(status=OrderStatus.SUCCESS, order_id="MKT_EXIT", message="")) as mock_send,
-            patch("signal_engine.tracker.place_sl_order") as mock_sl,
+            patch("signal_engine.engine.tracker.place_sl_order") as mock_sl,
         ):
             with patch("signal_engine.common.config.settings") as mock_settings:
                 mock_settings.no_progress_enabled = True
@@ -199,7 +199,7 @@ class TestChopTightener:
     @pytest.mark.asyncio
     async def test_counter_increments_when_gate_fires(self):
         """Each gate firing must bump _day_no_progress_exits."""
-        from signal_engine.models import Direction, OrderStatus, TradeResult
+        from signal_engine.engine.models import Direction, OrderStatus, TradeResult
 
         engine = _make_engine()
         tracker = PositionTracker(engine)
@@ -216,8 +216,8 @@ class TestChopTightener:
         book_data = {"RELIANCE": BookEntry(1, 398.0)}  # progress = (398-400)/(410-400) = -20%
 
         with (
-            patch("signal_engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True),
-            patch("signal_engine.tracker.place_sl_order",
+            patch("signal_engine.engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True),
+            patch("signal_engine.engine.tracker.place_sl_order",
                   return_value=TradeResult(status=OrderStatus.SUCCESS, order_id="BE", message="")),
         ):
             with patch("signal_engine.common.config.settings") as mock_settings:
@@ -229,7 +229,7 @@ class TestChopTightener:
     @pytest.mark.asyncio
     async def test_early_gate_uses_normal_threshold_below_trigger(self):
         """With counter < trigger, early gate must NOT fire on a 32min-old stalled trade."""
-        from signal_engine.models import Direction
+        from signal_engine.engine.models import Direction
 
         engine = _make_engine()
         tracker = PositionTracker(engine)
@@ -247,9 +247,9 @@ class TestChopTightener:
         book_data = {"RELIANCE": BookEntry(1, 398.0)}
 
         with (
-            patch("signal_engine.tracker.cancel_order", new_callable=AsyncMock) as mock_cancel,
-            patch("signal_engine.tracker.place_sl_order") as mock_sl,
-            patch("signal_engine.main.send_order", new_callable=AsyncMock) as mock_send,
+            patch("signal_engine.engine.tracker.cancel_order", new_callable=AsyncMock) as mock_cancel,
+            patch("signal_engine.engine.tracker.place_sl_order") as mock_sl,
+            patch("signal_engine.engine.main.send_order", new_callable=AsyncMock) as mock_send,
         ):
             with patch("signal_engine.common.config.settings") as mock_settings:
                 self._apply_settings(mock_settings, enabled=True)
@@ -263,7 +263,7 @@ class TestChopTightener:
     @pytest.mark.asyncio
     async def test_early_gate_tightens_at_trigger(self):
         """With counter >= trigger, early gate fires on a 32min-old stalled trade (tightened to 30min)."""
-        from signal_engine.models import Direction, OrderStatus, TradeResult
+        from signal_engine.engine.models import Direction, OrderStatus, TradeResult
 
         engine = _make_engine()
         tracker = PositionTracker(engine)
@@ -280,8 +280,8 @@ class TestChopTightener:
         book_data = {"RELIANCE": BookEntry(1, 398.0)}
 
         with (
-            patch("signal_engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True),
-            patch("signal_engine.tracker.place_sl_order",
+            patch("signal_engine.engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True),
+            patch("signal_engine.engine.tracker.place_sl_order",
                   return_value=TradeResult(status=OrderStatus.SUCCESS, order_id="BE", message="")) as mock_sl,
         ):
             with patch("signal_engine.common.config.settings") as mock_settings:
@@ -294,7 +294,7 @@ class TestChopTightener:
     @pytest.mark.asyncio
     async def test_disabled_keeps_normal_gate_even_at_trigger(self):
         """With tightener disabled, early gate stays at 45min regardless of counter."""
-        from signal_engine.models import Direction
+        from signal_engine.engine.models import Direction
 
         engine = _make_engine()
         tracker = PositionTracker(engine)
@@ -311,8 +311,8 @@ class TestChopTightener:
         book_data = {"RELIANCE": BookEntry(1, 398.0)}
 
         with (
-            patch("signal_engine.tracker.cancel_order", new_callable=AsyncMock) as mock_cancel,
-            patch("signal_engine.tracker.place_sl_order") as mock_sl,
+            patch("signal_engine.engine.tracker.cancel_order", new_callable=AsyncMock) as mock_cancel,
+            patch("signal_engine.engine.tracker.place_sl_order") as mock_sl,
         ):
             with patch("signal_engine.common.config.settings") as mock_settings:
                 self._apply_settings(mock_settings, enabled=False)
@@ -324,7 +324,7 @@ class TestChopTightener:
     @pytest.mark.asyncio
     async def test_main_gate_unchanged_by_tightener(self):
         """Main gate (90min/20%) must NOT be tightened — protects slow winners."""
-        from signal_engine.models import Direction
+        from signal_engine.engine.models import Direction
 
         engine = _make_engine()
         tracker = PositionTracker(engine)
@@ -344,9 +344,9 @@ class TestChopTightener:
         book_data = {"RELIANCE": BookEntry(1, 401.8)}  # progress = 1.8/10 = 18%
 
         with (
-            patch("signal_engine.tracker.cancel_order", new_callable=AsyncMock) as mock_cancel,
-            patch("signal_engine.tracker.place_sl_order") as mock_sl,
-            patch("signal_engine.main.send_order", new_callable=AsyncMock) as mock_send,
+            patch("signal_engine.engine.tracker.cancel_order", new_callable=AsyncMock) as mock_cancel,
+            patch("signal_engine.engine.tracker.place_sl_order") as mock_sl,
+            patch("signal_engine.engine.main.send_order", new_callable=AsyncMock) as mock_send,
         ):
             with patch("signal_engine.common.config.settings") as mock_settings:
                 self._apply_settings(mock_settings, enabled=True)
@@ -412,7 +412,7 @@ class TestLossCutGate:
     @pytest.mark.asyncio
     async def test_fires_when_progress_below_threshold_after_min_age(self):
         """Gate fires when deeply negative progress AND age >= min_age."""
-        from signal_engine.models import Direction, OrderStatus, TradeResult
+        from signal_engine.engine.models import Direction, OrderStatus, TradeResult
 
         engine = _make_engine()
         tracker = PositionTracker(engine)
@@ -430,10 +430,10 @@ class TestLossCutGate:
         book_data = {"RELIANCE": BookEntry(1, 391.0)}  # progress = (391-400)/(410-400) = -90%
 
         with (
-            patch("signal_engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True),
-            patch("signal_engine.main.send_order", new_callable=AsyncMock) as mock_exit,
+            patch("signal_engine.engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True),
+            patch("signal_engine.engine.main.send_order", new_callable=AsyncMock) as mock_exit,
         ):
-            from signal_engine.models import OrderStatus, TradeResult
+            from signal_engine.engine.models import OrderStatus, TradeResult
             mock_exit.return_value = TradeResult(status=OrderStatus.SUCCESS, order_id="EXIT", message="")
             with patch("signal_engine.common.config.settings") as mock_settings:
                 self._apply_settings(mock_settings, enabled=True, min_age=20, threshold=-0.80)
@@ -444,7 +444,7 @@ class TestLossCutGate:
     @pytest.mark.asyncio
     async def test_does_not_fire_before_min_age(self):
         """Gate must not fire even with terrible progress if age < min_age."""
-        from signal_engine.models import Direction
+        from signal_engine.engine.models import Direction
 
         engine = _make_engine()
         tracker = PositionTracker(engine)
@@ -461,7 +461,7 @@ class TestLossCutGate:
         book_data = {"RELIANCE": BookEntry(1, 388.0)}  # progress = -120%, well below threshold
 
         with (
-            patch("signal_engine.main.send_order", new_callable=AsyncMock) as mock_exit,
+            patch("signal_engine.engine.main.send_order", new_callable=AsyncMock) as mock_exit,
         ):
             with patch("signal_engine.common.config.settings") as mock_settings:
                 self._apply_settings(mock_settings, enabled=True, min_age=20, threshold=-0.80)
@@ -472,7 +472,7 @@ class TestLossCutGate:
     @pytest.mark.asyncio
     async def test_does_not_fire_when_progress_above_threshold(self):
         """Gate must not fire when progress is negative but above the threshold."""
-        from signal_engine.models import Direction
+        from signal_engine.engine.models import Direction
 
         engine = _make_engine()
         tracker = PositionTracker(engine)
@@ -489,7 +489,7 @@ class TestLossCutGate:
         book_data = {"RELIANCE": BookEntry(1, 396.0)}
 
         with (
-            patch("signal_engine.main.send_order", new_callable=AsyncMock) as mock_exit,
+            patch("signal_engine.engine.main.send_order", new_callable=AsyncMock) as mock_exit,
         ):
             with patch("signal_engine.common.config.settings") as mock_settings:
                 self._apply_settings(mock_settings, enabled=True, min_age=20, threshold=-0.80)
@@ -500,7 +500,7 @@ class TestLossCutGate:
     @pytest.mark.asyncio
     async def test_disabled_does_not_affect_main_gate(self):
         """When loss_cut disabled, main gate still fires normally at 90min."""
-        from signal_engine.models import Direction, OrderStatus, TradeResult
+        from signal_engine.engine.models import Direction, OrderStatus, TradeResult
 
         engine = _make_engine()
         tracker = PositionTracker(engine)
@@ -516,10 +516,10 @@ class TestLossCutGate:
         book_data = {"RELIANCE": BookEntry(1, 399.0)}  # progress = -10%, below main gate's 20%
 
         with (
-            patch("signal_engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True),
-            patch("signal_engine.main.send_order", new_callable=AsyncMock) as mock_exit,
+            patch("signal_engine.engine.tracker.cancel_order", new_callable=AsyncMock, return_value=True),
+            patch("signal_engine.engine.main.send_order", new_callable=AsyncMock) as mock_exit,
         ):
-            from signal_engine.models import OrderStatus, TradeResult
+            from signal_engine.engine.models import OrderStatus, TradeResult
             mock_exit.return_value = TradeResult(status=OrderStatus.SUCCESS, order_id="EXIT", message="")
             with patch("signal_engine.common.config.settings") as mock_settings:
                 self._apply_settings(mock_settings, enabled=False)  # loss-cut OFF

@@ -44,7 +44,7 @@ from typing import Optional
 # midnight IST (18:30 UTC), not UTC midnight (05:30 IST next morning).
 from loguru import logger
 
-from signal_engine.models import Signal
+from signal_engine.engine.models import Signal
 from signal_engine.common.timeutils import IST
 
 

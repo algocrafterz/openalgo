@@ -11,7 +11,7 @@ import sqlite3
 from datetime import date, timedelta
 
 # Canonical path — all signal_engine data files live under signal_engine/data/
-RISK_DB_PATH = os.path.join(os.path.dirname(__file__), "data", "risk.db")
+RISK_DB_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "risk.db")
 
 # Sentinel strategy key used only for rows written before the per-strategy split
 # (2026-09-10). Those counters were a single shared total across every strategy —

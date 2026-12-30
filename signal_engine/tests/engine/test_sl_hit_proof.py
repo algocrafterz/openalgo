@@ -9,8 +9,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine import main as main_module
-from signal_engine.main import _handle_exit
+from signal_engine.engine import main as main_module
+from signal_engine.engine.main import _handle_exit
 from signal_engine.tests.engine.test_main_characterization import (
     _exit_signal,
     _position,
@@ -52,7 +52,7 @@ async def _run(stop_status, own, *, sl_order_id="SL1", book=None):
         fetch_order_fill_price=AsyncMock(return_value=2485.0),
     )
     with h.stack, patch(
-        "signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=book
+        "signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=book
     ):
         await _handle_exit(_exit_signal(tp_level="SL"))
     return h, tracker, pos
@@ -195,7 +195,7 @@ async def test_a_stop_that_filled_during_the_exit_cancel_still_books_without_a_s
         pos_.stop_filled_in_cancel = True
         return True
 
-    h.stack.enter_context(patch("signal_engine.main._cancel_sl_before_exit", cancel_marks_filled))
+    h.stack.enter_context(patch("signal_engine.engine.main._cancel_sl_before_exit", cancel_marks_filled))
     with h.stack:
         await _handle_exit(_exit_signal(tp_level="TP1"))
     assert calls == [1]  # read once by the exit path, not again by the reconcile

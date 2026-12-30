@@ -10,8 +10,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import executor
-from signal_engine.strategies import ORB
+from signal_engine.engine import executor
+from signal_engine.engine.strategies import ORB
 from signal_engine.tests.log_capture import capturing
 from signal_engine.tests.engine.test_bug084_fix2 import _setup
 
@@ -40,9 +40,9 @@ async def _guard2(tr, a, orderbook, stop_status, price=None):
     stop = _Stop(stop_status)
     fill = AsyncMock(return_value=price)
     with (
-        patch("signal_engine.tracker.fetch_order_status", stop),
-        patch("signal_engine.tracker.fetch_order_fill_price", fill),
-        patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=orderbook)),
+        patch("signal_engine.engine.tracker.fetch_order_status", stop),
+        patch("signal_engine.engine.tracker.fetch_order_fill_price", fill),
+        patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=orderbook)),
         patch.object(tr, "_release_orphan", AsyncMock()) as orphan,
         patch.object(tr._risk_engine, "record_close") as risk_close,
         patch.object(tr, "_record_closed_trade", AsyncMock()) as rec,
@@ -54,16 +54,16 @@ async def _guard2(tr, a, orderbook, stop_status, price=None):
 
 
 async def _abort(tr, a, orderbook, stop_status, price=None):
-    from signal_engine import main
+    from signal_engine.engine import main
 
     stop = _Stop(stop_status)
     fill = AsyncMock(return_value=price)
     a.exit_pending = True
     with (
         patch.object(main, "fetch_order_status", AsyncMock(return_value="cancelled")),
-        patch("signal_engine.tracker.fetch_order_status", stop),
-        patch("signal_engine.tracker.fetch_order_fill_price", fill),
-        patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=orderbook)),
+        patch("signal_engine.engine.tracker.fetch_order_status", stop),
+        patch("signal_engine.engine.tracker.fetch_order_fill_price", fill),
+        patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=orderbook)),
         patch.object(main, "tracker", tr),
         patch.object(main, "risk_engine", MagicMock()) as risk,
         patch.object(main, "cancel_order", AsyncMock()) as cancel,
@@ -208,8 +208,8 @@ async def test_shared_helper_unreadable_stop_retains_for_every_caller():
     a, tr, _book = _setup()
     key = tr._key("RELIANCE", ORB)
     with (
-        patch("signal_engine.tracker.fetch_order_status", _Stop("")),
-        patch("signal_engine.tracker.fetch_order_fill_price", AsyncMock(return_value=None)),
+        patch("signal_engine.engine.tracker.fetch_order_status", _Stop("")),
+        patch("signal_engine.engine.tracker.fetch_order_fill_price", AsyncMock(return_value=None)),
         capturing() as logs,
     ):
         assert await tr._refuse_contradicted_zero(key, a, order_status="cancelled") is True

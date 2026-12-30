@@ -2,9 +2,9 @@
 
 from datetime import datetime, timedelta, timezone
 
-from signal_engine.risk import RiskEngine
-from signal_engine.strategies import ORB
-from signal_engine.tracker import TrackedPosition
+from signal_engine.engine.risk import RiskEngine
+from signal_engine.engine.strategies import ORB
+from signal_engine.engine.tracker import TrackedPosition
 
 _IST = timezone(timedelta(hours=5, minutes=30))
 _AGED = datetime.now(_IST) - timedelta(minutes=5)  # past Guard 1 (30s min age)

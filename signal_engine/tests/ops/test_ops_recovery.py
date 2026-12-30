@@ -1192,8 +1192,8 @@ def test_a_weekend_never_needs_the_holiday_table(world, tmp_path):
 def test_the_eod_smoke_test_row_is_one_idempotent_zero_row_the_engine_never_reads(
     tmp_path, monkeypatch
 ):
-    from signal_engine import smoke_test
-    from signal_engine.risk_store import RiskStore
+    from signal_engine.engine import smoke_test
+    from signal_engine.engine.risk_store import RiskStore
     from signal_engine.common.timeutils import ist_today
 
     db = str(tmp_path / "risk.db")

@@ -13,8 +13,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import main
-from signal_engine.models import Direction, OrderStatus, TradeResult
+from signal_engine.engine import main
+from signal_engine.engine.models import Direction, OrderStatus, TradeResult
 from signal_engine.tests.risk_fixtures import _engine
 
 OK = TradeResult(order_id="E1", status=OrderStatus.SUCCESS, message="ok")

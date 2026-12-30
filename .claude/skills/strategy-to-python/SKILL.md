@@ -98,13 +98,13 @@ platform and re-tune for it vs. migrate vs. defer).
 
 Check, don't assume, before connecting a new strategy's alerts to the live pipeline:
 
-- **`signal_engine/main.py`'s `strategy_profiles.get(tag, {})` pattern**: an
+- **`signal_engine/engine/main.py`'s `strategy_profiles.get(tag, {})` pattern**: an
   unregistered strategy tag does not error — it silently falls through to global
   defaults. If the new strategy's alerts share a Telegram chat the live daemon already
   polls, they WILL be parsed and acted on, sized however the engine's global
   `sizing.mode` currently works, the moment they're correctly formatted — even before
   you've decided that's what you want.
-- **`signal_engine/risk.py`'s sizing model**: `_fixed_fractional` requires a real,
+- **`signal_engine/engine/risk.py`'s sizing model**: `_fixed_fractional` requires a real,
   meaningful stop-loss distance (`qty = risk / |entry - sl|`); `_pct_of_capital` doesn't
   need SL distance but the `Signal`/`parser.py` schema still requires SL/TP fields to be
   present. A strategy with no real stop (exits on a ranking change, not a price) needs

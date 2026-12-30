@@ -5,8 +5,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine.strategies import ORB, RSI_TP_MR
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.strategies import ORB, RSI_TP_MR
+from signal_engine.engine.tracker import PositionTracker
 
 _IST = timezone(timedelta(hours=5, minutes=30))
 _AGED = datetime.now(_IST) - timedelta(minutes=5)  # past Guard 1 (30s min age)
@@ -32,11 +32,11 @@ class TestTimeExitCncAwareness:
         tracker.register(_make_position(symbol="HDFCBANK", strategy=RSI_TP_MR, product="CNC"))
 
         with (
-            patch("signal_engine.api_client.cancel_all_orders", new_callable=AsyncMock),
+            patch("signal_engine.engine.api_client.cancel_all_orders", new_callable=AsyncMock),
             patch.object(PositionTracker, "_close_strategy", _fake_close),
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
-            patch("signal_engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[]),
-            patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
+            patch("signal_engine.engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[]),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
             patch("asyncio.sleep", new_callable=AsyncMock)
         ):
             await tracker.time_exit_all()
@@ -54,11 +54,11 @@ class TestTimeExitCncAwareness:
         tracker.register(_make_position(symbol="TCS", strategy=ORB, product="MIS"))
 
         with (
-            patch("signal_engine.api_client.cancel_all_orders", new_callable=AsyncMock),
+            patch("signal_engine.engine.api_client.cancel_all_orders", new_callable=AsyncMock),
             patch.object(PositionTracker, "_close_strategy", _fake_close),
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
-            patch("signal_engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[]),
-            patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
+            patch("signal_engine.engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[]),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
             patch("asyncio.sleep", new_callable=AsyncMock)
         ):
             await tracker.time_exit_all()
@@ -80,11 +80,11 @@ class TestTimeExitCncAwareness:
         tracker.register(_make_position(symbol="RELIANCE", strategy=ORB, product="MIS"))
 
         with (
-            patch("signal_engine.api_client.cancel_all_orders", new_callable=AsyncMock),
+            patch("signal_engine.engine.api_client.cancel_all_orders", new_callable=AsyncMock),
             patch.object(PositionTracker, "_close_strategy", _fake_close),
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
-            patch("signal_engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[]),
-            patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=-500.0),
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
+            patch("signal_engine.engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[]),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=-500.0),
             patch("asyncio.sleep", new_callable=AsyncMock)
         ):
             await tracker.time_exit_all()
@@ -114,11 +114,11 @@ class TestTimeExitVerification:
         mock_close = AsyncMock()
         mock_cancel = AsyncMock()
         with (
-            patch("signal_engine.api_client.cancel_all_orders", mock_cancel),
+            patch("signal_engine.engine.api_client.cancel_all_orders", mock_cancel),
             patch.object(PositionTracker, "_close_strategy", mock_close),
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
-            patch("signal_engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[]),
-            patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=[]),
+            patch("signal_engine.engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[]),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
             patch("asyncio.sleep", new_callable=AsyncMock)
         ):
             await tracker.time_exit_all()
@@ -138,13 +138,13 @@ class TestTimeExitVerification:
         mock_close = _one_exit_sent(tracker)
         mock_book = AsyncMock(return_value=[{"symbol": "RELIANCE", "exchange": "NSE", "product": "MIS", "quantity": 50}])
         with (
-            patch("signal_engine.api_client.cancel_all_orders", new_callable=AsyncMock),
+            patch("signal_engine.engine.api_client.cancel_all_orders", new_callable=AsyncMock),
             patch.object(PositionTracker, "_close_strategy", mock_close),
-            patch("signal_engine.tracker.fetch_positionbook", mock_book),
+            patch("signal_engine.engine.tracker.fetch_positionbook", mock_book),
             # booking reads the book again for P&L; stub it so the count is the verification's
             patch.object(PositionTracker, "_book_time_exit_trades", new_callable=AsyncMock),
-            patch("signal_engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[]),
-            patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
+            patch("signal_engine.engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[]),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
             patch("asyncio.sleep", new_callable=AsyncMock)
         ):
             await tracker.time_exit_all()
@@ -164,12 +164,12 @@ class TestTimeExitVerification:
 
         mock_close = _one_exit_sent(tracker)
         with (
-            patch("signal_engine.api_client.cancel_all_orders", new_callable=AsyncMock),
+            patch("signal_engine.engine.api_client.cancel_all_orders", new_callable=AsyncMock),
             patch.object(PositionTracker, "_close_strategy", mock_close),
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock,
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock,
                   return_value=[{"symbol": "RELIANCE", "exchange": "NSE", "product": "MIS", "quantity": 50}]),
-            patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
-            patch("signal_engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[]),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
+            patch("signal_engine.engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[]),
             patch("asyncio.sleep", new_callable=AsyncMock),
         ):
             await tracker.time_exit_all()
@@ -189,11 +189,11 @@ class TestTimeExitVerification:
 
         mock_close = _one_exit_sent(tracker)
         with (
-            patch("signal_engine.api_client.cancel_all_orders", new_callable=AsyncMock),
+            patch("signal_engine.engine.api_client.cancel_all_orders", new_callable=AsyncMock),
             patch.object(PositionTracker, "_close_strategy", mock_close),
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=None),
-            patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
-            patch("signal_engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[]),
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=None),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
+            patch("signal_engine.engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[]),
             patch("asyncio.sleep", new_callable=AsyncMock)
         ):
             await tracker.time_exit_all()
@@ -223,12 +223,12 @@ class TestTimeExitVerificationReadings:
 
         mock_close = _one_exit_sent(tracker)
         with (
-            patch("signal_engine.api_client.cancel_all_orders", new_callable=AsyncMock),
+            patch("signal_engine.engine.api_client.cancel_all_orders", new_callable=AsyncMock),
             patch.object(PositionTracker, "_close_strategy", mock_close),
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock,
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock,
                   return_value=[{"symbol": "RELIANCE", "exchange": "NSE", "product": "MIS", "quantity": remaining}]),
-            patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
-            patch("signal_engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[]),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
+            patch("signal_engine.engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[]),
             patch("asyncio.sleep", new_callable=AsyncMock),
         ):
             await tracker.time_exit_all()
@@ -245,12 +245,12 @@ class TestTimeExitVerificationReadings:
         tracker.register(_make_position(symbol="RELIANCE", strategy=ORB, product="MIS"))
 
         with (
-            patch("signal_engine.api_client.cancel_all_orders", new_callable=AsyncMock),
+            patch("signal_engine.engine.api_client.cancel_all_orders", new_callable=AsyncMock),
             patch.object(PositionTracker, "_close_strategy", _one_exit_sent(tracker)),
-            patch("signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock,
+            patch("signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock,
                   return_value=[{"symbol": "RELIANCE", "exchange": "NSE", "product": "MIS", "quantity": "junk"}]),
-            patch("signal_engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
-            patch("signal_engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[]),
+            patch("signal_engine.engine.tracker.fetch_realised_pnl", new_callable=AsyncMock, return_value=0.0),
+            patch("signal_engine.engine.tracker.fetch_orderbook", new_callable=AsyncMock, return_value=[]),
             patch("asyncio.sleep", new_callable=AsyncMock),
         ):
             await tracker.time_exit_all()

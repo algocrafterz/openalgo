@@ -9,8 +9,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import order_reconcile as oc
-from signal_engine.main import _handle_exit, sweep_unresolved_orders
+from signal_engine.engine import order_reconcile as oc
+from signal_engine.engine.main import _handle_exit, sweep_unresolved_orders
 from signal_engine.tests.engine.test_exit_timeout_safety import _mark_exit, _tracked
 from signal_engine.tests.engine.test_main_characterization import (
     _exit_signal,
@@ -38,7 +38,7 @@ async def _failed_exit(book):
         fetch_open_position=AsyncMock(return_value=0),
     )
     with h.stack, patch(
-        "signal_engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=book
+        "signal_engine.engine.tracker.fetch_positionbook", new_callable=AsyncMock, return_value=book
     ):
         await _handle_exit(_exit_signal(tp_level="TP1"))
     return h, tracker, pos
@@ -76,9 +76,9 @@ async def _sweep(proven):
     pending = oc.get_uncertain("BREAKOUT-PY", "LAURUSLABS")
     oc.mark_uncertain(replace(pending, watch_until=datetime(2000, 1, 1, tzinfo=IST)))
     with (
-        patch("signal_engine.main.fetch_orderbook", AsyncMock(side_effect=[[]])),
-        patch("signal_engine.main.fetch_order_status", AsyncMock(return_value="canceled")),
-        patch("signal_engine.main.tracker", tracker),
+        patch("signal_engine.engine.main.fetch_orderbook", AsyncMock(side_effect=[[]])),
+        patch("signal_engine.engine.main.fetch_order_status", AsyncMock(return_value="canceled")),
+        patch("signal_engine.engine.main.tracker", tracker),
     ):
         await sweep_unresolved_orders()
     return pos

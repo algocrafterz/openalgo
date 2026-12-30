@@ -186,8 +186,8 @@ def record_not_traded(
     written. Never raises: it is bookkeeping and must not stop the poll.
     """
     try:
-        from signal_engine import db
-        from signal_engine.models import Direction, Signal
+        from signal_engine.engine import db
+        from signal_engine.engine.models import Direction, Signal
         from signal_engine.common.timeutils import IST
 
         when = when or datetime.now(IST).replace(tzinfo=None)

@@ -72,6 +72,6 @@ Today's three rejections (BELRISE, CUB, CESC, 2026-05-04) appeared to be **margi
 ## Related
 
 - `signal_engine/docs/HOW-IT-WORKS.md` — overall pipeline
-- `signal_engine/main.py:_handle_entry` — where the filter fires (step 2a)
+- `signal_engine/engine/main.py:_handle_entry` — where the filter fires (step 2a)
 - `signal_engine/common/config.py:_parse_broker_mis_rejected` — config parser
 - `signal_engine/docs/PRD.md` — T2T (BE series) handling for the related case

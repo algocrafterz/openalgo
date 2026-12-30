@@ -70,7 +70,7 @@ EXECUTION-2 (LOW). RI shares the broker position with BREAKINGTRADE.
 BUG-1 (HIGH, shared with BREAKINGTRADE; FIXED 2026-10-28 17:17). Restore uses the broker's netted average as the fill.
 APOLLOHOSP: the RI leg booked +36.5 against +39.0 in the fills; the BREAKINGTRADE leg absorbed
 the opposite 2.5. See the BREAKINGTRADE review for the evidence and the candidate fix
-(signal_engine/startup.py:523).
+(signal_engine/engine/startup.py:523).
 
 DESIGN-1 (not a bug; the code does what the spec says). RI's reward-to-risk is below 1 by
 construction.

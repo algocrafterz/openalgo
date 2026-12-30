@@ -10,10 +10,10 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine import db
-from signal_engine.models import Action, Direction, Order, OrderStatus, Signal, TradeResult
+from signal_engine.engine import db
+from signal_engine.engine.models import Action, Direction, Order, OrderStatus, Signal, TradeResult
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.tracker import PositionTracker
 
 _IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -52,11 +52,11 @@ async def _close(pos, statuses, *, pnl_delta, cancel_flips=True, square_off_orde
 
     book = AsyncMock(return_value=orderbook if orderbook is not None else [])
     with (
-        patch("signal_engine.tracker.fetch_order_status", new=AsyncMock(side_effect=status)),
-        patch("signal_engine.tracker.cancel_order", new=AsyncMock(side_effect=cancel)),
-        patch("signal_engine.tracker.fetch_orderbook", new=book),
+        patch("signal_engine.engine.tracker.fetch_order_status", new=AsyncMock(side_effect=status)),
+        patch("signal_engine.engine.tracker.cancel_order", new=AsyncMock(side_effect=cancel)),
+        patch("signal_engine.engine.tracker.fetch_orderbook", new=book),
         patch.object(tracker, "_cancel_untracked_stops", new=AsyncMock(return_value=None)),
-        patch("signal_engine.tracker.db.save_tracker_exit") as save,
+        patch("signal_engine.engine.tracker.db.save_tracker_exit") as save,
     ):
         await tracker._record_closed_trade(key, pos, timedelta(minutes=20), pnl_delta, _Settings())
     assert save.call_count == 1
@@ -155,9 +155,9 @@ class TestLateOwnTimeExit:
         tracker._square_off_orders["OTHER-LEG-KEY"] = "LATE-1"
         tracker._time_exit_started = self._started()
         with (
-            patch("signal_engine.tracker.fetch_order_status",
+            patch("signal_engine.engine.tracker.fetch_order_status",
                   new=AsyncMock(return_value="cancelled")),
-            patch("signal_engine.tracker.fetch_orderbook",
+            patch("signal_engine.engine.tracker.fetch_orderbook",
                   new=AsyncMock(return_value=[self._order("STRAT-A")])),
         ):
             label = await tracker._closing_label(

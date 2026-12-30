@@ -6,7 +6,7 @@ and helper suites can each live in their own file without duplicating setup.
 
 from unittest.mock import AsyncMock, MagicMock
 
-from signal_engine.models import Direction, OrderStatus, TradeResult
+from signal_engine.engine.models import Direction, OrderStatus, TradeResult
 
 
 def _bracket_trade_results():
@@ -36,7 +36,7 @@ def tracker_mock() -> MagicMock:
 
     A bare MagicMock returns non-awaitable attributes, so the tracker's coroutine
     methods have to be AsyncMock explicitly. Used via
-    patch("signal_engine.main.tracker", new_callable=tracker_mock).
+    patch("signal_engine.engine.main.tracker", new_callable=tracker_mock).
     """
     m = MagicMock()
     m.book_close = AsyncMock()

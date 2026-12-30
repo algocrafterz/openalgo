@@ -14,13 +14,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 import yaml
 
-from signal_engine import main
+from signal_engine.engine import main
 from signal_engine.common.config import ConfigError, RunnerStrategy, has_no_take_profit, settings
-from signal_engine.models import Direction, OrderStatus, TradeResult
+from signal_engine.engine.models import Direction, OrderStatus, TradeResult
 from signal_engine.pipeline import pretrade, service, single_source
 from signal_engine.pipeline.strategies.ema_vwap_early import EarlyDisplacementStrategy
 from signal_engine.pipeline.trail_driver import TrailExitDriver
-from signal_engine.strategies import EVWAP_EARLY_PY, EVWAP_EARLY_PY_CAP4, REGISTRY
+from signal_engine.engine.strategies import EVWAP_EARLY_PY, EVWAP_EARLY_PY_CAP4, REGISTRY
 from signal_engine.tests.risk_fixtures import _engine
 from signal_engine.tests.engine.test_main_characterization import (
     _entry_signal,
@@ -32,7 +32,7 @@ from signal_engine.tests.engine.test_main_characterization import (
 from signal_engine.tests.common.test_pipeline_config import load
 from signal_engine.tests.engine.test_time_exit_own_legs import _close
 from signal_engine.tests.tracker_fixtures import _make_engine, _make_position
-from signal_engine.tracker import PositionTracker, _ladder_owns_exits
+from signal_engine.engine.tracker import PositionTracker, _ladder_owns_exits
 
 BASE, CAP4 = EVWAP_EARLY_PY, EVWAP_EARLY_PY_CAP4
 SYMBOLS = [f"SYM{i:02d}" for i in range(20)]
@@ -169,7 +169,7 @@ def _runner_settings(cap=4):
 
 def _harness(tracker=None, **stubs):
     h = harness(settings=_settings_stub(runner=_runner_settings()), tracker=tracker, **stubs)
-    h.declined = h.stack.enter_context(patch("signal_engine.main.save_declined", MagicMock()))
+    h.declined = h.stack.enter_context(patch("signal_engine.engine.main.save_declined", MagicMock()))
     return h
 
 
@@ -330,7 +330,7 @@ class TestInFlightEntries:
             return "SL1"
 
         h = _harness(send_order=AsyncMock(return_value=_ok("E1")))
-        with h.stack, patch("signal_engine.main._place_entry_bracket", _bracket):
+        with h.stack, patch("signal_engine.engine.main._place_entry_bracket", _bracket):
             await main._handle_entry(_sig(SYMBOLS[0]))
         assert seen == [1]
         assert main._direction_claims == {}
@@ -379,8 +379,8 @@ class TestInFlightEntries:
             action="BUY",
             quantity=10,
         )
-        with h.stack, patch("signal_engine.main._establish_position", _establish), patch(
-            "signal_engine.order_reconcile.LATE_ADOPTION_ENABLED", True  # gated path, off in production
+        with h.stack, patch("signal_engine.engine.main._establish_position", _establish), patch(
+            "signal_engine.engine.order_reconcile.LATE_ADOPTION_ENABLED", True  # gated path, off in production
         ):
             main._hold_watched_entry_slot(sig)
             main._clear_unresolved(CAP4, SYMBOLS[0])
@@ -404,7 +404,7 @@ class TestInFlightEntries:
         with (
             h.stack,
             patch(
-                "signal_engine.main._establish_position", AsyncMock(side_effect=RuntimeError("x"))
+                "signal_engine.engine.main._establish_position", AsyncMock(side_effect=RuntimeError("x"))
             ),
         ):
             await main._adopt_untracked_entry(pending, "E1")
@@ -430,7 +430,7 @@ class TestConcurrentSignals:
 
         gate = _Gate(_ok("E"))
         h = _harness(send_order=AsyncMock(side_effect=gate.send))
-        with h.stack, patch("signal_engine.main._entry_rejected_by_trade_policy", _at_barrier):
+        with h.stack, patch("signal_engine.engine.main._entry_rejected_by_trade_policy", _at_barrier):
             tasks = [
                 asyncio.create_task(main._handle_entry(_sig(s, direction=direction)))
                 for s in SYMBOLS[: self.N]

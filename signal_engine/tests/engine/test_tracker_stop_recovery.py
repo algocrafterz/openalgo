@@ -13,14 +13,14 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine import executor
+from signal_engine.engine import executor
 from signal_engine.common.config import settings
-from signal_engine.models import OrderStatus, TradeResult
-from signal_engine.strategies import ORB
+from signal_engine.engine.models import OrderStatus, TradeResult
+from signal_engine.engine.strategies import ORB
 from signal_engine.tests.log_capture import capturing
 from signal_engine.tests.tracker_fixtures import _AGED, _make_engine, _make_position
 from signal_engine.common.timeutils import IST
-from signal_engine.tracker import PositionTracker
+from signal_engine.engine.tracker import PositionTracker
 
 
 def _stop(order_id, status="trigger pending", **extra):
@@ -71,13 +71,13 @@ class TestRestartAudit:
         after = [_stop("A"), _stop("B", "cancelled")]
         cancel = AsyncMock(return_value=True)
         with (
-            patch("signal_engine.main.sweep_unresolved_orders", AsyncMock()),
-            patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=twins)),
+            patch("signal_engine.engine.main.sweep_unresolved_orders", AsyncMock()),
+            patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=twins)),
             patch(
-                "signal_engine.api_client.fetch_orderbook", AsyncMock(side_effect=[twins, after])
+                "signal_engine.engine.api_client.fetch_orderbook", AsyncMock(side_effect=[twins, after])
             ),
-            patch("signal_engine.api_client.cancel_order", cancel),
-            patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=None)),
+            patch("signal_engine.engine.api_client.cancel_order", cancel),
+            patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=None)),
         ):
             await t.check_positions()
         assert len(cancel.await_args_list) == 1
@@ -91,13 +91,13 @@ class TestRestartAudit:
         after = [_stop("A", "cancelled"), _stop("B")]
         cancel = AsyncMock(return_value=True)
         with (
-            patch("signal_engine.main.sweep_unresolved_orders", AsyncMock()),
-            patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=twins)),
+            patch("signal_engine.engine.main.sweep_unresolved_orders", AsyncMock()),
+            patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=twins)),
             patch(
-                "signal_engine.api_client.fetch_orderbook", AsyncMock(side_effect=[twins, after])
+                "signal_engine.engine.api_client.fetch_orderbook", AsyncMock(side_effect=[twins, after])
             ),
-            patch("signal_engine.api_client.cancel_order", cancel),
-            patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=None)),
+            patch("signal_engine.engine.api_client.cancel_order", cancel),
+            patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=None)),
         ):
             await t.check_positions()
         assert [c.args[0] for c in cancel.await_args_list] == ["A"]
@@ -107,9 +107,9 @@ class TestRestartAudit:
         t = _tracker()
         read = AsyncMock(return_value=[])
         with (
-            patch("signal_engine.main.sweep_unresolved_orders", AsyncMock()),
-            patch("signal_engine.tracker.fetch_orderbook", read),
-            patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=None)),
+            patch("signal_engine.engine.main.sweep_unresolved_orders", AsyncMock()),
+            patch("signal_engine.engine.tracker.fetch_orderbook", read),
+            patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=None)),
         ):
             await t.check_positions()
             await t.check_positions()
@@ -120,10 +120,10 @@ class TestRestartAudit:
         t = _tracker()
         cancel = AsyncMock(return_value=True)
         with (
-            patch("signal_engine.main.sweep_unresolved_orders", AsyncMock()),
-            patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=None)),
-            patch("signal_engine.api_client.cancel_order", cancel),
-            patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=None)),
+            patch("signal_engine.engine.main.sweep_unresolved_orders", AsyncMock()),
+            patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=None)),
+            patch("signal_engine.engine.api_client.cancel_order", cancel),
+            patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=None)),
         ):
             await t.check_positions()
         cancel.assert_not_awaited()
@@ -133,11 +133,11 @@ class TestRestartAudit:
     async def test_a_raising_audit_does_not_break_the_poll(self):
         t = _tracker()
         with (
-            patch("signal_engine.main.sweep_unresolved_orders", AsyncMock()),
+            patch("signal_engine.engine.main.sweep_unresolved_orders", AsyncMock()),
             patch(
-                "signal_engine.tracker.fetch_orderbook", AsyncMock(side_effect=RuntimeError("net"))
+                "signal_engine.engine.tracker.fetch_orderbook", AsyncMock(side_effect=RuntimeError("net"))
             ),
-            patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=None)),
+            patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=None)),
         ):
             await t.check_positions()
         t._note_positionbook_failure.assert_awaited_once()
@@ -150,11 +150,11 @@ class TestRepeatedReconcileFailureEscalates:
         executor._PENDING_DUPLICATE_STOPS.add(KEY, "K")
         live = [_stop("A"), _stop("K")]
         with (
-            patch("signal_engine.main.sweep_unresolved_orders", AsyncMock()),
-            patch("signal_engine.tracker.fetch_orderbook", AsyncMock(return_value=live)),
-            patch("signal_engine.api_client.fetch_orderbook", AsyncMock(return_value=live)),
-            patch("signal_engine.api_client.cancel_order", AsyncMock(return_value=False)),
-            patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=None)),
+            patch("signal_engine.engine.main.sweep_unresolved_orders", AsyncMock()),
+            patch("signal_engine.engine.tracker.fetch_orderbook", AsyncMock(return_value=live)),
+            patch("signal_engine.engine.api_client.fetch_orderbook", AsyncMock(return_value=live)),
+            patch("signal_engine.engine.api_client.cancel_order", AsyncMock(return_value=False)),
+            patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=None)),
             patch.object(executor, "_DUPLICATE_RETRY_INTERVAL_S", 0.0),
             capturing() as logs,
         ):
@@ -184,9 +184,9 @@ class TestExhaustedPositionIsNotAbandoned:
         place = AsyncMock(side_effect=AssertionError("must reconcile before sending"))
         adopt = AsyncMock(return_value=TradeResult(order_id="LATE", status=OrderStatus.SUCCESS))
         with (
-            patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=_book())),
-            patch("signal_engine.tracker.place_sl_order", place),
-            patch("signal_engine.tracker.adopt_resting_stop", adopt),
+            patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=_book())),
+            patch("signal_engine.engine.tracker.place_sl_order", place),
+            patch("signal_engine.engine.tracker.adopt_resting_stop", adopt),
         ):
             await t.check_positions()
         assert pos.sl_order_id == "LATE"
@@ -199,9 +199,9 @@ class TestExhaustedPositionIsNotAbandoned:
         failure = TradeResult(status=OrderStatus.TIMEOUT, message="Request timed out")
         place = AsyncMock(return_value=failure)
         with (
-            patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=_book())),
-            patch("signal_engine.tracker.place_sl_order", place),
-            patch("signal_engine.tracker.adopt_resting_stop", AsyncMock(return_value=None)),
+            patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=_book())),
+            patch("signal_engine.engine.tracker.place_sl_order", place),
+            patch("signal_engine.engine.tracker.adopt_resting_stop", AsyncMock(return_value=None)),
             capturing() as logs,
         ):
             await t.check_positions()
@@ -218,9 +218,9 @@ class TestExhaustedPositionIsNotAbandoned:
         place = AsyncMock()
         adopt = AsyncMock(return_value=None)
         with (
-            patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=_book())),
-            patch("signal_engine.tracker.place_sl_order", place),
-            patch("signal_engine.tracker.adopt_resting_stop", adopt),
+            patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=_book())),
+            patch("signal_engine.engine.tracker.place_sl_order", place),
+            patch("signal_engine.engine.tracker.adopt_resting_stop", adopt),
         ):
             await t.check_positions()
         place.assert_not_awaited()
@@ -237,8 +237,8 @@ class TestHeldResultDoesNotBurnAReattempt:
         t.register(pos)
         held = TradeResult(status=OrderStatus.TIMEOUT, message=executor.HOLD_MESSAGE)
         with (
-            patch("signal_engine.tracker.fetch_positionbook", AsyncMock(return_value=_book())),
-            patch("signal_engine.tracker.place_sl_order", AsyncMock(return_value=held)),
+            patch("signal_engine.engine.tracker.fetch_positionbook", AsyncMock(return_value=_book())),
+            patch("signal_engine.engine.tracker.place_sl_order", AsyncMock(return_value=held)),
             capturing() as logs,
         ):
             await t.check_positions()

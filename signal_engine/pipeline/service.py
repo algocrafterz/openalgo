@@ -43,7 +43,7 @@ from signal_engine.pipeline.strategies.orb import TAG as ORB_PY_TAG
 from signal_engine.pipeline.strategies.orb import OrbStrategy
 from signal_engine.pipeline.strategy import Strategy
 from signal_engine.pipeline.trail_driver import TrailExitDriver
-from signal_engine.strategies import EVWAP_EARLY_PY_CAP4
+from signal_engine.engine.strategies import EVWAP_EARLY_PY_CAP4
 from signal_engine.strategy_core import strategy_spec
 from signal_engine.strategy_core.breakout import BreakoutParams
 from signal_engine.common.timeutils import IST
