@@ -236,7 +236,7 @@ def is_session_day(day: dt.date) -> bool:
     """
     if day.weekday() >= 5:
         return False
-    from signal_engine.backtest.data_readiness.calendar import TRADING, UNKNOWN, load_calendar
+    from signal_engine.history.data_readiness.calendar import TRADING, UNKNOWN, load_calendar
 
     try:
         kind = load_calendar().classify(day)
@@ -365,7 +365,7 @@ async def start(
         )
     )
     if historify_symbols is None:
-        from signal_engine.backtest import data
+        from signal_engine.history import data
 
         def historify_symbols() -> list[str]:
             return data.historify_symbols("1m")

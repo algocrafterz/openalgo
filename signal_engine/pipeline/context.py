@@ -57,7 +57,7 @@ class HistorifyLoader:
         self.rejected: dict[str, str] = {}
 
     def load(self, symbols, day, sessions5, sessions1):
-        from signal_engine.backtest import data
+        from signal_engine.history import data
 
         start = (pd.Timestamp(day) - pd.Timedelta(days=int(sessions5 * 1.7) + 7)).date().isoformat()
         end = (pd.Timestamp(day) - pd.Timedelta(days=1)).date().isoformat()
@@ -94,7 +94,7 @@ class HistorifyLoader:
 
     def _sessions(self, start: dt.date, day: dt.date) -> tuple[tuple[dt.date, ...], str]:
         """Calendar sessions in [start, day) and, when the calendar cannot answer, why."""
-        from signal_engine.backtest.data_readiness.calendar import CalendarError, load_calendar
+        from signal_engine.history.data_readiness.calendar import CalendarError, load_calendar
 
         try:
             cal = self._calendar or load_calendar()

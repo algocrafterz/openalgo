@@ -8,7 +8,7 @@ behind. Two writers cannot be tested at once here, so the connection call is rep
 import duckdb
 import pytest
 
-from signal_engine.backtest import backfill
+from signal_engine.history import backfill
 
 
 def _locked():

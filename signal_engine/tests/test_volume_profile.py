@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from signal_engine.backtest import volume_profile as vp
+from signal_engine.history import volume_profile as vp
 
 ROW = 0.05
 

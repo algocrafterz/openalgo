@@ -3,7 +3,7 @@ import datetime as dt
 
 import pandas as pd
 
-from signal_engine.backtest import backfill as bf
+from signal_engine.history import backfill as bf
 
 
 def _cov(rows):

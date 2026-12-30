@@ -3,7 +3,7 @@
 import duckdb
 import pytest
 
-from signal_engine.backtest import data
+from signal_engine.history import data
 
 # The real error from signal_engine_analyze_2026-11-13.log (10:15:22, EVWAP-EARLY-PY warm-up).
 LOCK_MSG = (

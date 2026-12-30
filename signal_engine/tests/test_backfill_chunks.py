@@ -7,7 +7,7 @@ days loses that final day's intraday bars. Verified 2026-10-04: 2019-12-11..2020
 """
 import pandas as pd
 
-from signal_engine.backtest import backfill as bf
+from signal_engine.history import backfill as bf
 
 #: Angel's own per-interval chunk limits, copied from broker/angel/api/data.py.
 ANGEL_LIMITS = {"1m": 30, "D": 2000}

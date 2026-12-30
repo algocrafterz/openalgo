@@ -13,7 +13,7 @@ from datetime import datetime
 import duckdb
 import pytest
 
-from signal_engine.backtest.data_readiness.calendar import CalendarError
+from signal_engine.history.data_readiness.calendar import CalendarError
 from signal_engine.ops import history_gap, readiness
 from signal_engine.ops.model import IST
 

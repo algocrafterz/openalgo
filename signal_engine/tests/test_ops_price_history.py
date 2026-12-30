@@ -95,7 +95,7 @@ def test_one_stale_stock_is_a_fail_zero_tolerance_with_cause_and_next_action(env
     assert check.status == FAIL
     assert "1 of 4 stocks" in check.evidence and "CCC (last bar 2026-11-11)" in check.evidence
     assert "older than 2026-11-12" in check.evidence
-    assert "./signal_engine/backtest/backfill_cron.sh by hand" in check.evidence
+    assert "./signal_engine/history/backfill_cron.sh by hand" in check.evidence
     assert "restart the engine" in check.evidence
 
 

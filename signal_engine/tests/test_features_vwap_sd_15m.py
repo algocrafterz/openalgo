@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from signal_engine.backtest import indicators as bt_ind
+from signal_engine.history import indicators as bt_ind
 from signal_engine.features.htf import completed_htf_position, resample_15m
 from signal_engine.features.price import adx, session_vwap_sd
 

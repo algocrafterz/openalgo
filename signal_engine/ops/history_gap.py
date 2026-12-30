@@ -80,7 +80,7 @@ def last_completed_session(now: datetime, calendar=None) -> dt.date | None:
     Raises backfill-style CalendarError past the end of the calendar: the caller must not guess.
     """
     if calendar is None:
-        from signal_engine.backtest.data_readiness.calendar import load_calendar
+        from signal_engine.history.data_readiness.calendar import load_calendar
 
         calendar = load_calendar()
     day = now.date()
@@ -136,7 +136,7 @@ def check(
     as before. `calendar`, `symbols`, `path` and `reader` exist for tests (a temp store, a fixed
     stock list); production passes none of them.
     """
-    from signal_engine.backtest.data_readiness.calendar import CalendarError
+    from signal_engine.history.data_readiness.calendar import CalendarError
     from signal_engine.ops import readiness
 
     try:

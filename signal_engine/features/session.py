@@ -31,7 +31,7 @@ def special_sessions() -> frozenset[dt.date]:
     (2025-10-21: a median 72 one-minute bars, about 22% of a regular day's volume), so its value
     area, volume baseline and day levels are not comparable with a regular session's.
     """
-    from signal_engine.backtest.data_readiness.calendar import load_calendar
+    from signal_engine.history.data_readiness.calendar import load_calendar
 
     return frozenset(load_calendar().specials)
 

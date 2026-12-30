@@ -79,7 +79,7 @@ def rows_for(symbol: str, df1m: pd.DataFrame, tick: float | None = None) -> list
     price (backtest/volume_profile.session_tick), the same grid the backtests use. `tick`
     overrides it for every session (tests).
     """
-    from signal_engine.backtest.volume_profile import session_tick
+    from signal_engine.history.volume_profile import session_tick
 
     if df1m.empty:
         return []
@@ -151,7 +151,7 @@ def build(
     historify_db=None,
 ) -> dict:
     """Compute and store every session not yet stored (all of history with `full`)."""
-    from signal_engine.backtest.data import from_historify, historify_symbols
+    from signal_engine.history.data import from_historify, historify_symbols
 
     conn = connect(db_path)
     try:
@@ -184,7 +184,7 @@ def coverage(day: str, db_path: str = DB_PATH, historify_db=None) -> dict:
     """Symbols with 1-minute bars on `day` against symbols with a stored value area for it."""
     import duckdb
 
-    from signal_engine.backtest.data import _DUCKDB_CONFIG, HISTORIFY_DB
+    from signal_engine.history.data import _DUCKDB_CONFIG, HISTORIFY_DB
 
     lo = int(pd.Timestamp(day, tz="Asia/Kolkata").timestamp())
     con = duckdb.connect(str(historify_db or HISTORIFY_DB), read_only=True, config=_DUCKDB_CONFIG)

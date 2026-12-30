@@ -117,7 +117,7 @@ def command(action: str, day: str) -> list[str]:
     if not DAY.match(day):
         raise ValueError("bad day")
     return {
-        "backfill": ["bash", os.path.join(SE, "backtest", "backfill_cron.sh")],
+        "backfill": ["bash", os.path.join(SE, "history", "backfill_cron.sh")],
         "eod": ["bash", os.path.join(SE, "analysis", "eod.sh"), day],
         "execution_health": _python_module(
             "signal_engine.analysis.execution_health", "--day", day, "--format", "md"

@@ -284,7 +284,7 @@ class TestRunDaysSkipsExchangeHolidays:
 
     def test_an_unreadable_calendar_falls_back_to_the_weekday_rule(self):
         with patch(
-            "signal_engine.backtest.data_readiness.calendar.load_calendar",
+            "signal_engine.history.data_readiness.calendar.load_calendar",
             side_effect=RuntimeError("unreadable"),
         ):
             assert service.is_session_day(dt.date(2026, 10, 20)) is True

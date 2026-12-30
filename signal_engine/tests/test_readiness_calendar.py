@@ -17,7 +17,7 @@ class StubCalendar:
         self.coverage = (first, last)
 
     def classify(self, d):
-        from signal_engine.backtest.data_readiness.calendar import CalendarError
+        from signal_engine.history.data_readiness.calendar import CalendarError
 
         if not self.coverage[0] <= d.year <= self.coverage[1]:
             raise CalendarError(f"{d} is outside the calendar coverage")
@@ -90,7 +90,7 @@ def test_red_when_the_next_trading_day_is_not_covered():
 
 
 def test_red_when_the_calendar_file_cannot_be_read(monkeypatch):
-    from signal_engine.backtest.data_readiness import calendar as cal_module
+    from signal_engine.history.data_readiness import calendar as cal_module
 
     def broken(*_a, **_k):
         raise cal_module.CalendarError("file is missing")

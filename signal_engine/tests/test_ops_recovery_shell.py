@@ -64,7 +64,7 @@ def tree(tmp_path):
         "signal_engine/analysis/eod.sh",
         "signal_engine/analysis/weekly.sh",
         "signal_engine/analysis/eod_claude_review.sh",
-        "signal_engine/backtest/backfill_cron.sh",
+        "signal_engine/history/backfill_cron.sh",
     ):
         (repo / rel).parent.mkdir(parents=True, exist_ok=True)
         (repo / rel).write_text(TRAP)
@@ -208,7 +208,7 @@ def test_a_failing_recover_exit_code_reaches_the_cron_log(tree):
         "signal_engine/analysis/autofix.sh",
         "signal_engine/analysis/eod.sh",
         "signal_engine/analysis/eod_claude_review.sh",
-        "signal_engine/backtest/backfill_cron.sh",
+        "signal_engine/history/backfill_cron.sh",
     ],
 )
 def test_the_changed_scripts_parse(script):

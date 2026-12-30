@@ -274,9 +274,9 @@ def tree(tmp_path):
     for rel in ("signal_engine/analysis/eod.sh", "signal_engine/analysis/weekly.sh"):
         (repo / rel).write_text(STUB_OK)
         (repo / rel).chmod(0o755)
-    (repo / "signal_engine/backtest").mkdir(parents=True)
-    (repo / "signal_engine/backtest/backfill_cron.sh").write_text(STUB_OK)
-    (repo / "signal_engine/backtest/backfill_cron.sh").chmod(0o755)
+    (repo / "signal_engine/history").mkdir(parents=True)
+    (repo / "signal_engine/history/backfill_cron.sh").write_text(STUB_OK)
+    (repo / "signal_engine/history/backfill_cron.sh").chmod(0o755)
     (repo / "signal_engine/logs").mkdir()
     (repo / "signal_engine/reports").mkdir()
     stubs = tmp_path / "stubs"

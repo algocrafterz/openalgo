@@ -56,7 +56,7 @@ class TestHolidayList:
         assert nse_holidays.is_trading_day(date(2028, 1, 26)) is True
 
     def test_2026_matches_the_repo_nse_calendar(self):
-        from signal_engine.backtest.data_readiness.calendar import HOLIDAY, load_calendar
+        from signal_engine.history.data_readiness.calendar import HOLIDAY, load_calendar
 
         calendar = load_calendar()
         listed = {d for d in nse_holidays.NSE_HOLIDAYS if d.year == 2026}

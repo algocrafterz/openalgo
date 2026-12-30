@@ -1135,7 +1135,7 @@ def _gap_line(today: str, gap, fetch: bool) -> str:
         f"history check {today}: WARNING {len(gap.needs_repair)} of {gap.total} stocks have "
         f"{gap.session} only partly stored ({history_gap.names(gap.needs_repair)}); the daily "
         "download compares dates only and cannot repair them, so none was started. Next: fetch "
-        f"them by hand: python -m signal_engine.backtest.backfill --symbols <names> --interval 1m "
+        f"them by hand: python -m signal_engine.history.backfill --symbols <names> --interval 1m "
         f"--start {gap.session} --end {gap.session}"
     )
 
@@ -1158,7 +1158,7 @@ def _history_after(check, gap, clock, today: str, results: list[StepResult], say
         f"history check {today}: STILL MISSING {after.session} for {len(after.missing)} stocks "
         f"({history_gap.names(after.missing)}) - {why or 'the download finished but the bars are not there'}"
         "; the runners for them will not start. Next: before 09:15 (never during market hours), "
-        "with OpenAlgo logged in, run: python -m signal_engine.backtest.backfill --symbols <names> "
+        "with OpenAlgo logged in, run: python -m signal_engine.history.backfill --symbols <names> "
         f"--interval 1m --start {after.session} --end {after.session}; the engine starts them on "
         "its next 5-minute retry."
     )

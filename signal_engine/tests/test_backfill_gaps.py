@@ -12,7 +12,7 @@ import duckdb
 import pandas as pd
 import pytest
 
-from signal_engine.backtest import backfill as bf
+from signal_engine.history import backfill as bf
 
 D = dt.date
 
@@ -261,7 +261,7 @@ def test_a_dry_run_does_not_need_a_broker_session(monkeypatch):
 # ---------------------------------------------------------------- calendar coverage ends
 
 def _calendar_ended(monkeypatch):
-    from signal_engine.backtest.data_readiness.calendar import CalendarError
+    from signal_engine.history.data_readiness.calendar import CalendarError
 
     def ended():
         def expected(a, b):

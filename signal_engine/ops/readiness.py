@@ -50,7 +50,7 @@ HISTORY_QUERY_SECONDS = 60.0
 HISTORY_LOOKBACK_DAYS = 10
 #: How many stock names the evidence lists before it says "and N more".
 HISTORY_SHOWN = 6
-BACKFILL_BY_HAND = "./signal_engine/backtest/backfill_cron.sh"
+BACKFILL_BY_HAND = "./signal_engine/history/backfill_cron.sh"
 
 
 def _previous_weekday(day: str) -> str:
@@ -314,7 +314,7 @@ def _calendar_coverage(day: str, calendar=None) -> Check:
     The Python runner cannot warm up on a day the calendar does not cover, and the calendar is
     edited by hand from the NSE circular, so the gap is announced from 1 December.
     """
-    from signal_engine.backtest.data_readiness.calendar import (
+    from signal_engine.history.data_readiness.calendar import (
         SPECIAL,
         TRADING,
         CalendarError,
@@ -412,7 +412,7 @@ def _history_read(path: str, symbols: list[str], everything: bool, previous: str
     """
     import duckdb
 
-    from signal_engine.backtest import backfill
+    from signal_engine.history import backfill
 
     session_open, continuous_end = _ist(f"{previous}T09:15:00"), _ist(f"{previous}T15:15:00")
     lower = _ist(f"{previous}T00:00:00") - HISTORY_LOOKBACK_DAYS * 86400

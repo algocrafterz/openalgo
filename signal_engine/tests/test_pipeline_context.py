@@ -152,7 +152,7 @@ class TestEvaluate:
 
 class TestHistorifyLoader:
     def test_slices_last_sessions_and_names_symbols_without_bars(self, monkeypatch):
-        from signal_engine.backtest import data
+        from signal_engine.history import data
         from signal_engine.pipeline.context import HistorifyLoader
 
         # Full sessions: the loader now rejects a previous session with too few continuous bars

@@ -176,7 +176,7 @@ OPS=(env PYTHONPATH=. "$UV" run python -m signal_engine.ops)
 
 # The backfill only needs OpenAlgo and is the longest step: start it first, join it before the
 # review so the review can read its verify result.
-step backfill "$REPO/signal_engine/backtest/backfill_cron.sh" >> "$LOGS/backfill_cron.log" 2>&1 &
+step backfill "$REPO/signal_engine/history/backfill_cron.sh" >> "$LOGS/backfill_cron.log" 2>&1 &
 BACKFILL_PID=$!
 
 # The regression digest goes into the report only.

@@ -16,9 +16,8 @@ from typing import Any
 import yaml
 
 SPEC_PATH = (
-    Path(__file__).resolve().parents[1]
-    / "research"
-    / "ideas"
+    Path(__file__).resolve().parent
+    / "specs"
     / "idea-031-breakout-key-level"
     / "strategy.yaml"
 )

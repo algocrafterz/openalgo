@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from signal_engine.backtest.data_readiness.calendar import (
+from signal_engine.history.data_readiness.calendar import (
     DEFAULT_PATH,
     CalendarError,
     load_calendar,

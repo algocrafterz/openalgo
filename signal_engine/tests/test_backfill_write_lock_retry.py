@@ -8,7 +8,7 @@ unchanged by upsert_market_data), so COALINDIA's chunk failed. The 16:01 retry r
 import duckdb
 import pytest
 
-from signal_engine.backtest import backfill as bf
+from signal_engine.history import backfill as bf
 
 LOCK_TEXT = ('IO Error: Could not set lock on file "db/historify.duckdb": '
              'Conflicting lock is held in /usr/bin/python3.12 (PID 1234)')

@@ -273,8 +273,8 @@ def run_daily_scan() -> DailyScan:
     (e.g. the bot restarted twice) overwrites today's entry instead of duplicating it."""
     import pandas as pd
 
-    from signal_engine.backtest import data
-    from signal_engine.backtest import indicators as ind
+    from signal_engine.history import data
+    from signal_engine.history import indicators as ind
 
     frames = data.load(period="60d", interval="5m", refresh=True)
     data_through = max(df.index.max() for df in frames.values()).date().isoformat()

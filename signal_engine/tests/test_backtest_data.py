@@ -3,7 +3,7 @@
 import numpy as np
 import pandas as pd
 
-from signal_engine.backtest import data
+from signal_engine.history import data
 
 
 def test_downcast_keeps_prices_exact():

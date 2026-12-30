@@ -16,7 +16,7 @@ import datetime as dt
 import pandas as pd
 import pytest
 
-from signal_engine.backtest import data
+from signal_engine.history import data
 from signal_engine.features.value_area import prev_session_value_area
 from signal_engine.pipeline.context import HistorifyLoader, RollingContext
 
@@ -166,7 +166,7 @@ class TestFailedOrPartialBackfill:
 
 class TestFailClosedAndReported:
     def test_an_unavailable_calendar_excludes_every_symbol(self, monkeypatch):
-        from signal_engine.backtest.data_readiness.calendar import CalendarError
+        from signal_engine.history.data_readiness.calendar import CalendarError
 
         _store(monkeypatch, {"PFC": [("2026-10-13", 337.0)]})
 

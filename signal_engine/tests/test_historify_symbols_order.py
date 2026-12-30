@@ -10,7 +10,7 @@ from __future__ import annotations
 import duckdb
 import pytest
 
-from signal_engine.backtest import data
+from signal_engine.history import data
 
 
 @pytest.fixture
