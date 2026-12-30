@@ -156,7 +156,7 @@ PROBLEMS="$(cd "$REPO" && printf '%s\n' "$NUMSTAT" | "${PY[@]}" -m signal_engine
   || give_up "outside what an unattended fix may change: $(echo "$PROBLEMS" | tr '\n' ';')"
 
 export PYTHONPATH="$WT" UV_PROJECT_ENVIRONMENT="$REPO/.venv" UV_NO_SYNC=1
-mapfile -t TESTS < <(git diff --cached --name-only --diff-filter=AM | grep -E '^(signal_engine/tests|test)/test_.*\.py$')
+mapfile -t TESTS < <(git diff --cached --name-only --diff-filter=AM | grep -E '^(signal_engine/tests/([a-z_]+/)?|test/)test_.*\.py$')
 mapfile -t SOURCES < <(git diff --cached --name-only | grep -vE '^(signal_engine/tests|test)/')
 [ "${#TESTS[@]}" -gt 0 ] || give_up "no test file was added or changed"
 
