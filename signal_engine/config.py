@@ -648,6 +648,10 @@ def _parse_mode_profiles(yml: dict) -> dict[str, dict]:
     }
 
 
+#: The one strategy whose profile carries the multi_tp_enabled switch and the optional tp2_r.
+MULTI_TP_STRATEGY = "BREAKINGTRADE-TAIL"
+
+
 def _parse_strategy_profiles(yml: dict) -> dict[str, dict]:
     """Per-strategy TP levels and product. Optional section — empty if missing."""
     raw_profiles = yml.get("strategy_profiles", {})
@@ -711,6 +715,32 @@ def _parse_strategy_profiles(yml: dict) -> dict[str, dict]:
                     f"number from 0 to 1 (fraction of R below TP1), got {buf!r}"
                 )
             entry["tp1_runner_sl_buffer"] = float(buf)
+        # Single switch for the BREAKINGTRADE-TAIL multi-TP booking (50% at TP1, runner stop at
+        # the plan entry, 90-minute main gate off). true = that behaviour; false = book-all: 100%
+        # exit at TP1, no runner stop, global no-progress main gate active. Required for the
+        # tail profile, rejected on any other (nothing else reads it). Strict boolean.
+        name = str(strategy_key).upper()
+        if "multi_tp_enabled" in profile:
+            flag = profile["multi_tp_enabled"]
+            if name != MULTI_TP_STRATEGY:
+                raise ConfigError(f"strategy_profiles.{name}.multi_tp_enabled is only supported for {MULTI_TP_STRATEGY}")
+            if not isinstance(flag, bool):
+                raise ConfigError(f"strategy_profiles.{name}.multi_tp_enabled must be true or false, got {flag!r}")
+            entry["multi_tp_enabled"] = flag
+        elif name == MULTI_TP_STRATEGY:
+            raise ConfigError(f"Missing required key 'strategy_profiles.{name}.multi_tp_enabled' in config.yaml")
+        # Optional second target for the remainder, in multiples of the planned R (TP1 = 1R).
+        # null/absent = off. Honoured only with multi_tp_enabled true. Tail profile only.
+        if profile.get("tp2_r") is not None:
+            r = profile["tp2_r"]
+            if name != MULTI_TP_STRATEGY:
+                raise ConfigError(f"strategy_profiles.{name}.tp2_r is only supported for {MULTI_TP_STRATEGY}")
+            if isinstance(r, bool) or not isinstance(r, (int, float)) or not 1.0 < r <= 10.0:
+                raise ConfigError(
+                    f"strategy_profiles.{name}.tp2_r must be a number above 1 and at most 10 "
+                    f"(multiple of planned R), got {r!r}"
+                )
+            entry["tp2_r"] = float(r)
         # Optional per-strategy EOD time, MIS profiles only; an absent key inherits the global
         # time_exit value (decisions log section 12). Integers only, same rules as time_exit.
         override = {k: profile[k] for k in ("time_exit_hour", "time_exit_minute") if k in profile}
@@ -1108,8 +1138,26 @@ def _profile_of(cfg, strategy: str):
     return profile if isinstance(profile, dict) else {}
 
 
+def multi_tp_active(cfg, strategy: str) -> bool:
+    """False only when the strategy's profile sets multi_tp_enabled: false (book-all at TP1)."""
+    return _profile_of(cfg, strategy).get("multi_tp_enabled") is not False
+
+
+def tp2_r_for(cfg, strategy: str) -> float | None:
+    """The optional TP2 multiple of planned R, or None (off, or multi_tp_enabled false)."""
+    if not multi_tp_active(cfg, strategy):
+        return None
+    r = _profile_of(cfg, strategy).get("tp2_r")
+    return float(r) if isinstance(r, (int, float)) and not isinstance(r, bool) else None
+
+
 def no_progress_main_gate_applies(cfg, strategy: str) -> bool:
-    """False only when the strategy's profile sets no_progress_main_gate_enabled: false."""
+    """False only when the profile sets no_progress_main_gate_enabled: false AND multi-TP is on.
+
+    multi_tp_enabled false is the book-all revert: the global 90-minute main gate applies again.
+    """
+    if not multi_tp_active(cfg, strategy):
+        return True
     return _profile_of(cfg, strategy).get("no_progress_main_gate_enabled") is not False
 
 

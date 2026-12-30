@@ -11,9 +11,11 @@ from signal_engine import config as cfgmod
 from signal_engine.config import (
     ConfigError,
     _parse_strategy_profiles,
+    multi_tp_active,
     no_progress_main_gate_applies,
     runner_sl_buffer,
     settings,
+    tp2_r_for,
 )
 from signal_engine.main import _finalize_partial_exit, _replace_runner_sl, _resolve_exit_qty
 from signal_engine.models import Direction, OrderStatus, TradeResult
@@ -230,3 +232,139 @@ class TestNoProgressMainGate:
         _np(tracker, pos, 100, 500.5)
         assert [g[2] for g in tracker._no_progress_gates(settings)] == [g[2] for g in before]
         assert "main" in [g[2] for g in before]
+
+
+def _cfg(**overrides):
+    """A settings stand-in whose tail profile is the real one with `overrides` applied."""
+    profile = dict(settings.strategy_profiles[TAIL], **overrides)
+    profiles = dict(settings.strategy_profiles, **{TAIL: profile})
+    return SimpleNamespace(
+        strategy_profiles=profiles,
+        tp1_runner_sl_buffer=settings.tp1_runner_sl_buffer,
+        use_extended_runner_tiers=settings.use_extended_runner_tiers,
+        bracket_enabled=True,
+    )
+
+
+class TestMultiTpSwitchLoader:
+    def test_real_config_has_the_switch_on_and_tp2_off(self):
+        assert settings.strategy_profiles[TAIL]["multi_tp_enabled"] is True
+        assert "tp2_r" not in settings.strategy_profiles[TAIL]  # null = off
+        assert multi_tp_active(settings, TAIL) is True
+        assert tp2_r_for(settings, TAIL) is None
+
+    def test_no_other_profile_carries_the_switch(self):
+        for name, profile in settings.strategy_profiles.items():
+            if name != TAIL:
+                assert "multi_tp_enabled" not in profile and "tp2_r" not in profile, name
+                assert multi_tp_active(settings, name) is True
+
+    @pytest.mark.parametrize("bad", ["true", "false", 0, 1, None])
+    def test_switch_must_be_a_real_bool(self, bad):
+        with pytest.raises(ConfigError, match="multi_tp_enabled"):
+            _parse_strategy_profiles({"strategy_profiles": {TAIL: {"product": "MIS", "multi_tp_enabled": bad}}})
+
+    def test_switch_is_required_for_tail(self):
+        with pytest.raises(ConfigError, match="multi_tp_enabled"):
+            _parse_strategy_profiles({"strategy_profiles": {TAIL: {"product": "MIS"}}})
+
+    @pytest.mark.parametrize("value", [True, False])
+    def test_switch_is_stored(self, value):
+        out = _parse_strategy_profiles(
+            {"strategy_profiles": {TAIL: {"product": "MIS", "multi_tp_enabled": value}}}
+        )
+        assert out[TAIL]["multi_tp_enabled"] is value
+
+    def test_switch_and_tp2_are_rejected_on_other_strategies(self):
+        for key, val in (("multi_tp_enabled", True), ("tp2_r", 2.0)):
+            with pytest.raises(ConfigError, match=key):
+                _parse_strategy_profiles({"strategy_profiles": {"ORB": {"product": "MIS", key: val}}})
+
+    @pytest.mark.parametrize("bad", [1.0, 0.5, 11, "2", True])
+    def test_tp2_r_must_be_a_multiple_above_one(self, bad):
+        with pytest.raises(ConfigError, match="tp2_r"):
+            _parse_strategy_profiles(
+                {"strategy_profiles": {TAIL: {"product": "MIS", "multi_tp_enabled": True, "tp2_r": bad}}}
+            )
+
+    def test_tp2_r_null_and_number(self):
+        base = {"product": "MIS", "multi_tp_enabled": True}
+        off = _parse_strategy_profiles({"strategy_profiles": {TAIL: dict(base, tp2_r=None)}})
+        assert "tp2_r" not in off[TAIL]
+        on = _parse_strategy_profiles({"strategy_profiles": {TAIL: dict(base, tp2_r=2)}})
+        assert on[TAIL]["tp2_r"] == 2.0
+
+
+class TestMultiTpSwitchFalse:
+    """false = the pre-2026-12-30 behaviour: full exit at TP1, no runner stop, 90-minute gate on."""
+
+    @pytest.mark.parametrize("qty", [1, 2, 3, 4, 5, 7, 101])
+    @pytest.mark.parametrize("pct", [0.5, None, 1.0])
+    def test_every_quantity_is_a_full_exit(self, qty, pct):
+        signal = SimpleNamespace(exit_qty_pct=pct, strategy=TAIL, tp_level="TP1")
+        with patch("signal_engine.main.settings", _cfg(multi_tp_enabled=False)):
+            assert _resolve_exit_qty(signal, _pos(qty)) == (qty, True)
+
+    def test_true_still_halves_and_keeps_qty_1_whole(self):
+        signal = SimpleNamespace(exit_qty_pct=None, strategy=TAIL, tp_level="TP1")  # config fallback
+        with patch("signal_engine.main.settings", _cfg(multi_tp_enabled=True)):
+            assert _resolve_exit_qty(signal, _pos(5)) == (2, False)
+            assert _resolve_exit_qty(signal, _pos(1)) == (1, True)
+
+    def test_other_strategy_partial_unaffected(self):
+        signal = SimpleNamespace(exit_qty_pct=0.5, strategy="ORB", tp_level="TP1")
+        with patch("signal_engine.main.settings", _cfg(multi_tp_enabled=False)):
+            assert _resolve_exit_qty(signal, _pos(5, strategy="ORB")) == (2, False)
+
+    @pytest.mark.asyncio
+    async def test_no_runner_stop_is_placed(self):
+        res = TradeResult(order_id="SL9", status=OrderStatus.SUCCESS, message="m")
+        pos = _pos(3)
+        with (
+            patch("signal_engine.main.place_sl_order", new_callable=AsyncMock, return_value=res) as place,
+            patch("signal_engine.main.settings", _cfg(multi_tp_enabled=False)),
+        ):
+            await _replace_runner_sl(pos, 3, "TP1")
+            await _replace_runner_sl(pos, 3, "TP1", override_sl=501.0)
+        place.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_true_places_the_runner_stop_at_entry(self):
+        res = TradeResult(order_id="SL9", status=OrderStatus.SUCCESS, message="m")
+        pos = _pos(3)
+        with (
+            patch("signal_engine.main.place_sl_order", new_callable=AsyncMock, return_value=res) as place,
+            patch("signal_engine.main.settings", _cfg(multi_tp_enabled=True)),
+        ):
+            await _replace_runner_sl(pos, 3, "TP1")
+        assert place.call_args.kwargs["sl_price"] == pytest.approx(500.0)
+
+    def test_main_gate_helper(self):
+        assert no_progress_main_gate_applies(_cfg(multi_tp_enabled=True), TAIL) is False
+        assert no_progress_main_gate_applies(_cfg(multi_tp_enabled=False), TAIL) is True
+        assert tp2_r_for(_cfg(multi_tp_enabled=False, tp2_r=2.0), TAIL) is None
+        assert tp2_r_for(_cfg(multi_tp_enabled=True, tp2_r=2.0), TAIL) == 2.0
+
+    def test_tracker_main_gate_fires_at_100_minutes_only_when_false(self):
+        for flag, expect_fire in ((True, False), (False, True)):
+            tracker = PositionTracker(_make_engine())
+            pos = _make_position(
+                symbol="SBIN", strategy=TAIL, entry_price=500.0, fill_price=500.0, sl=495.0, tp=505.0
+            )
+            tracker.register(pos)
+            pos.entry_time = datetime.now(_IST) - timedelta(minutes=100)
+            gates = tracker._no_progress_gates(settings)
+            real = _cfg(multi_tp_enabled=flag)
+            with patch("signal_engine.tracker.no_progress_main_gate_applies") as applies:
+                applies.side_effect = lambda _s, strat, real=real: no_progress_main_gate_applies(real, strat)
+                fired = tracker._evaluate_no_progress(
+                    pos, datetime.now(_IST), gates, {pos.symbol: BookEntry(1, 500.5)}, settings
+                )
+            assert (fired is not None and fired[5] == "main") is expect_fire
+
+    def test_poller_sends_100_percent(self):
+        from signal_engine.analysis.breakingtrade import tp_watch
+
+        with patch("signal_engine.config.settings", _cfg(multi_tp_enabled=False, tp2_r=2.0)):
+            levels, split = tp_watch._levels_for(TAIL)
+        assert levels == ("TP1",) and tp_watch._exit_qty_pct_of_remaining(split, 0) == 100.0

@@ -81,8 +81,10 @@ _LEVELS_BY_STRATEGY = {
 def _tp1_fraction(strategy: str) -> float:
     """The fraction of the position the strategy's profile books at TP1 (tp_levels.TP1), 1.0 if
     the profile sets none. A value outside (0, 1] is a config error, never a silent default."""
-    from signal_engine.config import settings
+    from signal_engine.config import multi_tp_active, settings
 
+    if not multi_tp_active(settings, strategy):
+        return 1.0  # multi_tp_enabled false: book-all at TP1
     profile = (getattr(settings, "strategy_profiles", None) or {}).get(strategy.upper(), {})
     fraction = (profile.get("tp_levels") or {}).get("TP1", 1.0)
     if not 0.0 < fraction <= 1.0:
@@ -100,7 +102,14 @@ def _levels_for(strategy: str) -> tuple:
     if strategy in _LEVELS_BY_STRATEGY:
         levels, _ = _LEVELS_BY_STRATEGY[strategy]
         fraction = _tp1_fraction(strategy)
-        return (levels, (1.0,) if fraction >= 1.0 else (fraction, 1.0 - fraction))
+        if fraction >= 1.0:
+            return (levels, (1.0,))
+        from signal_engine.config import settings, tp2_r_for
+
+        if tp2_r_for(settings, strategy) is not None:
+            # Optional TP2: closes whatever the runner still holds (last level = 100%).
+            return (("TP1", "TP2"), (fraction, 1.0 - fraction))
+        return (levels, (fraction, 1.0 - fraction))
     return (_LEVEL_SEQUENCE, DEFAULT_SPLIT)
 
 
@@ -115,13 +124,16 @@ def _next_level(last_level: str | None, levels: tuple = _LEVEL_SEQUENCE) -> str 
     return levels[idx + 1] if idx + 1 < len(levels) else None
 
 
-def _expected_price(entry: float, tp1: float, level: str, direction: str) -> float:
+def _expected_price(
+    entry: float, tp1: float, level: str, direction: str, multiplier: float | None = None
+) -> float:
     """Price of `level`, derived from TP1's R-distance - identical formula to main.py's
     _tp_level_price()/compute_next_tp(), so the level this module reports crossed is the exact
     same price the engine will independently derive when it processes the exit."""
     r_distance = abs(tp1 - entry)
     sign = 1 if direction == "LONG" else -1
-    return entry + sign * _LEVEL_MULTIPLIER[level] * r_distance
+    multiplier = _LEVEL_MULTIPLIER[level] if multiplier is None else multiplier
+    return entry + sign * multiplier * r_distance
 
 
 def _exit_qty_pct_of_remaining(split: tuple, level_index: int) -> float:
@@ -247,7 +259,12 @@ def check(captured_at: datetime) -> int:
             if ltp is None:
                 continue
 
-            expected = _expected_price(pos["entry"], pos["tp"], level, pos["direction"])
+            multiplier = None
+            if level == "TP2" and strategy in _LEVELS_BY_STRATEGY:
+                from signal_engine.config import settings, tp2_r_for
+
+                multiplier = tp2_r_for(settings, strategy)
+            expected = _expected_price(pos["entry"], pos["tp"], level, pos["direction"], multiplier)
             crossed = ltp >= expected if pos["direction"] == "LONG" else ltp <= expected
             if not crossed:
                 continue

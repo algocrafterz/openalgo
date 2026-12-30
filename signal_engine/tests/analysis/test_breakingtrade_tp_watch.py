@@ -563,6 +563,57 @@ class TestTailSingleLevel:
             message = conn.execute("SELECT message FROM outbox").fetchone()[0]
         assert "ExitQtyPct: 50.0" in message
 
+    def _profile(self, monkeypatch, **overrides):
+        from signal_engine.config import settings
+
+        profile = dict(settings.strategy_profiles["BREAKINGTRADE-TAIL"], **overrides)
+        monkeypatch.setitem(settings.strategy_profiles, "BREAKINGTRADE-TAIL", profile)
+
+    def _messages(self):
+        with alerts._connect() as conn:
+            return [r[0] for r in conn.execute("SELECT message FROM outbox ORDER BY rowid")]
+
+    def test_switch_false_exits_everything_at_tp1(self, monkeypatch):
+        self._profile(monkeypatch, multi_tp_enabled=False)
+        self._open("BREAKINGTRADE-TAIL")
+        monkeypatch.setattr(eod_summary, "fetch_ltp", lambda symbol, exchange="NSE": 520.5)
+        assert tp_watch.check(datetime(2026, 9, 7, 10, 40)) == 1
+        (message,) = self._messages()
+        assert "TPLevel: TP1" in message and "ExitQtyPct: 100.0" in message
+        assert tp_watch.check(datetime(2026, 9, 7, 10, 41)) == 0
+
+    def test_tp2_off_by_default_nothing_after_tp1(self, monkeypatch):
+        self._open("BREAKINGTRADE-TAIL")
+        monkeypatch.setattr(eod_summary, "fetch_ltp", lambda symbol, exchange="NSE": 600.0)
+        assert tp_watch.check(datetime(2026, 9, 7, 10, 40)) == 1
+        assert tp_watch.check(datetime(2026, 9, 7, 10, 41)) == 0
+
+    def test_tp2_closes_the_remainder_at_the_configured_multiple(self, monkeypatch):
+        # entry 505, TP1 520 (R = 15); tp2_r 2.5 -> TP2 at 542.5
+        self._profile(monkeypatch, tp2_r=2.5)
+        self._open("BREAKINGTRADE-TAIL")
+        prices = iter([520.5, 530.0, 542.5, 560.0])
+        monkeypatch.setattr(eod_summary, "fetch_ltp", lambda symbol, exchange="NSE": next(prices))
+        assert tp_watch.check(datetime(2026, 9, 7, 10, 40)) == 1  # TP1, 50%
+        assert tp_watch.check(datetime(2026, 9, 7, 10, 41)) == 0  # 530 < 542.5
+        assert tp_watch.check(datetime(2026, 9, 7, 10, 42)) == 1  # TP2, remainder
+        assert tp_watch.check(datetime(2026, 9, 7, 10, 43)) == 0  # nothing after TP2
+        first, second = self._messages()
+        assert "TPLevel: TP1" in first and "ExitQtyPct: 50.0" in first
+        assert "TPLevel: TP2" in second and "ExitQtyPct: 100.0" in second
+        assert parser.parse(second).exit_qty_pct == 1.0
+
+    def test_tp2_ignored_when_switch_false(self, monkeypatch):
+        self._profile(monkeypatch, multi_tp_enabled=False, tp2_r=2.5)
+        self._open("BREAKINGTRADE-TAIL")
+        monkeypatch.setattr(eod_summary, "fetch_ltp", lambda symbol, exchange="NSE": 600.0)
+        assert tp_watch.check(datetime(2026, 9, 7, 10, 40)) == 1
+        assert tp_watch.check(datetime(2026, 9, 7, 10, 41)) == 0
+
+    def test_tp2_not_used_when_tp1_books_everything(self, monkeypatch):
+        self._profile(monkeypatch, tp_levels={"TP1": 1.0}, tp2_r=2.5)
+        assert tp_watch._levels_for("BREAKINGTRADE-TAIL") == (("TP1",), (1.0,))
+
     def test_next_level_respects_a_single_level_ladder(self):
         assert tp_watch._next_level(None, ("TP1",)) == "TP1"
         assert tp_watch._next_level("TP1", ("TP1",)) is None

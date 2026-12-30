@@ -1254,10 +1254,25 @@ strategy_profiles:
     # NOT built yet: the 1R trail behind the best price (no stop-trailing loop covers outbox
     # positions; see the report). no_progress_main_gate_enabled false drops only the 90-minute
     # main gate for this strategy: the 20-minute loss-cut gate (progress < -0.80) stays on.
+    #
+    # SINGLE SWITCH multi_tp_enabled. One boolean controls all three effects:
+    #   true  = the behaviour above: (1) tp_watch exits tp_levels.TP1 (50%) at TP1, (2) the
+    #           remainder's stop moves to tp1_runner_sl_buffer (plan entry), (3) the 90-minute
+    #           no-progress main gate is dropped (no_progress_main_gate_enabled).
+    #   false = book-all, as before 2026-12-30: 100% exit at TP1 (any quantity, 1 included), no
+    #           runner stop is ever placed, and the global 90-minute main gate is active again.
+    #           tp_levels, tp1_runner_sl_buffer, no_progress_main_gate_enabled and tp2_r are
+    #           ignored while false. Restart the engine and the poller after changing it.
+    multi_tp_enabled: true
     tp_levels:
       TP1: 0.5
     tp1_runner_sl_buffer: 1.0
     no_progress_main_gate_enabled: false
+    # Optional second target for the remainder, in multiples of the planned R (TP1 = 1R; a number
+    # above 1, at most 10). null = off (default): the remainder rides to its stop or 14:45.
+    # Honoured only with multi_tp_enabled true. tp_watch then sends a TP2 exit (ExitQtyPct 100)
+    # for whatever is left; the runner stop stays in place until then.
+    tp2_r: null
     # 2026-12-29 owner rules: stops under 0.25% and entries outside Rs 250-10000 are declined
     # (both modes). min_rr 0.5 overrides the global risk.min_rr 0.75 for this strategy only
     # (validator._min_rr_for); a starting value, to be tuned after the first runs.

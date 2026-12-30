@@ -36,7 +36,13 @@ from signal_engine.api_client import (
     fetch_realised_pnl,
     fetch_trading_mode,
 )
-from signal_engine.config import eod_time_for, resolved_product, runner_sl_buffer, settings
+from signal_engine.config import (
+    eod_time_for,
+    multi_tp_active,
+    resolved_product,
+    runner_sl_buffer,
+    settings,
+)
 from signal_engine import db as _db
 from signal_engine.db import (
     EXIT_ENTRY_REJECTED_SLIPPAGE,
@@ -263,6 +269,10 @@ def _resolve_exit_qty(signal, pos: TrackedPosition) -> tuple[int, bool]:
 
     Returns (exit_qty, is_full_exit).
     """
+    # 0. multi_tp_enabled false (book-all): never a partial, whatever the signal carries
+    if not multi_tp_active(settings, signal.strategy):
+        return pos.quantity, True
+
     # 1. PineScript-provided ExitQtyPct takes priority
     _raw = getattr(signal, "exit_qty_pct", None)
     exit_pct = _raw if isinstance(_raw, (int, float)) else None
@@ -1960,6 +1970,11 @@ async def _replace_runner_sl(
     a flat TP1-sized buffer would sit proportionally tighter, and more exposed to a stop-hunt
     wick, against a level further out (e.g. only 15% of TP2's own distance vs 30% of TP1's).
     """
+    if not multi_tp_active(settings, pos.strategy):
+        # Book-all profile (multi_tp_enabled false): no partial exit exists, so no runner stop.
+        logger.warning(f"Runner SL for {pos.symbol} skipped: multi_tp_enabled is false for {pos.strategy}")
+        return
+
     is_long = pos.direction == Direction.LONG
     tighter = max if is_long else min
 
