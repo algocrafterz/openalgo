@@ -393,6 +393,7 @@ def enrich_trades(
                 **trade,
                 "cost": cost,
                 "cost_basis": charge_kind(trade),
+                **with_leg_bases({**trade, "cost": cost}),
                 "risk_amount": risk_amount,
                 "r_multiple": r_multiple,
                 "net_r_multiple": net_r_multiple,
@@ -628,6 +629,104 @@ def estimated_scenario(trades: list[dict]) -> dict | None:
             for (source, since), n in sorted(schedules.items(), key=lambda kv: str(kv[0]))
         ],
     }
+
+
+FLATTRADE_BASIS_LABEL = "Flattrade (zero brokerage)"
+SANDBOX_STRICT_BASIS_LABEL = "Sandbox rate card (strict)"
+
+
+def _is_ledger_leg(trade: dict) -> bool:
+    """A fill-derived leg: the only rows that carry both charge bases from the same fills."""
+    return trade.get("source") == "fill-derived"
+
+
+def _leg_bases(trade: dict) -> tuple[float | None, float | None]:
+    """(flattrade estimate, strict) charge of one fill-derived leg, each None when unknown.
+
+    Flattrade is the dated-schedule estimate of the same fill (`estimated_charges`, zero
+    brokerage). Strict is the leg's own `cost`: the sandbox's recorded debit (0.1% brokerage
+    per order capped at Rs 20, rounded STT and stamp), or the typical-rate stand-in when the
+    page's estimate switch is on and none was recorded.
+    """
+    flat = trade.get("estimated_charges")
+    strict = trade.get("cost") if "cost" in trade else trade.get("charges")
+    return (
+        None if flat is None else float(flat),
+        None if strict is None else float(strict),
+    )
+
+
+def with_leg_bases(trade: dict) -> dict:
+    """The per-trade fields of both charge bases (all None for a row that is not fill-derived)."""
+    flat, strict = _leg_bases(trade) if _is_ledger_leg(trade) else (None, None)
+    pnl = float(trade["realized_pnl"])
+    return {
+        "charges_flattrade_estimate": None if flat is None else round(flat, 2),
+        "net_flattrade_estimate": None if flat is None else net_rupees(pnl, flat),
+        "charges_sandbox_strict": None if strict is None else round(strict, 2),
+        "net_sandbox_strict": None if strict is None else net_rupees(pnl, strict),
+    }
+
+
+def _basis_totals(
+    trades: list[dict], index: int
+) -> tuple[float | None, float | None, float | None]:
+    """(charges, net, net win rate) of the legs under one basis (0 flattrade, 1 strict).
+
+    Charges and net are None unless every leg is priced: a partial sum would read cheaper
+    than the day was. The win rate covers the priced legs, as the page's net win rate does.
+    """
+    pairs = [(float(t["realized_pnl"]), _leg_bases(t)[index]) for t in trades]
+    priced = [(pnl, c) for pnl, c in pairs if c is not None]
+    wins = sum(1 for pnl, c in priced if pnl - c > 0)
+    win_rate = round(100.0 * wins / len(priced), 2) if priced else None
+    if not pairs or len(priced) != len(pairs):
+        return None, None, win_rate
+    charges = sum(c for _, c in priced)
+    return rupees(charges), net_rupees(sum(p for p, _ in priced), charges), win_rate
+
+
+def charge_bases(enriched: list[dict]) -> dict:
+    """Both charge bases over the same fill-derived legs, as flat, clearly named fields.
+
+    `charges_flattrade_estimate` / `net_flattrade_estimate`: Flattrade schedule with zero
+    brokerage (an estimate, unconfirmed). `charges_sandbox_strict` / `net_sandbox_strict`: the
+    sandbox rate card. Both come from the same legs, so their gross is identical. Every value is
+    None when there is no fill-derived leg (strategy-book and live rows have one estimated
+    basis only). The existing `est_costs` / `net_after_costs` fields are not changed.
+    """
+    legs = [t for t in enriched if _is_ledger_leg(t)]
+    if not legs:
+        return {
+            "bases_legs": 0,
+            "bases_gross": None,
+            "charges_flattrade_estimate": None,
+            "net_flattrade_estimate": None,
+            "net_win_rate_flattrade_estimate": None,
+            "charges_sandbox_strict": None,
+            "net_sandbox_strict": None,
+            "net_win_rate_sandbox_strict": None,
+        }
+    flat_charges, flat_net, flat_win = _basis_totals(legs, 0)
+    strict_charges, strict_net, strict_win = _basis_totals(legs, 1)
+    return {
+        "bases_legs": len(legs),
+        "bases_gross": rupees(sum(float(t["realized_pnl"]) for t in legs)),
+        "charges_flattrade_estimate": flat_charges,
+        "net_flattrade_estimate": flat_net,
+        "net_win_rate_flattrade_estimate": flat_win,
+        "charges_sandbox_strict": strict_charges,
+        "net_sandbox_strict": strict_net,
+        "net_win_rate_sandbox_strict": strict_win,
+    }
+
+
+def flattrade_costed(enriched: list[dict]) -> list[dict]:
+    """Copies of `enriched` whose `cost` is the Flattrade estimate, for the net series.
+
+    A fill-derived leg with no estimate gets cost None (never 0); other rows keep their cost.
+    """
+    return [{**t, "cost": _leg_bases(t)[0]} if _is_ledger_leg(t) else t for t in enriched]
 
 
 def _slippage_metrics(enriched: list[dict]) -> dict:

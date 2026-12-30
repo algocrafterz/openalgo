@@ -21,7 +21,10 @@ from database.strategy_book_db import StrategyBookUnavailable, get_strategy_legs
 from services import fill_accounting
 from services.holdings_service import get_holdings
 from services.positionbook_service import get_positionbook
-from services.strategy_daily_performance_service import get_last_session
+from services.strategy_daily_performance_service import (
+    get_last_session,
+    get_session_charge_bases,
+)
 from services.strategy_pnl_service import pnl_from_book
 from utils.logging import get_logger
 from utils.session import get_trading_session_date
@@ -140,4 +143,9 @@ def get_strategy_performance(
     }
     if fill_accounting.page_source_enabled(current_mode):
         body["data_quality"] = fill_accounting.data_quality(session_date, session_date)
+        bases = get_session_charge_bases(current_mode, session_date)
+        if bases is not None:
+            body["charge_bases"] = bases["total"]
+            for strategy in strategies:
+                strategy["charge_bases"] = bases["strategies"].get(strategy["strategy"])
     return True, body, 200

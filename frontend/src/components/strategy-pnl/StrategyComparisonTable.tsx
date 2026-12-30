@@ -94,6 +94,18 @@ export function StrategyComparisonTable({
             >
               Net per trade
             </TableHead>
+            <TableHead
+              className="text-right"
+              title="Flattrade schedule with zero brokerage, an estimate"
+            >
+              Net, Flattrade (zero brokerage)
+            </TableHead>
+            <TableHead
+              className="text-right"
+              title="Sandbox rate card: 0.1% brokerage per order, capped at Rs 20"
+            >
+              Net, Sandbox rate card (strict)
+            </TableHead>
             <TableHead className="text-right">Win rate (net)</TableHead>
             <TableHead className="text-right">Profit factor (net)</TableHead>
             <TableHead
@@ -150,6 +162,16 @@ export function StrategyComparisonTable({
               </TableCell>
               <TableCell className={cn('text-right font-mono', pnlClass(row.net_per_trade ?? 0))}>
                 {row.net_per_trade == null ? dash : `${money(row.net_per_trade)}${estSuffix(row)}`}
+              </TableCell>
+              <TableCell
+                className={cn('text-right font-mono', pnlClass(row.net_flattrade_estimate ?? 0))}
+              >
+                {row.net_flattrade_estimate == null ? dash : money(row.net_flattrade_estimate)}
+              </TableCell>
+              <TableCell
+                className={cn('text-right font-mono', pnlClass(row.net_sandbox_strict ?? 0))}
+              >
+                {row.net_sandbox_strict == null ? dash : money(row.net_sandbox_strict)}
               </TableCell>
               <TableCell className="text-right font-mono">
                 {row.net_win_rate == null ? dash : `${row.net_win_rate.toFixed(1)}%`}

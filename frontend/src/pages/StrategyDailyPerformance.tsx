@@ -16,6 +16,7 @@ import { DataQualityBanner } from '@/components/DataQualityBanner'
 import { DiscretionaryPerformance } from '@/components/discretionary-pnl/DiscretionaryPerformance'
 import { SourceSelector } from '@/components/discretionary-pnl/SourceSelector'
 import { StrategyModeBadge } from '@/components/StrategyModeBadge'
+import { ChargeBasesCard } from '@/components/strategy-pnl/ChargeBasesCard'
 import { CloseBreakdowns } from '@/components/strategy-pnl/CloseBreakdowns'
 import { EdgeCheckCard } from '@/components/strategy-pnl/EdgeCheckCard'
 import {
@@ -754,6 +755,7 @@ export default function StrategyDailyPerformance() {
         />
       ) : (
         <>
+          <ChargeBasesCard bases={daily} formatCurrency={formatCurrency} />
           {isToday ? (
             <SessionSummary daily={daily} formatCurrency={formatCurrency} />
           ) : (

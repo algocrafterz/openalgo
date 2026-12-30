@@ -36,11 +36,13 @@ from services.strategy_metrics_service import (
 )
 from services.strategy_trade_enrichment import (
     add_excursions,
+    charge_bases,
     charges_basis,
     enrich_trades,
     entry_hour_breakdown,
     estimate_trade_costs,
     estimated_scenario,
+    flattrade_costed,
     hold_bucket_breakdown,
     hold_stats,
     hour_breakdown,
@@ -49,6 +51,7 @@ from services.strategy_trade_enrichment import (
     summarize_costs,
     summarize_enrichment,
     symbol_breakdown,
+    trade_costs,
     typical_estimate_note,
     weekday_breakdown,
     with_export_fields,
@@ -229,6 +232,15 @@ def get_daily_performance(
         metrics["equity_curve"], enriched
     )
     response["daily_pnl_net"] = net_daily_pnl(metrics["daily_pnl"], enriched)
+    # Both charge bases over the same fills, as added fields; the fields above keep their meaning.
+    response.update(charge_bases(enriched))
+    flattrade_legs = flattrade_costed(enriched)
+    response["equity_curve_net_flattrade_estimate"], response["equity_net_flattrade_coverage"] = (
+        net_equity_curve(metrics["equity_curve"], flattrade_legs)
+    )
+    response["daily_pnl_net_flattrade_estimate"] = net_daily_pnl(
+        metrics["daily_pnl"], flattrade_legs
+    )
     response["verdict"] = response["insights"]["verdict"]
     if capital is not None:
         response["capital_view"] = compute_capital_view(
@@ -463,6 +475,7 @@ def get_strategy_comparison(
                 "edge_preliminary_reason": edge["edge_preliminary_reason"],
                 "edge_preliminary_label": edge["edge_preliminary_label"],
                 "charges_estimate": estimated_scenario(trades_in_range),
+                **charge_bases(enriched_by_strategy[name]),
             }
         )
 
@@ -486,6 +499,9 @@ def get_strategy_comparison(
         row.update(extras["per_strategy"].get(row["strategy"], {}))
     rows.sort(key=lambda r: r["net_profit"], reverse=True)
 
+    portfolio = extras["portfolio"]
+    if portfolio is not None:
+        portfolio = {**portfolio, **charge_bases(enriched_all)}
     mode_comparison = _mode_comparison(
         mode, enriched_by_strategy, include, exclude, start_date, end_date
     )
@@ -499,7 +515,7 @@ def get_strategy_comparison(
             "included": sorted(by_strategy),
             "excluded": sorted(set(exclude or ())),
             "strategies": rows,
-            "portfolio": extras["portfolio"],
+            "portfolio": portfolio,
             "correlation": extras["correlation"],
             "contribution": extras["contribution"],
             "mode_comparison": mode_comparison,
@@ -544,6 +560,30 @@ def get_excursion_quality(
     with_excursions, _covered, _total = add_excursions(enriched, start_date, end_date)
     body["excursions"] = excursion_report(with_excursions)
     return True, body, 200
+
+
+def get_session_charge_bases(mode: str, session_date: str) -> dict[str, Any] | None:
+    """Both charge bases for the closed legs of one session, per strategy and combined.
+
+    For the live P&L page. Only the fill-derived Sandbox ledger carries both bases from the
+    same fills; any other source, or a read failure, gives None and the page shows none.
+    """
+    try:
+        if not fill_accounting.page_source_enabled(mode):
+            return None
+        day = [t for t in get_closed_trades(mode=mode) if t["trade_date"] == session_date]
+        priced = [{**t, "cost": c} for t, c in zip(day, trade_costs(day), strict=True)]
+        by_strategy: dict[str, list[dict]] = defaultdict(list)
+        for t in priced:
+            by_strategy[t["strategy"]].append(t)
+        return {
+            "date": session_date,
+            "strategies": {name: charge_bases(rows) for name, rows in sorted(by_strategy.items())},
+            "total": charge_bases(priced),
+        }
+    except Exception:
+        logger.exception("Could not compute the charge bases of the session")
+        return None
 
 
 def get_last_session(mode: str | None = None) -> dict[str, Any] | None:

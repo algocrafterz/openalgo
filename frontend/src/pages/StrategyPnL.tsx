@@ -14,6 +14,7 @@ import {
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import {
+  type ChargeBasesFields,
   type StrategyDailyPerformance,
   type StrategyLeg,
   type StrategyPnl,
@@ -22,6 +23,7 @@ import {
 import { DataHealthBanner } from '@/components/DataHealthBanner'
 import { DataQualityBanner } from '@/components/DataQualityBanner'
 import { StrategyModeBadge } from '@/components/StrategyModeBadge'
+import { ChargeBasesTable } from '@/components/strategy-pnl/ChargeBasesCard'
 import { HoldStatsRow } from '@/components/strategy-pnl/HoldStats'
 import { SessionSummary } from '@/components/strategy-pnl/SessionSummary'
 import { SessionTrades } from '@/components/strategy-pnl/SessionTrades'
@@ -221,6 +223,15 @@ function StrategyRow({
           />
         </div>
       </button>
+      {strategy.charge_bases?.bases_legs ? (
+        <div className="mt-3 pl-7" data-testid={`strategy-charge-bases-${strategy.strategy}`}>
+          <ChargeBasesTable
+            bases={strategy.charge_bases}
+            formatCurrency={formatCurrency}
+            title="Closed legs today, after charges"
+          />
+        </div>
+      ) : null}
       {isOpen && (
         <div className="mt-4 pl-7 overflow-x-auto">
           <LegsTable legs={strategy.legs} formatCurrency={formatCurrency} />
@@ -233,9 +244,11 @@ function StrategyRow({
 function PortfolioTotal({
   strategies,
   formatCurrency,
+  bases,
 }: {
   strategies: StrategyPnl[]
   formatCurrency: (v: number) => string
+  bases?: ChargeBasesFields | null
 }) {
   const totals = useMemo(
     () =>
@@ -270,6 +283,15 @@ function PortfolioTotal({
             />
           </div>
         </div>
+        {bases?.bases_legs ? (
+          <div className="mt-3" data-testid="portfolio-charge-bases">
+            <ChargeBasesTable
+              bases={bases}
+              formatCurrency={formatCurrency}
+              title="Closed legs today, all strategies, after charges"
+            />
+          </div>
+        ) : null}
       </CardContent>
     </Card>
   )
@@ -496,7 +518,11 @@ export default function StrategyPnL() {
       )}
 
       {strategies.length > 0 && (
-        <PortfolioTotal strategies={strategies} formatCurrency={formatCurrency} />
+        <PortfolioTotal
+          strategies={strategies}
+          formatCurrency={formatCurrency}
+          bases={data?.charge_bases}
+        />
       )}
 
       <Card>

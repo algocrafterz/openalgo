@@ -221,7 +221,7 @@ describe('one verdict per strategy', () => {
 })
 
 describe('strategy comparison table', () => {
-  it('has exactly the thirteen columns', async () => {
+  it('has exactly the fifteen columns (two charge-basis net columns added)', async () => {
     renderPage()
     const table = await screen.findByTestId('comparison-table')
     const headers = within(table)
@@ -232,6 +232,8 @@ describe('strategy comparison table', () => {
       'Verdict',
       'Net P&L',
       'Net per trade',
+      'Net, Flattrade (zero brokerage)',
+      'Net, Sandbox rate card (strict)',
       'Win rate (net)',
       'Profit factor (net)',
       'Max drawdown (net, Rs, by day)',

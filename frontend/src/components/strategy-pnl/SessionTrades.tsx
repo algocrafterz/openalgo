@@ -79,6 +79,15 @@ export function SessionTrades({
               <TableHead className="text-right">Exit</TableHead>
               <TableHead className="text-right">Gross P&amp;L</TableHead>
               <TableHead className="text-right">Net P&amp;L</TableHead>
+              <TableHead
+                className="text-right"
+                title="Flattrade schedule, zero brokerage (estimate)"
+              >
+                Net, Flattrade (zero brokerage)
+              </TableHead>
+              <TableHead className="text-right" title="Sandbox rate card, strict">
+                Net, Sandbox rate card (strict)
+              </TableHead>
               <TableHead className="text-right">R</TableHead>
               <TableHead className="text-right" title={MFE_HINT}>
                 MFE
@@ -112,6 +121,18 @@ export function SessionTrades({
                   )}
                 >
                   {t.cost == null ? '—' : formatCurrency(t.realized_pnl - t.cost)}
+                </TableCell>
+                <TableCell
+                  className={cn('text-right font-mono', pnlClass(t.net_flattrade_estimate ?? 0))}
+                >
+                  {t.net_flattrade_estimate == null
+                    ? '—'
+                    : formatCurrency(t.net_flattrade_estimate)}
+                </TableCell>
+                <TableCell
+                  className={cn('text-right font-mono', pnlClass(t.net_sandbox_strict ?? 0))}
+                >
+                  {t.net_sandbox_strict == null ? '—' : formatCurrency(t.net_sandbox_strict)}
                 </TableCell>
                 <TableCell className={cn('text-right font-mono', pnlClass(t.r_multiple ?? 0))}>
                   {fmtR(t.r_multiple)}

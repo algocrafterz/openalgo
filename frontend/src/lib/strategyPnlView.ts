@@ -1,8 +1,46 @@
-import type { ChargesEstimateNote, VerdictExclusions } from '@/api/strategyPnl'
+import type { ChargeBasesFields, ChargesEstimateNote, VerdictExclusions } from '@/api/strategyPnl'
 
 /** Today in IST as YYYY-MM-DD - the platform trades Indian markets only. */
 export function todayIst(): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date())
+}
+
+export interface ChargeBasisRow {
+  key: 'flattrade' | 'strict'
+  label: string
+  hint: string
+  charges: number | null
+  net: number | null
+  winRate: number | null
+}
+
+export const FLATTRADE_LABEL = 'Flattrade (zero brokerage)'
+export const STRICT_LABEL = 'Sandbox rate card (strict)'
+
+/**
+ * The two charge-basis rows of one scope, from the same fills; null when the scope has no
+ * fill-derived leg (no second basis exists, so none is shown).
+ */
+export function chargeBasisRows(f: ChargeBasesFields | null | undefined): ChargeBasisRow[] | null {
+  if (!f || !f.bases_legs) return null
+  return [
+    {
+      key: 'flattrade',
+      label: FLATTRADE_LABEL,
+      hint: 'Flattrade schedule estimate, unconfirmed',
+      charges: f.charges_flattrade_estimate ?? null,
+      net: f.net_flattrade_estimate ?? null,
+      winRate: f.net_win_rate_flattrade_estimate ?? null,
+    },
+    {
+      key: 'strict',
+      label: STRICT_LABEL,
+      hint: '0.1% brokerage per order, capped at Rs 20',
+      charges: f.charges_sandbox_strict ?? null,
+      net: f.net_sandbox_strict ?? null,
+      winRate: f.net_win_rate_sandbox_strict ?? null,
+    },
+  ]
 }
 
 /** "09:00-10:00" for an exit-hour bucket. */

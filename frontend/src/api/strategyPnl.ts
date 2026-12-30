@@ -118,6 +118,8 @@ export interface StrategyLeg {
 
 export interface StrategyPnl {
   strategy: string
+  /** Both charge bases for today's closed legs; absent unless the Sandbox ledger is the source. */
+  charge_bases?: ChargeBasesFields | null
   realized: number
   today_realized: number
   unrealized: number
@@ -144,6 +146,7 @@ export interface StrategyPnlResponse {
   data_health?: DataHealth
   data_quality?: DataQuality
   last_session?: LastSession | null
+  charge_bases?: ChargeBasesFields | null
 }
 
 export type PerformancePeriod = '1d' | '7d' | '15d' | '30d' | '90d' | 'ytd' | 'all' | 'custom'
@@ -477,6 +480,23 @@ export interface ChargesEstimateFields {
   charges_estimate_last_date?: string | null
 }
 
+/**
+ * Both charge bases over the same fill-derived legs. Flattrade is the dated-schedule estimate
+ * with zero brokerage (unconfirmed); strict is the Sandbox rate card (0.1% brokerage per order,
+ * capped at Rs 20). All values are null when no leg is fill-derived or a leg could not be priced.
+ */
+export interface ChargeBasesFields {
+  bases_legs?: number
+  /** Gross P&L of the legs behind both bases (identical for both). */
+  bases_gross?: number | null
+  charges_flattrade_estimate?: number | null
+  net_flattrade_estimate?: number | null
+  net_win_rate_flattrade_estimate?: number | null
+  charges_sandbox_strict?: number | null
+  net_sandbox_strict?: number | null
+  net_win_rate_sandbox_strict?: number | null
+}
+
 /** Page-level note: which dates rest on typical Sandbox charge rates. */
 export interface ChargesEstimateNote {
   legs: number
@@ -514,6 +534,7 @@ export interface PreliminaryEdgeFields {
 
 export interface StrategyDailyPerformance
   extends ChargesEstimateFields,
+    ChargeBasesFields,
     PreliminaryRatioFields,
     PreliminaryEdgeFields {
   /** Present when any net figure rests on typical-rate charge estimates. */
@@ -588,6 +609,9 @@ export interface StrategyDailyPerformance
   ratio_trades_total?: number
   /** Net P&L per calendar day on the dates of daily_pnl; null on a day with an unknown charge. */
   daily_pnl_net?: NetDailyPnlPoint[]
+  /** The same series on the Flattrade (zero brokerage) estimate; the charts stay on the strict basis. */
+  daily_pnl_net_flattrade_estimate?: NetDailyPnlPoint[]
+  equity_curve_net_flattrade_estimate?: EquityPoint[]
   verdict?: StrategyVerdict
   edge_trades_total?: number
   /** Charges as a percent of gross P&L (winners less losers); null unless gross P&L > 0. */
@@ -717,7 +741,15 @@ export interface BrokerCharges {
   charges_pct_of_gross: number | null
 }
 
-export interface PerformanceTrade {
+/** One leg under both charge bases (null for a row that is not fill-derived). */
+export interface ChargeBasesTradeFields {
+  charges_flattrade_estimate?: number | null
+  net_flattrade_estimate?: number | null
+  charges_sandbox_strict?: number | null
+  net_sandbox_strict?: number | null
+}
+
+export interface PerformanceTrade extends ChargeBasesTradeFields {
   strategy: string
   broker?: string
   symbol: string
@@ -743,6 +775,7 @@ export interface PerformanceTrade {
 
 export interface StrategyComparisonRow
   extends ChargesEstimateFields,
+    ChargeBasesFields,
     PreliminaryRatioFields,
     PreliminaryEdgeFields {
   calmar_ratio?: number | null
@@ -801,7 +834,7 @@ export interface StrategyComparisonRow
   overall_note?: string | null
 }
 
-export interface ComparisonPortfolio {
+export interface ComparisonPortfolio extends ChargeBasesFields {
   charges_include_estimate?: boolean
   verdict?: StrategyVerdict
   /** Null when any trade's charge is unknown (charges_known false); never a subset or 0. */
