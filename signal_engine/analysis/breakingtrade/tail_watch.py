@@ -38,10 +38,12 @@ checking the intraday-breakingtrade-tail-<phase> channel entry, which has no Tel
 from __future__ import annotations
 
 import re
+import time as _time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 
-from signal_engine.analysis.breakingtrade import alerts, trigger
+from signal_engine.analysis.breakingtrade import alerts, table_freshness, trigger
 from signal_engine.analysis.breakingtrade.extractor import parse_tail_tpo
 
 STRATEGY = "BREAKINGTRADE-TAIL"
@@ -287,11 +289,97 @@ def _frame_prices(frame) -> dict:
         return {}
 
 
+NO_QUOTE = "no live quote"
+
+
+@dataclass(frozen=True)
+class _Check:
+    """What the bars and quote checks decided for one symbol (computed off the main thread)."""
+
+    kind: str  # "defer" | "skip" | "plan"
+    why: str = ""
+    plan: object = None
+    ltp: float | None = None
+    entry: float | None = None
+    sl: float | None = None
+    tp: float | None = None
+
+
+def _live_quote(symbol: str, attempts: int, pause: float) -> float | None:
+    """The live quote, retried up to `attempts` times. None when none came back."""
+    from signal_engine.analysis.breakingtrade import eod_summary
+
+    for attempt in range(attempts):
+        ltp = eod_summary.fetch_ltp(symbol)
+        if ltp is not None and ltp > 0:
+            return ltp
+        if attempt < attempts - 1 and pause > 0:
+            _time.sleep(pause)
+    return None
+
+
+def _check_symbol(symbol: str, pick: TailPick, now: datetime, profile: dict, cfg) -> _Check:
+    """Bars, plan and live-quote checks for one symbol. Touches no database, prints nothing, so
+    several can run at once; the caller records the outcome."""
+    from signal_engine.analysis.breakingtrade import validate
+
+    try:
+        bars = validate.fetch_bars(symbol, now)
+    except Exception as exc:  # noqa: BLE001 - no bars yet: defer, do not consume
+        return _Check("defer", f"bars unavailable: {exc}")
+    ohlc = trigger.tpo_ohlc(bars, pick.letter)
+    if ohlc is None:
+        return _Check("defer", "TPO bars not complete yet")
+    # The stop checks come before the quote in plan_trade_tail, so a plan that fails them is
+    # settled without a quote request. Only a plan that needs the quote asks for one.
+    plan, reason = trigger.plan_trade_tail(
+        symbol, pick.side, pick.letter, ohlc, None, now, profile["min_sl_pct"]
+    )
+    ltp = None
+    if plan is None and reason == NO_QUOTE:
+        ltp = _live_quote(symbol, cfg.tail_quote_attempts, cfg.tail_quote_retry_seconds)
+        if ltp is None:
+            # A missing quote is not a reason to give the stock up: it stays undecided and the
+            # next burst poll asks again, inside the late window.
+            return _Check("defer", f"{NO_QUOTE} after {cfg.tail_quote_attempts} attempts")
+        plan, reason = trigger.plan_trade_tail(
+            symbol, pick.side, pick.letter, ohlc, ltp, now, profile["min_sl_pct"]
+        )
+    if plan is None:
+        stop = ohlc.low if pick.side == "buy" else ohlc.high
+        target = ohlc.close + (ohlc.close - stop)
+        return _Check("skip", reason, entry=ohlc.close, sl=stop, tp=target)
+    return _Check("plan", plan=plan, ltp=ltp)
+
+
+def _run_checks(candidates: list, now: datetime, profile: dict, cfg) -> list:
+    """_check_symbol for every candidate, at most cfg.tail_check_concurrency at a time, results
+    in candidate order."""
+
+    def one(item) -> _Check:
+        symbol, pick, _quote = item
+        try:
+            return _check_symbol(symbol, pick, now, profile, cfg)
+        except Exception as exc:  # noqa: BLE001 - one symbol's failure must not drop the burst
+            return _Check("defer", f"check failed: {type(exc).__name__}: {exc}")
+
+    if len(candidates) <= 1 or cfg.tail_check_concurrency <= 1:
+        return [one(item) for item in candidates]
+    workers = min(cfg.tail_check_concurrency, len(candidates))
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="tail-check") as pool:
+        return list(pool.map(one, candidates))
+
+
 def emit(frame, captured_at: datetime, now: datetime) -> int:
     """Queue a BREAKINGTRADE-TAIL entry for every stock whose first B-E tail just closed.
 
     `frame` is the market-profile snapshot (needs symbol, price, tail_tpo), `captured_at` the
-    vendor's timestamp for it, `now` the IST wall clock. Returns how many entries were queued.
+    vendor's timestamp for it (its first row), `now` the IST wall clock. Whether the vendor data
+    is past the TPO close is judged on each row's OWN time (table_freshness), because the vendor
+    refreshes rows progressively; `captured_at` is used only for a frame with no row times.
+    The bars and quote checks of one burst run concurrently (breakingtrade_latency.
+    tail_check_concurrency); every decision is then recorded in frame order. Returns how many
+    entries were queued.
     """
     if now.time() >= ENTRY_CUTOFF:
         # No entry any more. A tail deferred earlier and never decided is recorded as expired
@@ -306,13 +394,19 @@ def emit(frame, captured_at: datetime, now: datetime) -> int:
     if not alerts.tail_enabled():
         return 0
 
-    from signal_engine.analysis.breakingtrade import eod_summary, validate
+    from signal_engine import latency_config
 
+    cfg = latency_config.get()
     profile = _profile()
     day = now.strftime("%Y-%m-%d")
     sent = 0
     prices = frame["price"] if "price" in frame.columns else [None] * len(frame)
-    for symbol, price, tail_tpo in zip(frame["symbol"], prices, frame["tail_tpo"], strict=False):
+    times = table_freshness.row_times(frame)
+    candidates = []  # (symbol, pick, quote) that need the bars and quote checks
+    seen: set = set()
+    for index, (symbol, price, tail_tpo) in enumerate(
+        zip(frame["symbol"], prices, frame["tail_tpo"], strict=False)
+    ):
         pick = first_tail(parse_tail_tpo(tail_tpo))
         if pick is None:
             continue
@@ -320,11 +414,13 @@ def emit(frame, captured_at: datetime, now: datetime) -> int:
         if now < end:
             continue  # still forming: not consumed, looked at again after the close
         symbol = str(symbol)
-        if alerts.tail_decided_today(symbol, day):
+        if symbol in seen or alerts.tail_decided_today(symbol, day):
             continue
-        if captured_at < end:
-            # Closed by the wall clock, but the vendor's data predates the close: not consumed,
-            # looked at again on the next poll.
+        seen.add(symbol)
+        row_at = captured_at if times is None else times[index]
+        if row_at is None or row_at < end:
+            # Closed by the wall clock, but this row's vendor data predates the close: not
+            # consumed, looked at again on the next poll.
             _defer(symbol, pick, "vendor data not yet past the TPO close", day)
             continue
         quote = _price(price)
@@ -342,26 +438,18 @@ def emit(frame, captured_at: datetime, now: datetime) -> int:
         if quote is not None and not _in_band(quote, profile):
             _skip(symbol, pick, f"price {quote:g} outside the band", now, entry=quote)
             continue
+        candidates.append((symbol, pick, quote))
 
-        try:
-            bars = validate.fetch_bars(symbol, now)
-        except Exception as exc:  # noqa: BLE001 - no bars yet: defer, do not consume
-            _defer(symbol, pick, f"bars unavailable: {exc}", day)
+    for (symbol, pick, _quote), check in zip(
+        candidates, _run_checks(candidates, now, profile, cfg), strict=True
+    ):
+        if check.kind == "defer":
+            _defer(symbol, pick, check.why, day)
             continue
-        ohlc = trigger.tpo_ohlc(bars, pick.letter)
-        if ohlc is None:
-            _defer(symbol, pick, "TPO bars not complete yet", day)
+        if check.kind == "skip":
+            _skip(symbol, pick, check.why, now, entry=check.entry, sl=check.sl, tp=check.tp)
             continue
-
-        ltp = eod_summary.fetch_ltp(symbol)
-        plan, reason = trigger.plan_trade_tail(
-            symbol, pick.side, pick.letter, ohlc, ltp, now, profile["min_sl_pct"]
-        )
-        if plan is None:
-            stop = ohlc.low if pick.side == "buy" else ohlc.high
-            target = ohlc.close + (ohlc.close - stop)
-            _skip(symbol, pick, reason, now, entry=ohlc.close, sl=stop, tp=target)
-            continue
+        plan = check.plan
         if not _in_band(plan.entry, profile):
             _skip(
                 symbol, pick, f"entry {plan.entry:g} outside the band", now,
@@ -373,7 +461,7 @@ def emit(frame, captured_at: datetime, now: datetime) -> int:
             print(
                 f"  tail: queued {STRATEGY} {'LONG' if plan.direction == 'up' else 'SHORT'} "
                 f"{symbol} TPO {pick.letter} entry {plan.entry} SL {plan.stop} "
-                f"TP {plan.targets[0]} ltp {ltp}"
+                f"TP {plan.targets[0]} ltp {plan.ltp}"
             )
     return sent
 

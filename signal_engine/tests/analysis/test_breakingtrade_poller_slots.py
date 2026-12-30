@@ -60,6 +60,29 @@ def _own_instance_lock(monkeypatch, tmp_path):
     monkeypatch.setattr(poller, "_INSTANCE_LOCK_PATH", str(tmp_path / "poller.lock"))
 
 
+def _latency_cfg(**changes):
+    from signal_engine import latency_config
+
+    base = dict(
+        tail_settled_min_fresh_share=0.90,
+        tail_burst_hard_timeout_minutes=6,
+        tail_burst_interval_seconds=60,
+        tail_check_concurrency=6,
+        tail_quote_attempts=3,
+        tail_quote_retry_seconds=0.0,
+        trading_mode_cache_seconds=3.0,
+    )
+    base.update(changes)
+    return latency_config.LatencyConfig(**base)
+
+
+@pytest.fixture(autouse=True)
+def _one_burst_poll_a_minute(monkeypatch):
+    """The scripted-clock tests below describe the original schedule: one burst poll a minute,
+    close+1 to close+6. The sub-minute cadence and the longer window have their own tests."""
+    monkeypatch.setattr(poller, "_latency", lambda: _latency_cfg())
+
+
 class _Run:
     """Drives `_watch` over a scripted clock; one loop iteration per clock tick."""
 
@@ -270,7 +293,7 @@ class TestTailBurstSchedule:
     def test_burst_ends_inside_the_tail_late_window(self):
         from signal_engine.analysis.breakingtrade import tail_watch
 
-        assert poller.TAIL_BURST_MINUTES < tail_watch.TAIL_MAX_DELAY_MIN
+        assert _latency_cfg().tail_burst_hard_timeout_minutes < tail_watch.TAIL_MAX_DELAY_MIN
 
 
 class TestTailBurstLoop:

@@ -13,6 +13,7 @@ Every call goes through one of two transports:
 
 import asyncio
 import re
+import time
 from datetime import datetime
 
 import httpx
@@ -94,12 +95,32 @@ async def _post_tolerant(path: str, payload: dict):
 # Account state
 # ---------------------------------------------------------------------------
 
-async def fetch_trading_mode() -> tuple[str, bool]:
+#: (monotonic time, answer) of the last successful fetch_trading_mode, for callers that accept a
+#: slightly old answer (max_age_seconds > 0). A failed read is never stored.
+_mode_cache: "tuple[float, tuple[str, bool]] | None" = None
+
+
+def entry_mode_max_age() -> float:
+    """Seconds an entry may reuse OpenAlgo's analyze/live answer (breakingtrade_latency)."""
+    from signal_engine import latency_config
+
+    return latency_config.get().trading_mode_cache_seconds
+
+
+async def fetch_trading_mode(max_age_seconds: float = 0.0) -> tuple[str, bool]:
     """Check if OpenAlgo is in live or analyze mode.
 
     Returns (mode_str, is_analyze) e.g. ("analyze", True) or ("live", False).
     Returns ("unknown", False) on failure.
+
+    max_age_seconds > 0 reuses the last successful answer no older than that. Every entry asked
+    twice (capital, then sizing), so a burst of N entries sent 2N requests to a server that
+    answers one at a time. The default 0 always asks, which is what the mode-flip check needs.
     """
+    global _mode_cache
+    if max_age_seconds > 0 and _mode_cache is not None:
+        if time.monotonic() - _mode_cache[0] <= max_age_seconds:
+            return _mode_cache[1]
     try:
         data = await _post_json("analyzer", _auth())
         if data.get("status") != "success":
@@ -107,7 +128,10 @@ async def fetch_trading_mode() -> tuple[str, bool]:
         mode_data = data.get("data", {})
         is_analyze = bool(mode_data.get("analyze_mode", False))
         mode_str = mode_data.get("mode", "unknown")
-        return (mode_str, is_analyze)
+        answer = (mode_str, is_analyze)
+        if mode_str != "unknown":
+            _mode_cache = (time.monotonic(), answer)
+        return answer
     except Exception as e:
         logger.error(f"Failed to fetch trading mode: {type(e).__name__}: {e}")
         return ("unknown", False)
@@ -127,7 +151,7 @@ async def fetch_available_capital() -> float:
     """
     # Check for sandbox capital override
     if settings.sandbox_capital > 0:
-        _, is_analyze = await fetch_trading_mode()
+        _, is_analyze = await fetch_trading_mode(entry_mode_max_age())
         if is_analyze:
             logger.info(f"Using sandbox capital override: {settings.sandbox_capital:,.2f} INR")
             return settings.sandbox_capital

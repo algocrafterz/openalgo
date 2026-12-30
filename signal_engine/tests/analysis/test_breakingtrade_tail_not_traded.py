@@ -77,11 +77,29 @@ class TestSkipsAreRecorded:
         assert row["message"] == "[tail_watch] TPO B buy tail: late: seen 10 min after the TPO close"
         assert [r[0] for r in _rows()] == ["tail_skip"]
 
-    def test_plan_skip_carries_the_tpo_levels(self, market):
+    def test_no_live_quote_defers_instead_of_skipping_and_retries_inside_the_window(self, market):
         market["ltp"]["TCS"] = None  # no live quote
         assert _emit(market, "TCS", "B", at(10, 16)) == 0
+        assert _declined() == []  # not consumed, nothing on the Not Traded page
+        assert [r[0] for r in _rows()] == ["tail_deferred"]
+        market["ltp"]["TCS"] = 506.0  # the quote is back on the next burst poll
+        assert _emit(market, "TCS", "B", at(10, 17)) == 1
+
+    def test_no_quote_for_the_whole_window_ends_as_a_late_skip_naming_the_cause(self, market):
+        market["ltp"]["TCS"] = None
+        assert _emit(market, "TCS", "B", at(10, 16)) == 0
+        assert _emit(market, "TCS", "B", at(10, 25)) == 0
         (row,) = _declined()
-        assert row["message"] == "[tail_watch] TPO B buy tail: no live quote"
+        assert row["message"] == (
+            "[tail_watch] TPO B buy tail: late: seen 10 min after the TPO close "
+            "(deferred earlier: no live quote after 3 attempts)"
+        )
+
+    def test_plan_skip_carries_the_tpo_levels(self, market):
+        market["ltp"]["TCS"] = 489.0  # already past the stop (490)
+        assert _emit(market, "TCS", "B", at(10, 16)) == 0
+        (row,) = _declined()
+        assert row["message"] == "[tail_watch] TPO B buy tail: price 489 already past SL 490"
         assert (row["entry"], row["sl"], row["tp"]) == (505.0, 490.0, 520.0)
 
     def test_multi_letter_skip(self, market):

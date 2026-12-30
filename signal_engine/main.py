@@ -25,6 +25,7 @@ from signal_engine import freshness, order_reconcile, startup
 from signal_engine.api_client import (
     MarginAPIError,
     cancel_order,
+    entry_mode_max_age,
     fetch_available_capital,
     fetch_funds_available,
     fetch_margin,
@@ -2655,7 +2656,7 @@ async def _resolve_entry_quantity(
 
     # Adjust qty to fit actual broker margin (uses live capital, not day-start)
     # Skip in analyze mode: sandbox has fixed virtual capital, broker margin API is not available
-    _, is_analyze = await fetch_trading_mode()
+    _, is_analyze = await fetch_trading_mode(entry_mode_max_age())
     if is_analyze:
         if not await _sandbox_can_fund(signal, quantity):
             return None

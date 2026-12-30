@@ -125,7 +125,20 @@ def _wants_volume(mark) -> bool:
 #     the next minute's mark is the retry. A regular mark in the same minute (10:20, 10:46,
 #     11:16, 11:46) takes precedence and is not doubled.
 #   - A vendor table already stored (same stamp) is not stored again.
-TAIL_BURST_MINUTES = 6
+#   - Cadence and end (config.yaml breakingtrade_latency): a burst poll every
+#     tail_burst_interval_seconds inside each minute from close+1 until the letter is settled or
+#     tail_burst_hard_timeout_minutes after the close. A letter is settled only when at least
+#     tail_settled_min_fresh_share of the table's ROWS are stamped at or after the close and no
+#     tail of that letter is undecided: the vendor refreshes rows progressively, so the first
+#     row's time (the table's captured_at) is never used for that (2026-12-30: 10:17 B and 11:17 D
+#     had 11 and 7 of 235 rows at the new stamp, and the burst stopped early on them).
+
+
+def _latency():
+    """The breakingtrade_latency settings (fail fast on a missing or invalid key)."""
+    from signal_engine import latency_config
+
+    return latency_config.get()
 
 
 def _load_snapshots(args) -> tuple:
@@ -543,21 +556,27 @@ def _tail_burst_marks(day) -> list:
     if not is_trading_day(day):
         return []
     regular = set(_due_marks(day))
+    last_minute = _latency().tail_burst_hard_timeout_minutes
     return [
         (close + _td(minutes=m), letter)
         for letter, close in _tail_closes(day)
-        for m in range(1, TAIL_BURST_MINUTES + 1)
+        for m in range(1, last_minute + 1)
         if close + _td(minutes=m) not in regular
     ]
 
 
-def _due_tail_burst(now, done_marks: set, tails_done: set):
-    """The (mark, letter) burst poll due in this minute, or None. No catch-up: a burst mark is
-    due only while `now` is inside its own minute."""
+def _due_tail_burst(now, last_attempt: dict, tails_done: set):
+    """The (mark, letter) burst poll due now, or None. No catch-up: a burst mark is due only
+    while `now` is inside its own minute, and again every tail_burst_interval_seconds inside it
+    (`last_attempt` maps a mark to the time of its last poll)."""
+    interval = _latency().tail_burst_interval_seconds
     for mark, letter in _tail_burst_marks(now.date()):
-        if letter in tails_done or mark in done_marks:
+        if letter in tails_done:
             continue
-        if 0 <= (now - mark).total_seconds() < 60:
+        if not 0 <= (now - mark).total_seconds() < 60:
+            continue
+        last = last_attempt.get(mark)
+        if last is None or (now - last).total_seconds() >= interval:
             return mark, letter
     return None
 
@@ -581,15 +600,21 @@ def _note_tail_progress(seen, tails_done: set, now) -> None:
     """Stop the burst for every close that `seen` settles.
 
     `seen` is (vendor captured_at, frame) of a poll whose tail_watch pass completed. A close is
-    settled once such a table is stamped at or after it and no tail of its letter is undecided.
+    settled once the table is past it (table_freshness.table_past: the configured share of its
+    rows are stamped at or after the close; the first row's time alone never decides, and it is
+    used only for a frame with no row times) and no tail of its letter is undecided.
     """
+    from signal_engine.analysis.breakingtrade import table_freshness
+
     if not seen:
         return
     captured_at, frame = seen
     day = now.strftime("%Y-%m-%d")
     try:
         for letter, close in _tail_closes(now.date()):
-            if letter in tails_done or captured_at < close:
+            if letter in tails_done or not table_freshness.table_past(
+                frame, close, captured_at, _latency().tail_settled_min_fresh_share
+            ):
                 continue
             if not _tail_still_pending(frame, letter, day):
                 tails_done.add(letter)
@@ -613,7 +638,7 @@ def _tail_burst_poll(session) -> tuple:
     Returns (seen, stored_stamp, note): `seen` is (captured_at, frame) when tail_watch ran,
     `stored_stamp` the HH:MM stored by this poll or None. Raises StaleSnapshot on an old table.
     """
-    from signal_engine.analysis.breakingtrade import store, tail_watch
+    from signal_engine.analysis.breakingtrade import store, table_freshness, tail_watch
 
     if not is_trading_day(_ist_now().date()):
         return None, None, "skipped, not an NSE trading day"
@@ -622,14 +647,21 @@ def _tail_burst_poll(session) -> tuple:
         return None, None, f"skipped, JSON path not usable ({session.api_note})"
     captured_at = snapshot.captured_at
     check_fresh(captured_at, _ist_now())
-    stamp = f"{captured_at:%H:%M}"
+    # The first row's time is not the table's time (rows refresh progressively). The stored
+    # stamp and the "already stored" test use the time most rows are at, so a table whose first
+    # row is ahead of (10:17 B, 11:17 D) or behind (11:47 E) the rest is never mistaken for
+    # the one stored under the first row's stamp. tail_watch still gets the first-row time.
+    stored_at = table_freshness.bulk_time(snapshot.frame) or captured_at
+    stamp = f"{stored_at:%H:%M}"
     stored_stamp = None
     if stamp in _stored_polls(captured_at.date()):
         note = f"vendor table {stamp} already stored"
     elif store.is_duplicate_of_last(snapshot):
         return None, None, "identical to the previous snapshot - not stored (market likely closed)"
     else:
+        snapshot.captured_at = stored_at
         store.save_snapshot(snapshot)
+        snapshot.captured_at = captured_at
         stored_stamp = stamp
         note = f"stored vendor table {stamp}"
     queued = tail_watch.emit(snapshot.frame, captured_at, _ist_now())
@@ -893,7 +925,7 @@ def _watch(args) -> int:
         "  tail burst (JSON only, market profile only, until a post-close table is processed): "
         + ", ".join(
             f"{close + timedelta(minutes=1):%H:%M}-"
-            f"{close + timedelta(minutes=TAIL_BURST_MINUTES):%H:%M}"
+            f"{close + timedelta(minutes=_latency().tail_burst_hard_timeout_minutes):%H:%M}"
             for _letter, close in _tail_closes(_ist_now().date())
         )
     )
@@ -931,6 +963,7 @@ def _watch(args) -> int:
     # Marks this process fetched successfully. The stored-poll check alone is not enough: the
     # vendor stamp can also fall BEFORE the mark, or the snapshot can be skipped as a duplicate.
     done_marks = set()
+    burst_last: dict = {}  # burst mark -> time of its latest poll (several per minute)
     attempts_by_mark: dict = {}
     retry_not_before: dict = {}
     api_alerted: set = set()
@@ -988,14 +1021,14 @@ def _watch(args) -> int:
             # A tail burst poll runs only when no regular mark is due (one fetch per loop).
             burst = None
             if pending is None and args.store:
-                burst = _due_tail_burst(now, done_marks, tails_done)
+                burst = _due_tail_burst(now, burst_last, tails_done)
                 if burst is not None and not _tail_burst_wanted():
-                    done_marks.add(burst[0])
+                    burst_last[burst[0]] = now
                     burst = None
 
             if burst is not None:
                 burst_mark, burst_letter = burst
-                done_marks.add(burst_mark)  # one attempt; the next minute's mark is the retry
+                burst_last[burst_mark] = now  # the next attempt is one interval on, or next minute
                 if session is None:
                     session = fetcher.ScannerSession(debug_dir=args.debug_dir).__enter__()
                 started = _ist_now()

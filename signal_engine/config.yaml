@@ -892,6 +892,30 @@ api:
   # waiting this many seconds before each read, and adopt a late order instead of re-sending.
   sl_timeout_verify_attempts: 3
   sl_timeout_settle_seconds: 3.0
+# ── BreakingTrade tail entry latency (2026-12-30) ─────────
+# Read by signal_engine/latency_config.py. Every key is required; a missing or invalid key stops
+# the poller and the engine at start-up (no silent default).
+breakingtrade_latency:
+  # [tune] A vendor table counts as past a TPO close once at least this share of its rows carry a
+  # time at or after the close. The vendor refreshes rows progressively, so the first row alone
+  # says nothing (2026-12-30: 10:17 B and 11:17 D had 11 and 7 of 235 rows at the new stamp).
+  # 0.90 settles a burst on the 228-of-235 E table and rejects the 11-of-235 B and 7-of-235 D ones.
+  tail_settled_min_fresh_share: 0.90
+  # [tune] Burst polls continue until the letter is settled or this many minutes after its TPO
+  # close. Must not exceed 7: tail_watch skips a tail seen more than 8 minutes after the close.
+  tail_burst_hard_timeout_minutes: 7
+  # [tune] Seconds between burst polls inside a minute (the poller loop ticks every 20 s).
+  tail_burst_interval_seconds: 20
+  # [tune] tail_watch bars and quote checks run for this many symbols at once.
+  tail_check_concurrency: 6
+  # [tune] Live-quote attempts per symbol per poll, and the pause between them. A tail with no
+  # quote is deferred (retried on the next burst poll), never skipped for it.
+  tail_quote_attempts: 3
+  tail_quote_retry_seconds: 0.5
+  # [tune] Engine entries reuse OpenAlgo's analyze/live answer this many seconds (capital and
+  # sizing each asked it again for every entry, two requests per entry on a server that serves one
+  # at a time). 0 turns the reuse off. mode_guard's own flip check is not affected.
+  trading_mode_cache_seconds: 3.0
 
 # ── Bracket Orders ────────────────────────────────────────
 bracket:
