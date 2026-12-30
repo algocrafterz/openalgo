@@ -33,8 +33,20 @@ def test_verdict_is_the_worst_check(tmp_path):
 def test_signature_masks_numbers_and_the_symbol():
     a = logs.signature("signal_engine.engine.executor", "Timeout sending order for KAYNES", "KAYNES")
     b = logs.signature("signal_engine.engine.executor", "Timeout sending order for JSWENERGY", "JSWENERGY")
-    assert a == b == "signal_engine.engine.executor: Timeout sending order for <SYM>"
+    assert a == b == "signal_engine.executor: Timeout sending order for <SYM>"
     assert logs.signature("x", "order 26103036923667 at 502.65") == "x: order # at #"
+
+
+def test_signature_keeps_the_pre_move_logger_name():
+    for new, old in (
+        ("signal_engine.engine.tracker", "signal_engine.tracker"),
+        ("signal_engine.common.config", "signal_engine.config"),
+        ("signal_engine.intake.listener", "signal_engine.listener"),
+        ("signal_engine.tracker", "signal_engine.tracker"),
+        ("signal_engine.pipeline.service", "signal_engine.pipeline.service"),
+        ("__main__", "__main__"),
+    ):
+        assert logs.signature(new, "boom 12") == f"{old}: boom #"
 
 
 def test_new_and_rising_against_the_previous_sessions():

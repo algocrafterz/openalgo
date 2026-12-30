@@ -14,6 +14,11 @@ APP_ERRORS = os.path.join(REPO, "log", "errors.jsonl")
 #: Numbers, order ids, prices and hex ids vary per occurrence; the signature is the rest.
 _VARIABLE = re.compile(r"0x[0-9a-f]+|\d+(?:[.:]\d+)*")
 
+#: The engine/, common/ and intake/ packages used to be top-level modules (signal_engine.executor).
+#: Their loggers are now signal_engine.engine.executor and so on; the old name stays the signature
+#: so a fingerprint seen before the move still matches the same error after it.
+_MOVED_LOGGER = re.compile(r"^signal_engine\.(?:engine|common|intake)\.")
+
 
 def signature(logger_name: str, message: str, symbol: str = "") -> str:
     """One line per kind of error: the logger plus the message with its variable parts masked.
@@ -21,6 +26,7 @@ def signature(logger_name: str, message: str, symbol: str = "") -> str:
     The record's symbol is masked too, or a timeout on KAYNES and one on JSWENERGY read as two
     different errors.
     """
+    logger_name = _MOVED_LOGGER.sub("signal_engine.", logger_name)
     first = (message or "").strip().splitlines()[0] if message else ""
     if symbol and symbol != "-":
         first = re.sub(rf"(?<![A-Z0-9]){re.escape(symbol)}(?![A-Z0-9])", "<SYM>", first)
