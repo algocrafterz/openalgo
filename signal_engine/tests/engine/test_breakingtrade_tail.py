@@ -395,7 +395,7 @@ class TestPriceBand:
         profile = real_settings.strategy_profiles["BREAKINGTRADE-TAIL"]
         assert (profile["min_entry_price"], profile["max_entry_price"]) == (250.0, 10000.0)
         assert profile["min_sl_pct"] == 0.0025 and profile["product"] == "MIS"
-        assert profile["tp_levels"] == {}
+        assert profile["tp_levels"] == {"TP1": 0.5}  # 50% at TP1, runner to the time exit
         import tempfile
 
         for mode in ("analyze", "live"):
@@ -553,9 +553,9 @@ class TestWiring:
         assert strategies.channel_base("BREAKINGTRADE-TAIL") == "intraday-breakingtrade-tail"
         assert strategies.REGISTRY["BREAKINGTRADE-TAIL"].tradeable is True
 
-    def test_tp_watch_manages_tail_with_one_full_exit(self):
+    def test_tp_watch_manages_tail_with_a_half_exit_at_tp1(self):
         assert ("BREAKINGTRADE-TAIL", "trade_signal_tail") in tp_watch._WATCHED_STRATEGIES
-        assert tp_watch._levels_for("BREAKINGTRADE-TAIL") == (("TP1",), (1.0,))
+        assert tp_watch._levels_for("BREAKINGTRADE-TAIL") == (("TP1",), (0.5, 0.5))
         assert tp_watch._levels_for("BREAKINGTRADE-RI") == (("TP1", "TP1.5", "TP2"),
                                                              (0.5, 0.3, 0.2))
 

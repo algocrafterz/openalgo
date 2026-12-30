@@ -688,6 +688,29 @@ def _parse_strategy_profiles(yml: dict) -> dict[str, dict]:
         # global no_progress.enabled, CNC legs default to OFF (see no_progress_applies).
         if profile.get("no_progress_enabled") is not None:
             entry["no_progress_enabled"] = bool(profile["no_progress_enabled"])
+        # Optional per-strategy switch for the no-progress MAIN gate only (the gate that fires
+        # after no_progress.check_after_minutes). Absent means "inherit" (the gate applies).
+        # false drops that gate for this strategy; its loss-cut gate and every other strategy
+        # are untouched. Strict boolean: a truthy string must not silently flip a risk gate.
+        if "no_progress_main_gate_enabled" in profile:
+            gate = profile["no_progress_main_gate_enabled"]
+            if not isinstance(gate, bool):
+                raise ConfigError(
+                    f"strategy_profiles.{str(strategy_key).upper()}.no_progress_main_gate_enabled "
+                    f"must be true or false, got {gate!r}"
+                )
+            entry["no_progress_main_gate_enabled"] = gate
+        # Optional per-strategy override of bracket.tp1_runner_sl_buffer (fraction of R below TP1
+        # where the runner's stop goes after a partial exit). 1.0 = the plan entry (break-even
+        # before charges); absent inherits the global value.
+        if "tp1_runner_sl_buffer" in profile:
+            buf = profile["tp1_runner_sl_buffer"]
+            if isinstance(buf, bool) or not isinstance(buf, (int, float)) or not 0.0 <= buf <= 1.0:
+                raise ConfigError(
+                    f"strategy_profiles.{str(strategy_key).upper()}.tp1_runner_sl_buffer must be a "
+                    f"number from 0 to 1 (fraction of R below TP1), got {buf!r}"
+                )
+            entry["tp1_runner_sl_buffer"] = float(buf)
         # Optional per-strategy EOD time, MIS profiles only; an absent key inherits the global
         # time_exit value (decisions log section 12). Integers only, same rules as time_exit.
         override = {k: profile[k] for k in ("time_exit_hour", "time_exit_minute") if k in profile}
@@ -1077,6 +1100,23 @@ def no_progress_applies(cfg, strategy: str, product: str) -> bool:
         profile = profiles.get((strategy or "").strip().upper()) if isinstance(profiles, dict) else None
         return isinstance(profile, dict) and profile.get("no_progress_enabled") is True
     return True
+
+
+def _profile_of(cfg, strategy: str):
+    profiles = getattr(cfg, "strategy_profiles", None)
+    profile = profiles.get((strategy or "").strip().upper()) if isinstance(profiles, dict) else None
+    return profile if isinstance(profile, dict) else {}
+
+
+def no_progress_main_gate_applies(cfg, strategy: str) -> bool:
+    """False only when the strategy's profile sets no_progress_main_gate_enabled: false."""
+    return _profile_of(cfg, strategy).get("no_progress_main_gate_enabled") is not False
+
+
+def runner_sl_buffer(cfg, strategy: str) -> float:
+    """Fraction of R below TP1 for the runner stop: the profile's own value, else the global."""
+    own = _profile_of(cfg, strategy).get("tp1_runner_sl_buffer")
+    return float(own) if isinstance(own, (int, float)) and not isinstance(own, bool) else cfg.tp1_runner_sl_buffer
 
 
 def has_no_take_profit(strategy: str) -> bool:

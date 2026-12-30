@@ -21,7 +21,7 @@ from signal_engine.api_client import (
     fetch_realised_pnl,
     find_recent_complete_order_id,
 )
-from signal_engine.config import no_progress_applies
+from signal_engine.config import no_progress_applies, no_progress_main_gate_applies
 from signal_engine.config import settings as _cfg
 from signal_engine.executor import (
     _EPISODE_START,
@@ -2417,6 +2417,10 @@ class PositionTracker:
         Returns (age, ltp, progress, progress_base, fired_threshold, fired_label).
         """
         age = now - pos.entry_time
+        # A profile may drop the MAIN gate for its own strategy (no_progress_main_gate_enabled:
+        # false); the loss-cut gate and every other strategy keep the list as built.
+        if not no_progress_main_gate_applies(_settings, pos.strategy):
+            gates = [g for g in gates if g[2] != "main"]
         # Skip if age hasn't crossed even the earliest configured gate.
         if not any(age >= g[0] for g in gates):
             return None

@@ -502,7 +502,8 @@ class TestFetchLtpFeedFirst:
 
 
 class TestTailSingleLevel:
-    """BREAKINGTRADE-TAIL has one target and exits 100% there; RI and the others keep 3 levels."""
+    """BREAKINGTRADE-TAIL has one target (tp_levels.TP1 of its profile, 50% since 2026-12-30);
+    RI and the others keep 3 levels."""
 
     def _open(self, strategy):
         from signal_engine.analysis.breakingtrade import flip_watch
@@ -512,7 +513,7 @@ class TestTailSingleLevel:
             [(strategy, "LONG", "SBIN", 505.0, 490.0, 520.0, "SUCCESS", "2026-09-07 10:16:04")],
         )
 
-    def test_tail_tp1_exits_the_whole_position(self, monkeypatch):
+    def test_tail_tp1_exits_half_the_position(self, monkeypatch):
         self._open("BREAKINGTRADE-TAIL")
         monkeypatch.setattr(eod_summary, "fetch_ltp", lambda symbol, exchange="NSE": 520.5)
         assert tp_watch.check(datetime(2026, 9, 7, 10, 40)) == 1
@@ -522,9 +523,31 @@ class TestTailSingleLevel:
             ).fetchone()
         assert (kind, strategy, status) == ("tp_hit", "BREAKINGTRADE-TAIL", "pending")
         assert channel == "intraday-breakingtrade-tail-analyze"
-        assert "TPLevel: TP1" in message and "ExitQtyPct: 100.0" in message
+        assert "TPLevel: TP1" in message and "ExitQtyPct: 50.0" in message
         signal = parser.parse(message)
         assert signal.strategy == "BREAKINGTRADE-TAIL"
+        assert signal.exit_qty_pct == 0.5
+
+    def test_tail_tp1_fraction_one_exits_everything(self, monkeypatch):
+        from signal_engine.config import settings
+
+        profile = dict(settings.strategy_profiles["BREAKINGTRADE-TAIL"], tp_levels={"TP1": 1.0})
+        monkeypatch.setitem(settings.strategy_profiles, "BREAKINGTRADE-TAIL", profile)
+        self._open("BREAKINGTRADE-TAIL")
+        monkeypatch.setattr(eod_summary, "fetch_ltp", lambda symbol, exchange="NSE": 520.5)
+        assert tp_watch.check(datetime(2026, 9, 7, 10, 40)) == 1
+        with alerts._connect() as conn:
+            message = conn.execute("SELECT message FROM outbox").fetchone()[0]
+        assert "ExitQtyPct: 100.0" in message
+
+    @pytest.mark.parametrize("bad", [0.0, -0.5, 1.2])
+    def test_tail_tp1_fraction_out_of_range_is_an_error(self, monkeypatch, bad):
+        from signal_engine.config import settings
+
+        profile = dict(settings.strategy_profiles["BREAKINGTRADE-TAIL"], tp_levels={"TP1": bad})
+        monkeypatch.setitem(settings.strategy_profiles, "BREAKINGTRADE-TAIL", profile)
+        with pytest.raises(ValueError, match="tp_levels.TP1"):
+            tp_watch._levels_for("BREAKINGTRADE-TAIL")
 
     def test_no_tp1_5_after_the_tail_tp1(self, monkeypatch):
         self._open("BREAKINGTRADE-TAIL")

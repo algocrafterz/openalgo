@@ -1219,7 +1219,17 @@ strategy_profiles:
     max_entry_price: 5000
   BREAKINGTRADE-TAIL:
     product: MIS
-    # tp_levels absent - tp_watch sends one TP1 exit for 100% of the position (no runner).
+    # 2026-12-30 owner decision (this strategy only): TP1 books 50% of the position (tp_watch reads
+    # tp_levels.TP1 and sends ExitQtyPct; floor(qty x 0.5), at least 1, so qty 1 exits whole and
+    # qty 5 exits 2 and keeps 3). The other half gets its stop moved to the plan entry
+    # (tp1_runner_sl_buffer 1.0 = TP1 - 1.0R = entry) and rides to the 14:45 time exit.
+    # NOT built yet: the 1R trail behind the best price (no stop-trailing loop covers outbox
+    # positions; see the report). no_progress_main_gate_enabled false drops only the 90-minute
+    # main gate for this strategy: the 20-minute loss-cut gate (progress < -0.80) stays on.
+    tp_levels:
+      TP1: 0.5
+    tp1_runner_sl_buffer: 1.0
+    no_progress_main_gate_enabled: false
     # 2026-12-29 owner rules: stops under 0.25% and entries outside Rs 250-10000 are declined
     # (both modes). min_rr 0.5 overrides the global risk.min_rr 0.75 for this strategy only
     # (validator._min_rr_for); a starting value, to be tuned after the first runs.

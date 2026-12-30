@@ -36,7 +36,7 @@ from signal_engine.api_client import (
     fetch_realised_pnl,
     fetch_trading_mode,
 )
-from signal_engine.config import eod_time_for, resolved_product, settings
+from signal_engine.config import eod_time_for, resolved_product, runner_sl_buffer, settings
 from signal_engine import db as _db
 from signal_engine.db import (
     EXIT_ENTRY_REJECTED_SLIPPAGE,
@@ -1995,7 +1995,7 @@ async def _replace_runner_sl(
                 anchor_price = ratcheted_anchor
                 ratchet_level = tp_level.upper()
                 anchor_multiplier = ratcheted_multiplier
-        buffer = settings.tp1_runner_sl_buffer * risk_distance * anchor_multiplier
+        buffer = runner_sl_buffer(settings, pos.strategy) * risk_distance * anchor_multiplier
         ratchet_sl = anchor_price - buffer if is_long else anchor_price + buffer
 
     if structural_sl is None:
@@ -2070,7 +2070,7 @@ async def _place_runner_sl(
                 f"moving it to {new_sl_price:.2f} [{pos.strategy}]"
             )
         logger.info(
-            f"SL moved to {anchor_level}-buffer {new_sl_price:.2f} (tp={pos.tp}, buf={settings.tp1_runner_sl_buffer}R) "
+            f"SL moved to {anchor_level}-buffer {new_sl_price:.2f} (tp={pos.tp}, buf={runner_sl_buffer(settings, pos.strategy)}R) "
             f"for {pos.symbol} remaining {remaining} qty: id={sl_result.order_id}"
         )
     else:

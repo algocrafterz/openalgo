@@ -72,15 +72,36 @@ DEFAULT_SPLIT = (0.50, 0.30, 0.20)
 
 #: Per-strategy (levels, split) overrides of the staged ladder above. A strategy absent here
 #: keeps TP1/TP1.5/TP2 with DEFAULT_SPLIT. BREAKINGTRADE-TAIL has a single target and exits the
-#: whole position at it: no TP1.5/TP2 is ever sent for it.
+#: tp_levels.TP1 of its config profile (1.0 = the whole position); no TP1.5/TP2 is ever sent for it.
 _LEVELS_BY_STRATEGY = {
     "BREAKINGTRADE-TAIL": (("TP1",), (1.0,)),
 }
 
 
+def _tp1_fraction(strategy: str) -> float:
+    """The fraction of the position the strategy's profile books at TP1 (tp_levels.TP1), 1.0 if
+    the profile sets none. A value outside (0, 1] is a config error, never a silent default."""
+    from signal_engine.config import settings
+
+    profile = (getattr(settings, "strategy_profiles", None) or {}).get(strategy.upper(), {})
+    fraction = (profile.get("tp_levels") or {}).get("TP1", 1.0)
+    if not 0.0 < fraction <= 1.0:
+        raise ValueError(f"{strategy}: tp_levels.TP1 must be above 0 and at most 1, got {fraction!r}")
+    return float(fraction)
+
+
 def _levels_for(strategy: str) -> tuple:
-    """(levels, split) this strategy's positions are managed with."""
-    return _LEVELS_BY_STRATEGY.get(strategy, (_LEVEL_SEQUENCE, DEFAULT_SPLIT))
+    """(levels, split) this strategy's positions are managed with.
+
+    A single-target strategy books `tp_levels.TP1` of the position at TP1. Below 1.0 the split is
+    (fraction, rest): _exit_qty_pct_of_remaining then sends that percentage, and the remainder
+    is left to the engine (its stop, the time exit). No later level is ever sent for it.
+    """
+    if strategy in _LEVELS_BY_STRATEGY:
+        levels, _ = _LEVELS_BY_STRATEGY[strategy]
+        fraction = _tp1_fraction(strategy)
+        return (levels, (1.0,) if fraction >= 1.0 else (fraction, 1.0 - fraction))
+    return (_LEVEL_SEQUENCE, DEFAULT_SPLIT)
 
 
 def _next_level(last_level: str | None, levels: tuple = _LEVEL_SEQUENCE) -> str | None:
