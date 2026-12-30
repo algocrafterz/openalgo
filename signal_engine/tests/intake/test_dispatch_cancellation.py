@@ -14,8 +14,8 @@ from unittest.mock import patch
 import pytest
 from loguru import logger
 
-from signal_engine import freshness, listener
-from signal_engine.listener import _make_handler
+from signal_engine.intake import freshness, listener
+from signal_engine.intake.listener import _make_handler
 
 
 class _Msg:
@@ -66,7 +66,7 @@ async def test_handler_cancelled_mid_pipeline_still_completes_the_pipeline():
         await gate.wait()  # stands in for send_order awaiting the broker
         done.append("saved_and_registered")
 
-    with patch("signal_engine.listener._is_stale", return_value=None):
+    with patch("signal_engine.intake.listener._is_stale", return_value=None):
         handler_task = asyncio.create_task(_handler(on_message)(_Event()))
         await started.wait()
         handler_task.cancel()  # what Telethon disconnect() does
@@ -87,7 +87,7 @@ async def test_origin_time_is_visible_inside_the_shielded_task():
         seen.append(freshness.current_origin())
 
     sent = datetime(2026, 11, 10, 4, 0, 0)
-    with patch("signal_engine.listener._is_stale", return_value=None):
+    with patch("signal_engine.intake.listener._is_stale", return_value=None):
         await _handler(on_message)(_Event(date=sent))
     assert seen == [sent.replace(tzinfo=UTC)]
     assert freshness.current_origin() is None  # the scope did not leak out
@@ -98,7 +98,7 @@ async def test_exception_in_the_pipeline_is_logged_and_does_not_crash_the_handle
     async def on_message(text):
         raise ValueError("pipeline blew up")
 
-    with patch("signal_engine.listener._is_stale", return_value=None):
+    with patch("signal_engine.intake.listener._is_stale", return_value=None):
         await _handler(on_message)(_Event())  # must not raise
         await _settle()
     assert any(line.startswith("ERROR") and "pipeline blew up" in line for line in log_lines)

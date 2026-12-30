@@ -7,7 +7,8 @@ from datetime import UTC, datetime
 
 from loguru import logger
 
-from signal_engine import freshness, ingest, mode_guard
+from signal_engine.intake import freshness, ingest
+from signal_engine import mode_guard
 from signal_engine.common.config import settings
 
 # Check the connection every 90s so a stale one is noticed (common in WSL2, where TCP
@@ -128,7 +129,7 @@ def _is_exit_text(text: str) -> bool:
     """True when the message parses as an EXIT alert (TP HIT, SL HIT, EXIT)."""
     try:
         from signal_engine.models import Direction
-        from signal_engine.parser import parse
+        from signal_engine.intake.parser import parse
 
         signal = parse(text)
         return signal is not None and signal.direction == Direction.EXIT
@@ -151,8 +152,8 @@ def _record_phase_decline(text: str, source: str, reason: str, sig_id: str | Non
     try:
         from signal_engine.db import save_declined
         from signal_engine.models import Direction
-        from signal_engine.normalizer import normalize
-        from signal_engine.parser import parse
+        from signal_engine.intake.normalizer import normalize
+        from signal_engine.intake.parser import parse
 
         signal = parse(normalize(text))
         if signal is None or signal.direction not in (Direction.LONG, Direction.SHORT):

@@ -6,7 +6,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from loguru import logger
 
-from signal_engine import db, executor, ingest_outbox, main, order_reconcile, startup
+from signal_engine import db, executor, main, order_reconcile, startup
+from signal_engine.intake import ingest_outbox
 from signal_engine.tests.risk_fixtures import _engine
 from signal_engine.tests.engine.test_late_entry_hold import (  # noqa: F401 - fixtures + helpers
     KEY, _clean, _criticals, _hold, _no_real_sleep, _row, engine,

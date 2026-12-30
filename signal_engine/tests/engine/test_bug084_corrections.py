@@ -107,7 +107,7 @@ async def test_empty_or_unreadable_book_never_releases(engine, book):
 
 @pytest.mark.asyncio
 async def test_operator_resolution_still_releases_a_dead_zero_hold(engine):
-    from signal_engine import ingest_outbox
+    from signal_engine.intake import ingest_outbox
 
     pending = _hold(engine, age=60.0)
     ok, _ = ingest_outbox.resolve_entry_hold(

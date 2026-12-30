@@ -20,7 +20,7 @@ Path abbreviations: `PINE` = `signal_engine/strategy_library/intraday/orb/breako
 `TYPES` = `signal_engine/backtest/types.py`; `BTAD` = `signal_engine/backtest/strategies/breakout.py`;
 `SIM` = `signal_engine/pipeline/sim_sink.py`; `CYC` = `signal_engine/pipeline/cycle.py`;
 `DRV` = `signal_engine/pipeline/exit_driver.py`; `MAIN` = `signal_engine/main.py`;
-`RISK` = `signal_engine/risk.py`; `VAL` = `signal_engine/validator.py`; `TRK` = `signal_engine/tracker.py`;
+`RISK` = `signal_engine/risk.py`; `VAL` = `signal_engine/intake/validator.py`; `TRK` = `signal_engine/tracker.py`;
 `CFG` = `signal_engine/config.yaml`; `RSPEC` = `signal_engine/docs/PYTHON-RUNNER-SPEC.md`;
 `ACC` = `signal_engine/docs/STRATEGY-ACCEPTANCE-CRITERIA.md`; `INV` = `signal_engine/docs/ACCOUNTING-INVARIANTS.md`.
 

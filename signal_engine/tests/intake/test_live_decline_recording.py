@@ -16,7 +16,7 @@ import pytest
 
 from signal_engine import db as engine_db
 from signal_engine import mode_guard
-from signal_engine.listener import _make_handler, _record_phase_decline
+from signal_engine.intake.listener import _make_handler, _record_phase_decline
 from signal_engine.main import _handle_entry
 from signal_engine.tests.engine.test_main_characterization import _entry_signal, harness
 
@@ -87,7 +87,7 @@ async def test_a_live_ri_channel_refused_by_the_phase_gate_is_recorded():
     on_message = AsyncMock()
     handler = _make_handler(on_message, {-1: "intraday-breakingtrade-ri-live"})
     mode_guard.prime("analyze")
-    with patch("signal_engine.listener._is_stale", return_value=None):
+    with patch("signal_engine.intake.listener._is_stale", return_value=None):
         await handler(_Event(-1, RI_LIVE_ALERT))
     on_message.assert_not_awaited()  # still refused: the decision is unchanged
     rows = _rows()
@@ -101,7 +101,7 @@ async def test_a_stale_live_ri_entry_is_recorded_and_not_dispatched():
     on_message = AsyncMock()
     handler = _make_handler(on_message, {-1: "intraday-breakingtrade-ri-live"})
     mode_guard.prime("live")
-    with patch("signal_engine.listener._is_stale", return_value=400.0):
+    with patch("signal_engine.intake.listener._is_stale", return_value=400.0):
         await handler(_Event(-1, RI_LIVE_ALERT))
     on_message.assert_not_awaited()
     rows = _rows()

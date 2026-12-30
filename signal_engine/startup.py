@@ -14,7 +14,8 @@ from datetime import datetime
 from loguru import logger
 
 from signal_engine import executor as _executor
-from signal_engine import ingest_outbox, mode_guard, order_reconcile
+from signal_engine.intake import ingest_outbox
+from signal_engine import mode_guard, order_reconcile
 from signal_engine.api_client import fetch_available_capital, fetch_trading_mode
 from signal_engine.common.config import eod_time_for, resolved_product, settings
 from signal_engine.db import fetch_last_entry_trade, set_trade_mode
@@ -23,7 +24,7 @@ from signal_engine.executor import (
     UNRESOLVED_BROKER_IDENTITIES,
     unresolved_identity_key,
 )
-from signal_engine.listener import drain_inflight, start_listener
+from signal_engine.intake.listener import drain_inflight, start_listener
 from signal_engine.common.logger_setup import set_mode as set_log_mode
 from signal_engine.models import Direction
 from signal_engine.pipeline import service, single_source
@@ -1290,7 +1291,7 @@ def _restore_entry_holds(risk_engine) -> list:
             f"ENTRY HOLD RESTORED: strategy={p.strategy} symbol={p.symbol} exchange={p.exchange} "
             f"side={p.action} qty={p.quantity} state={p.state} since={p.since.isoformat()} "
             f"row_id={p.row_id} evidence={p.evidence or 'none'}; no new entry on this instrument "
-            "until reconciled (python -m signal_engine.ingest_outbox --resolve-entry ROW_ID ...)"
+            "until reconciled (python -m signal_engine.intake.ingest_outbox --resolve-entry ROW_ID ...)"
         )
     return restored
 

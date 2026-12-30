@@ -1,7 +1,7 @@
 """Unresolved 'unconfirmed' BreakingTrade orders (entries and exits): the close-day and open-day check.
 
 An order ends 'unconfirmed' when the engine may have sent it but cannot prove it (see
-signal_engine/ingest_outbox.py). The engine never sends it again, so only a person can finish it:
+signal_engine/intake/ingest_outbox.py). The engine never sends it again, so only a person can finish it:
 check the broker, close the position by hand if it is open, then record that with
 `--resolve`. This module only reads. Unresolved means engine_status = 'unconfirmed' and
 engine_resolved_at empty, at any age: an old row stays on the list until it is resolved.
@@ -12,7 +12,7 @@ from __future__ import annotations
 import os
 import shlex
 
-from signal_engine import ingest_outbox
+from signal_engine.intake import ingest_outbox
 from signal_engine.ops import model
 from signal_engine.ops.model import FAIL, OK, Check
 from utils.logging import get_logger
@@ -23,7 +23,7 @@ CHECK_NAME = "unconfirmed exits"
 _HELD = ingest_outbox.TRACKED_MARKER
 
 RESOLVE_HELP = (
-    "PYTHONPATH=. uv run python -m signal_engine.ingest_outbox "
+    "PYTHONPATH=. uv run python -m signal_engine.intake.ingest_outbox "
     '--resolve <row> --symbol <symbol> --note "<what you found>"'
 )
 UNREADABLE = (

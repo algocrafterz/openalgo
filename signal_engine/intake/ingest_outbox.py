@@ -57,7 +57,7 @@ recovery settles the row at the next start. A ledger that cannot be read leaves 
 at again up to EXIT_MAX_ATTEMPTS times, then an entry is 'failed' and an exit 'unconfirmed'.
 
 UNRESOLVED EXITS. An 'unconfirmed' row stays on the close-day and open-day lists until an
-operator checks the broker and runs `PYTHONPATH=. uv run python -m signal_engine.ingest_outbox
+operator checks the broker and runs `PYTHONPATH=. uv run python -m signal_engine.intake.ingest_outbox
 --resolve ROW_ID --symbol SYMBOL --note "what was found"`. That sets engine_resolved_at and engine_resolved_note
 only. It sends nothing and leaves engine_status 'unconfirmed', so the exit is still never resent.
 A square-off at the close is not proof the exit was resolved, so nothing else clears the row.
@@ -102,7 +102,7 @@ from urllib.request import pathname2url
 
 from loguru import logger
 
-from signal_engine import breakingtrade_tables, freshness
+from signal_engine.intake import breakingtrade_tables, freshness
 from signal_engine.common.timeutils import IST
 
 #: Set by a test to replace the real engine settings. Left unset in production: _cfg() imports
@@ -119,7 +119,7 @@ def _cfg():
     return real
 
 
-DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "breakingtrade.db")
+DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "breakingtrade.db")
 
 #: Entry kinds the poller writes (alerts._SIGNAL_KINDS) and the TP exit kind (tp_watch).
 SIGNAL_KINDS = frozenset(
@@ -804,8 +804,8 @@ def _ledger_levels(raw_message: str | None, context: str | None) -> set[str]:
 def _describe(text: str):
     """(is_exit, full_exit, strategy) of a signal message, or (False, False, None) if unreadable."""
     from signal_engine.models import Direction
-    from signal_engine.normalizer import normalize
-    from signal_engine.parser import parse
+    from signal_engine.intake.normalizer import normalize
+    from signal_engine.intake.parser import parse
 
     try:
         signal = parse(normalize(text))
@@ -821,8 +821,8 @@ def _describe(text: str):
 def _entry_side(text: str) -> str:
     """BUY or SELL for an entry message (LONG buys, SHORT sells); '-' when unreadable."""
     from signal_engine.models import Direction
-    from signal_engine.normalizer import normalize
-    from signal_engine.parser import parse
+    from signal_engine.intake.normalizer import normalize
+    from signal_engine.intake.parser import parse
 
     try:
         signal = parse(normalize(text))
@@ -1112,7 +1112,7 @@ class OutboxDrain:
         if refusal is None:
             refusal = await self._phase_refusal(channel)
             if refusal is not None:
-                from signal_engine.listener import _record_phase_decline
+                from signal_engine.intake.listener import _record_phase_decline
 
                 logger.critical(f"[{channel}] SIGNAL REFUSED: {refusal}")
                 _record_phase_decline(row["message"], channel, refusal, row.get("engine_sig_id"))
@@ -1182,9 +1182,9 @@ class OutboxDrain:
 
     @staticmethod
     def _forget_validator_key(row: dict) -> None:
-        from signal_engine.normalizer import normalize
-        from signal_engine.parser import parse
-        from signal_engine.validator import forget_duplicate
+        from signal_engine.intake.normalizer import normalize
+        from signal_engine.intake.parser import parse
+        from signal_engine.intake.validator import forget_duplicate
 
         signal = parse(normalize(row["message"]))
         if signal is not None:
@@ -1229,12 +1229,12 @@ class OutboxDrain:
         return None
 
     async def _phase_refusal(self, channel: str) -> str | None:
-        from signal_engine.listener import _channel_phase, _phase_mismatch
+        from signal_engine.intake.listener import _channel_phase, _phase_mismatch
 
         return await _phase_mismatch(_channel_phase(channel))
 
     async def _dispatch(self, row: dict, is_exit: bool, channel: str, origin: datetime) -> None:
-        from signal_engine.listener import track_dispatch
+        from signal_engine.intake.listener import track_dispatch
 
         rid = row["id"]
         stale = freshness.stale_age(origin, _cfg().stale_signal_seconds, now=self._clock())
@@ -1686,7 +1686,7 @@ def main(argv: list[str] | None = None) -> int:
     `--resolve-entry ROW ...` reconciles an unresolved late-entry hold (see resolve_entry_hold).
     """
     parser = argparse.ArgumentParser(
-        prog="python -m signal_engine.ingest_outbox",
+        prog="python -m signal_engine.intake.ingest_outbox",
         description="Mark an 'unconfirmed' order (entry or exit) as checked by hand. Sends nothing.",
     )
     parser.add_argument("--resolve", type=int, default=None, metavar="ROW_ID")

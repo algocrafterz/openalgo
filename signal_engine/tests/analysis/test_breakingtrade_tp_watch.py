@@ -8,7 +8,7 @@ from datetime import datetime
 
 import pytest
 
-from signal_engine import parser
+from signal_engine.intake import parser
 from signal_engine.analysis.breakingtrade import alerts, eod_summary, store, tp_watch
 
 

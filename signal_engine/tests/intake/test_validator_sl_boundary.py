@@ -16,7 +16,7 @@ import pytest
 from signal_engine.common.config import settings
 from signal_engine.models import Direction, ValidationStatus
 from signal_engine.tests.conftest import make_signal as _make_signal
-from signal_engine.validator import _SL_FLOOR_EPS, _recent_signals, validate
+from signal_engine.intake.validator import _SL_FLOOR_EPS, _recent_signals, validate
 
 FLOOR = 0.003
 
@@ -24,7 +24,7 @@ FLOOR = 0.003
 @pytest.fixture(autouse=True)
 def _floor_and_clean_dedup(monkeypatch):
     monkeypatch.setattr(
-        "signal_engine.validator.settings",
+        "signal_engine.intake.validator.settings",
         dataclasses.replace(settings, min_sl_pct=FLOOR, strategy_profiles={}),
     )
     _recent_signals.clear()
@@ -112,7 +112,7 @@ class TestToleranceIsOnlyNoise:
 class TestZeroFloorUnchanged:
     def test_zero_floor_never_checks_the_distance(self, monkeypatch):
         monkeypatch.setattr(
-            "signal_engine.validator.settings",
+            "signal_engine.intake.validator.settings",
             dataclasses.replace(settings, min_sl_pct=0.0, strategy_profiles={}),
         )
         entry = 1000.0
@@ -120,7 +120,7 @@ class TestZeroFloorUnchanged:
 
     def test_strategy_override_of_zero_disables_the_check(self, monkeypatch):
         monkeypatch.setattr(
-            "signal_engine.validator.settings",
+            "signal_engine.intake.validator.settings",
             dataclasses.replace(
                 settings, min_sl_pct=0.005, strategy_profiles={"BREAKOUT-PY": {"min_sl_pct": 0.0}}
             ),

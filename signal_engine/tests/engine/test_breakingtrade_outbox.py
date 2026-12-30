@@ -1,7 +1,7 @@
 """BreakingTrade database outbox: signals reach the engine without Telegram.
 
 The poller writes a trade signal or a TP exit as a pending row in breakingtrade.db; the engine's
-drain (signal_engine/ingest_outbox.py) claims it atomically, applies the two Telegram-path gates
+drain (signal_engine/intake/ingest_outbox.py) claims it atomically, applies the two Telegram-path gates
 (channel enabled, analyze/live phase), and hands it to main.handle_message inside the row's
 freshness scope. These tests pin that contract, the crash windows and the migration.
 """
@@ -23,11 +23,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 
-from signal_engine import db, freshness, ingest_outbox, listener
+from signal_engine import db
+from signal_engine.intake import freshness, ingest_outbox, listener
 from signal_engine.analysis.breakingtrade import alerts, store, tp_watch
 from signal_engine.common.config import TelegramChannel
 from signal_engine.common.config import settings as real_settings
-from signal_engine.ingest_outbox import OutboxDrain
+from signal_engine.intake.ingest_outbox import OutboxDrain
 from signal_engine.models import (
     Direction,
     OrderStatus,
@@ -35,8 +36,8 @@ from signal_engine.models import (
     ValidationResult,
     ValidationStatus,
 )
-from signal_engine.normalizer import normalize
-from signal_engine.parser import parse
+from signal_engine.intake.normalizer import normalize
+from signal_engine.intake.parser import parse
 from signal_engine.tests.instant_backoff import instant_backoff  # noqa: F401
 from signal_engine.tests.pipeline_fixtures import tracker_mock
 from signal_engine.common.timeutils import IST
@@ -1420,7 +1421,8 @@ def real_exit(env, monkeypatch):
     Only the broker and order layer is patched (below the validator). build_exit_order is the
     first call after the exit qty is decided, so making it raise means no order and no ledger row.
     """
-    from signal_engine import main, validator
+    from signal_engine import main
+    from signal_engine.intake import validator
 
     validator._recent_signals.clear()
     pos = MagicMock()
@@ -1604,7 +1606,7 @@ async def test_a_full_exit_that_raised_before_any_order_is_retried_and_sells_onc
 @pytest.mark.usefixtures("instant_backoff")
 async def test_a_retry_is_never_consumed_because_the_validator_said_ignored(env, real_exit):
     """The first attempt leaves the validator's duplicate key behind. The retry must not meet it."""
-    from signal_engine import validator
+    from signal_engine.intake import validator
 
     rid = _queue_exit("TP2", 100.0)
     drain = OutboxDrain(real_exit.handle)
@@ -1692,7 +1694,7 @@ async def test_a_levelled_full_exit_that_keeps_raising_reaches_the_attempt_cap(
 
 
 def test_forget_duplicate_clears_exactly_the_key_the_validator_records():
-    from signal_engine import validator
+    from signal_engine.intake import validator
 
     validator._recent_signals.clear()
     signal = parse(
@@ -1897,7 +1899,7 @@ async def test_a_requeue_after_a_pre_send_failure_at_the_cap_follows_the_pre_sen
 
 
 def test_an_exit_failed_at_the_cap_leaves_no_duplicate_key_behind(env):
-    from signal_engine import validator
+    from signal_engine.intake import validator
 
     validator._recent_signals.clear()
     rid = _queue_exit("TP2", 100.0)
@@ -2334,7 +2336,8 @@ def test_the_autouse_fixture_unwraps_back_to_the_real_function():
 
 @pytest.fixture
 def real_entry(env):
-    from signal_engine import main, validator
+    from signal_engine import main
+    from signal_engine.intake import validator
 
     validator._recent_signals.clear()
     ok = TradeResult(order_id="BUY001", status=OrderStatus.SUCCESS, message="ok")

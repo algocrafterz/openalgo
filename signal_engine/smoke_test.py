@@ -176,9 +176,9 @@ async def check_quote_api() -> str:
 def check_signal_pipeline() -> str:
     """Run a synthetic ORB LONG signal through normalize -> parse -> validate."""
     from signal_engine.models import Direction, ValidationStatus
-    from signal_engine.normalizer import normalize
-    from signal_engine.parser import parse
-    from signal_engine.validator import validate
+    from signal_engine.intake.normalizer import normalize
+    from signal_engine.intake.parser import parse
+    from signal_engine.intake.validator import validate
 
     raw = (
         "ORB LONG\n"
@@ -254,10 +254,10 @@ async def dry_run_entry_pipeline() -> str:
     from signal_engine.api_client import fetch_available_capital, fetch_trading_mode
     from signal_engine.common.config import settings
     from signal_engine.models import OrderStatus, TradeResult, ValidationStatus
-    from signal_engine.normalizer import normalize
-    from signal_engine.parser import parse
+    from signal_engine.intake.normalizer import normalize
+    from signal_engine.intake.parser import parse
     from signal_engine.runtime import build_risk_engine
-    from signal_engine.validator import validate
+    from signal_engine.intake.validator import validate
 
     raw = (
         "ORB LONG\n"

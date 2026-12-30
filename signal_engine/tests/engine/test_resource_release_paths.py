@@ -16,7 +16,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import listener, main, mode_guard
+from signal_engine.intake import listener
+from signal_engine import main, mode_guard
 
 
 @pytest.fixture(autouse=True)

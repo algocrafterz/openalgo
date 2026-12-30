@@ -209,7 +209,7 @@ def test_trade_signal_shows_r_r_for_a_real_trade_plan():
 
 def test_trade_signal_with_a_reason_still_parses_as_a_valid_signal():
     """Reason: is not one of parser.py's mandatory fields - it must not break parsing."""
-    from signal_engine import parser
+    from signal_engine.intake import parser
 
     alerts.alert_trade_signal(_plan(), scan_name="Gap-Down Rescue")
     with alerts._connect() as conn:

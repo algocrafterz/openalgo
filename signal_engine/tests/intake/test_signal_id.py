@@ -19,8 +19,8 @@ is involved.
 import pytest
 
 from signal_engine.analysis.ledger import build_ledger
-from signal_engine.normalizer import normalize
-from signal_engine.parser import parse
+from signal_engine.intake.normalizer import normalize
+from signal_engine.intake.parser import parse
 
 _ENTRY = """BREAKOUT LONG | LICHSGFIN
 SigID: LICHSGFIN-20260904-1045

@@ -26,7 +26,7 @@ import shutil
 import sqlite3
 from datetime import date, timedelta
 
-from signal_engine import breakingtrade_tables
+from signal_engine.intake import breakingtrade_tables
 from signal_engine.analysis.breakingtrade import fetcher, store
 
 #: Snapshot/scan-hit history kept, in days. A full quarter plus a margin: long enough that a

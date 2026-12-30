@@ -41,7 +41,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from signal_engine import ingest_outbox
+from signal_engine.intake import ingest_outbox
 from signal_engine.analysis.breakingtrade import alerts, eod_summary, flip_watch
 
 # Both strategies the scanner trades, paired with the alert `kind` their TP-hit exit routes
@@ -221,7 +221,7 @@ def _send_tp_hit(
         ]
     )
     # No Telegram: the row IS the exit instruction. It is written as an outbox row for the
-    # engine's drain (signal_engine/ingest_outbox.py), routed to the entry's strategy channel.
+    # engine's drain (signal_engine/intake/ingest_outbox.py), routed to the entry's strategy channel.
     alerts.record(
         "tp_hit",
         message,

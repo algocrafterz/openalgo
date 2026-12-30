@@ -17,7 +17,7 @@ def sig(direction=Direction.LONG, entry=100.0, sl=99.0, tp=101.5, strategy="BREA
 
 @pytest.fixture
 def cfg():
-    with patch("signal_engine.validator.settings") as s:
+    with patch("signal_engine.intake.validator.settings") as s:
         s.blacklist = {}
         s.min_rr = 1.0
         s.min_sl_pct = 0.002

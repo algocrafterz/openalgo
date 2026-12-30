@@ -120,7 +120,7 @@ class TestCurrentLiveConfig:
     def test_ri_band_and_stop_floor(self, live_engine):
         # RI's live channel is off (2026-12-29), so the startup block no longer lists it; the
         # band and floor it would trade with are unchanged.
-        from signal_engine.validator import _min_rr_for, _min_sl_pct_for
+        from signal_engine.intake.validator import _min_rr_for, _min_sl_pct_for
 
         assert live_engine._price_band_for("BREAKINGTRADE-RI") == (150, 5000)
         assert _min_sl_pct_for("BREAKINGTRADE-RI") == 0.01

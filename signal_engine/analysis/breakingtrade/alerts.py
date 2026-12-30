@@ -3,7 +3,7 @@
 TRADE SIGNALS GO TO THE ENGINE THROUGH A DATABASE OUTBOX, NOT TELEGRAM. A trade signal (the kinds in
 _SIGNAL_KINDS, plus the staged TP exits tp_watch records as 'tp_hit') is written to this table as an
 outbox row (engine_status = 'pending', see record()). The engine's own drain,
-signal_engine/ingest_outbox.py, reads the row and trades it through the same handle_message the
+signal_engine/intake/ingest_outbox.py, reads the row and trades it through the same handle_message the
 Telethon listener uses, after the same two gates (the strategy channel's `enabled` flag and the
 analyze/live phase). Telegram refused the bot post in November 2026 ("chat not found"), and a signal
 that depends on a chat the bot cannot reach never trades. Every other kind (watchlist transitions,
@@ -72,7 +72,7 @@ from datetime import datetime
 import httpx
 from dotenv import dotenv_values
 
-from signal_engine import breakingtrade_tables, ingest_outbox
+from signal_engine.intake import breakingtrade_tables, ingest_outbox
 from signal_engine.analysis.breakingtrade import review, store
 from signal_engine.common.timeutils import IST
 
@@ -180,7 +180,7 @@ def _connect() -> sqlite3.Connection:
     breakingtrade_tables.migrate(conn)
     conn.executescript(_SCHEMA)
     _add_missing_columns(conn)
-    # The engine outbox columns, index and cutover marker (see signal_engine/ingest_outbox.py).
+    # The engine outbox columns, index and cutover marker (see signal_engine/intake/ingest_outbox.py).
     ingest_outbox.ensure_schema(conn)
     return conn
 
@@ -536,7 +536,7 @@ def record(
 
     ENGINE OUTBOX. A trade signal (a kind in _SIGNAL_KINDS) is never sent to Telegram. It is
     written as an outbox row (engine_status = 'pending') that the engine's own drain
-    (signal_engine/ingest_outbox.py) reads and trades. `engine_kind` marks a row that is not a
+    (signal_engine/intake/ingest_outbox.py) reads and trades. `engine_kind` marks a row that is not a
     signal kind itself but must reach the engine: tp_watch passes the entry's kind for a
     'tp_hit' exit so the exit routes to the same strategy channel. Returns True when a new
     pending row was written, False for a duplicate of a signal already queued this minute.

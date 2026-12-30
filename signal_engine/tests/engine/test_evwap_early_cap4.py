@@ -525,7 +525,7 @@ class TestExitIsolation:
         assert _ladder_owns_exits(settings, BASE) and _ladder_owns_exits(settings, CAP4)
 
     def test_no_take_profit_and_same_price_band_and_stop_floor(self):
-        from signal_engine.validator import _min_sl_pct_for
+        from signal_engine.intake.validator import _min_sl_pct_for
 
         assert has_no_take_profit(CAP4)
         assert pretrade.price_band(CAP4) == pretrade.price_band(BASE)

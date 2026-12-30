@@ -8,8 +8,8 @@ import pytest
 import yaml
 
 from signal_engine.common import config as se_config
-from signal_engine import ingest_outbox as ob
-from signal_engine.ingest_outbox import OutboxDrain
+from signal_engine.intake import ingest_outbox as ob
+from signal_engine.intake.ingest_outbox import OutboxDrain
 
 
 def _rows(n, exit_ids=()):

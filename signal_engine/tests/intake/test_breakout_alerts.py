@@ -4,8 +4,8 @@ Source: signal_engine/strategy_library/intraday/orb/breakout.pine
 """
 
 from signal_engine.models import Direction
-from signal_engine.normalizer import normalize
-from signal_engine.parser import parse
+from signal_engine.intake.normalizer import normalize
+from signal_engine.intake.parser import parse
 
 SEP = "------------------------"
 URL = "https://www.tradingview.com/chart/?symbol=NSE:VEDL&interval=5"

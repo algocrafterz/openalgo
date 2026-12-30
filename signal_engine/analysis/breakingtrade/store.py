@@ -30,7 +30,7 @@ from datetime import datetime
 
 import pandas as pd
 
-from signal_engine import breakingtrade_tables
+from signal_engine.intake import breakingtrade_tables
 
 _DB_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
@@ -90,7 +90,7 @@ def _connect() -> sqlite3.Connection:
     os.makedirs(os.path.dirname(_DB_PATH), exist_ok=True)
     conn = sqlite3.connect(_DB_PATH, timeout=10)
     # Before the schema script: CREATE TABLE IF NOT EXISTS poll_data must not run beside an
-    # unrenamed snapshots table (see signal_engine/breakingtrade_tables.py).
+    # unrenamed snapshots table (see signal_engine/intake/breakingtrade_tables.py).
     breakingtrade_tables.migrate(conn)
     conn.executescript(_SCHEMA)
     return conn

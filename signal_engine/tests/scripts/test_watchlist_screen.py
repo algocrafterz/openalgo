@@ -16,8 +16,8 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from signal_engine.normalizer import normalize
-from signal_engine.parser import parse
+from signal_engine.intake.normalizer import normalize
+from signal_engine.intake.parser import parse
 from signal_engine.scripts import watchlist_screen as wls
 from signal_engine.scripts.watchlist_screen import (
     BLOCKED_SYMBOLS,

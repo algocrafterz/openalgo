@@ -62,7 +62,7 @@ from signal_engine.common.config import settings
 from signal_engine.common.timeutils import IST
 
 INGEST_DB_PATH = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "data", "breakingtrade_channel.db"
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "breakingtrade_channel.db"
 )
 
 #: How far back the first backfill reaches, in calendar days.

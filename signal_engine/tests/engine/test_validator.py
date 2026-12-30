@@ -8,12 +8,12 @@ from signal_engine.common.config import settings
 from signal_engine.models import Direction, ValidationStatus
 from signal_engine.strategies import ORB, RSI_TP_MR
 from signal_engine.tests.conftest import make_signal as _make_signal
-from signal_engine.validator import _recent_signals, validate
+from signal_engine.intake.validator import _recent_signals, validate
 
 
 def _with(monkeypatch, **overrides):
     """Swap in a Settings copy — the real one is a frozen dataclass."""
-    monkeypatch.setattr("signal_engine.validator.settings",
+    monkeypatch.setattr("signal_engine.intake.validator.settings",
                         dataclasses.replace(settings, **overrides))
 
 

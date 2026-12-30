@@ -125,7 +125,7 @@ def _shielded(dispatch: Callable[[object], Awaitable[None]]) -> Callable[[object
     Cancelling the runner (shutdown) then cannot cancel an order pipeline mid-flight; the
     startup shutdown drains the tracked tasks before it closes anything.
     """
-    from signal_engine.listener import track_dispatch
+    from signal_engine.intake.listener import track_dispatch
 
     async def run(signal) -> None:
         name = f"runner {getattr(signal, 'strategy', '')} {getattr(signal, 'symbol', '')}"

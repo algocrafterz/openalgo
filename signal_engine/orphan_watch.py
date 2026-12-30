@@ -79,7 +79,7 @@ def close_side(entry_side: str) -> str:
 def operator_command(row_id, symbol: str, exchange: str, quantity) -> str:
     """The exact command that resolves a hold (after the operator has read the broker)."""
     return (
-        f"python -m signal_engine.ingest_outbox --resolve-entry {row_id} --symbol {symbol} "
+        f"python -m signal_engine.intake.ingest_outbox --resolve-entry {row_id} --symbol {symbol} "
         f"--exchange {exchange} --order-id <BROKER_ORDER_ID or NONE> --status <complete|cancelled|"
         f"rejected|expired> --filled-qty <N, at most {quantity}> --note \"<what you saw>\""
     )

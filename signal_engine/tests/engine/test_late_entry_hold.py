@@ -16,7 +16,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from loguru import logger
 
-from signal_engine import db, executor, ingest_outbox, main, order_reconcile, startup
+from signal_engine import db, executor, main, order_reconcile, startup
+from signal_engine.intake import ingest_outbox
 from signal_engine.models import Action, Direction, Order, OrderStatus, Signal, TradeResult
 from signal_engine.tests.risk_fixtures import _engine
 from signal_engine.common.timeutils import IST

@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from signal_engine import mode_guard
-from signal_engine.listener import _channel_phase, _make_handler
+from signal_engine.intake.listener import _channel_phase, _make_handler
 
 
 @pytest.fixture(autouse=True)
@@ -67,7 +67,7 @@ class TestPhaseGate:
         on_message = AsyncMock()
         handler = _make_handler(on_message, {-1: "intraday-orb-analyze"})
         mode_guard.prime("analyze")
-        with patch("signal_engine.listener._is_stale", return_value=None):
+        with patch("signal_engine.intake.listener._is_stale", return_value=None):
             await handler(_Event(-1))
         on_message.assert_awaited_once()
 
@@ -77,7 +77,7 @@ class TestPhaseGate:
         on_message = AsyncMock()
         handler = _make_handler(on_message, {-1: "intraday-orb-analyze"})
         mode_guard.prime("live")
-        with patch("signal_engine.listener._is_stale", return_value=None):
+        with patch("signal_engine.intake.listener._is_stale", return_value=None):
             await handler(_Event(-1))
         on_message.assert_not_awaited()
 
@@ -86,7 +86,7 @@ class TestPhaseGate:
         on_message = AsyncMock()
         handler = _make_handler(on_message, {-1: "intraday-orb-live"})
         mode_guard.prime("analyze")
-        with patch("signal_engine.listener._is_stale", return_value=None):
+        with patch("signal_engine.intake.listener._is_stale", return_value=None):
             await handler(_Event(-1))
         on_message.assert_not_awaited()
 
@@ -95,7 +95,7 @@ class TestPhaseGate:
         on_message = AsyncMock()
         handler = _make_handler(on_message, {-1: "smidestn"})
         mode_guard.prime("live")
-        with patch("signal_engine.listener._is_stale", return_value=None):
+        with patch("signal_engine.intake.listener._is_stale", return_value=None):
             await handler(_Event(-1))
         on_message.assert_awaited_once()
 
@@ -106,7 +106,7 @@ class TestPhaseGate:
         on_message = AsyncMock()
         handler = _make_handler(on_message, {-1: "intraday-orb-analyze"})
         mode_guard.prime("live")
-        with patch("signal_engine.listener._is_stale", return_value=None), \
-             patch("signal_engine.listener._record_phase_decline") as rec:
+        with patch("signal_engine.intake.listener._is_stale", return_value=None), \
+             patch("signal_engine.intake.listener._record_phase_decline") as rec:
             await handler(_Event(-1))
         rec.assert_called_once()

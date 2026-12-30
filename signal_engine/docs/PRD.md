@@ -2906,7 +2906,7 @@ clean as Flattrade's were, not just deeper.
 
 Every file under `signal_engine/strategy_library/`, classified by whether it declares
 `strategy()` or `indicator()` in Pine, and whether it fires the structured
-Entry/SL/TP/Direction alert `signal_engine/parser.py` actually executes on (not just
+Entry/SL/TP/Direction alert `signal_engine/intake/parser.py` actually executes on (not just
 a generic notification):
 
 | File | Type | Backtest status |

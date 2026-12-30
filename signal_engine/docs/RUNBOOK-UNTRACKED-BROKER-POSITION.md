@@ -120,7 +120,7 @@ Possible shared-symbol pin: If a `previously observed with a nonzero quantity` C
 1. At the broker (UI or order book) find the order of that strategy and symbol sent at "since".
 2. Record what you saw (the engine reads it at its next sweep, about 30 s; no restart):
 
-       python -m signal_engine.ingest_outbox --resolve-entry ROW_ID --symbol S --exchange E \
+       python -m signal_engine.intake.ingest_outbox --resolve-entry ROW_ID --symbol S --exchange E \
            --order-id BROKER_ORDER_ID --status cancelled|rejected|expired|complete \
            --filled-qty N --note "what you saw"
 

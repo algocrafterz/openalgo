@@ -16,7 +16,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from signal_engine import api_client, db, executor, ingest_outbox, main, order_reconcile, orphan_config, orphan_watch
+from signal_engine import api_client, db, executor, main, order_reconcile, orphan_config, orphan_watch
+from signal_engine.intake import ingest_outbox
 from signal_engine.common import config
 from signal_engine.models import Action, Direction, Order, OrderStatus, Signal, TradeResult
 from signal_engine.common.timeutils import IST
@@ -382,7 +383,7 @@ def test_a_definite_fill_escalates_at_once_with_the_command_then_at_the_interval
     text = orphan_watch.hold_escalation(hold, NOW, cfg)
     assert text and "ATHERENERG" in text and "BUY 100" in text and "evidence=COMPLETE" in text
     assert "NO STOP EXISTS" in text and "age=0 min" in text
-    assert "python -m signal_engine.ingest_outbox --resolve-entry 7 --symbol ATHERENERG" in text
+    assert "python -m signal_engine.intake.ingest_outbox --resolve-entry 7 --symbol ATHERENERG" in text
     assert orphan_watch.hold_escalation(hold, NOW + timedelta(seconds=599), cfg) is None
     assert orphan_watch.hold_escalation(hold, NOW + timedelta(seconds=601), cfg)
 

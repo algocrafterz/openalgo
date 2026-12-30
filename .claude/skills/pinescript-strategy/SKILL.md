@@ -44,7 +44,7 @@ Non-negotiable, because the engine assumes all of it:
 
 ## 2. The alert contract
 
-Alerts are Telegram `sendMessage` JSON. `signal_engine/normalizer.py` strips decoration
+Alerts are Telegram `sendMessage` JSON. `signal_engine/intake/normalizer.py` strips decoration
 then `parser.py` reads `Key: Value` lines with `^(\w+)\s*:\s*(.+)$`.
 
 ### Formats that work
@@ -91,8 +91,8 @@ Copy the builders from `alert-template.pine` in this skill directory.
 Never eyeball an alert format. Round-trip it:
 
 ```python
-from signal_engine.normalizer import normalize
-from signal_engine.parser import parse
+from signal_engine.intake.normalizer import normalize
+from signal_engine.intake.parser import parse
 sig = parse(normalize(msg))
 assert sig is not None and sig.strategy == "EMA9"
 ```

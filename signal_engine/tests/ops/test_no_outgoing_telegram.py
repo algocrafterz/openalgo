@@ -612,8 +612,8 @@ def test_the_inbound_signal_modules_need_no_allowlist_entry():
     """The listener, ingest, tp_watch and eod_review's session check read or call alerts.send;
     none of them contains an outgoing Telegram call of its own."""
     for rel in (
-        "signal_engine/listener.py",
-        "signal_engine/ingest.py",
+        "signal_engine/intake/listener.py",
+        "signal_engine/intake/ingest.py",
         "signal_engine/analysis/breakingtrade/tp_watch.py",
         "signal_engine/analysis/eod_review.py",
     ):
@@ -959,7 +959,7 @@ def _channel_set():
 async def test_start_listener_subscribes_to_the_enabled_channels_only(monkeypatch):
     from telethon import events
 
-    from signal_engine import listener
+    from signal_engine.intake import listener
 
     seen: dict = {}
 
@@ -990,7 +990,7 @@ async def test_start_listener_subscribes_to_the_enabled_channels_only(monkeypatc
 async def test_start_listener_never_subscribes_an_outbox_only_channel(monkeypatch):
     from telethon import events
 
-    from signal_engine import listener
+    from signal_engine.intake import listener
 
     seen: dict = {}
 
@@ -1018,7 +1018,7 @@ async def test_start_listener_never_subscribes_an_outbox_only_channel(monkeypatc
 
 @pytest.mark.asyncio
 async def test_start_listener_builds_no_client_when_every_channel_is_disabled(monkeypatch, logged):
-    from signal_engine import listener
+    from signal_engine.intake import listener
 
     channels = tuple(TelegramChannel(name=f"c{i}", id=-i, enabled=False) for i in (1, 2))
     build = patch.object(listener, "_build_client", side_effect=AssertionError("client built"))
@@ -1029,7 +1029,7 @@ async def test_start_listener_builds_no_client_when_every_channel_is_disabled(mo
 
 
 def test_split_by_enabled_is_the_subscription_rule():
-    from signal_engine.listener import _split_by_enabled
+    from signal_engine.intake.listener import _split_by_enabled
 
     watching, skipped = _split_by_enabled(_channel_set())
     assert [c.id for c in watching] == [-11, -33]

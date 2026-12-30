@@ -37,8 +37,8 @@ async def _dry_run(mode, capital=SANDBOX_CAPITAL):
 
 def _expected_qty(capital):
     """What the dry run must report: the synthetic signal sized by a store-free engine."""
-    from signal_engine.normalizer import normalize
-    from signal_engine.parser import parse
+    from signal_engine.intake.normalizer import normalize
+    from signal_engine.intake.parser import parse
 
     signal = parse(
         normalize("ORB LONG\nSymbol: SBIN\nEntry: 800.00\nSL: 790.00\nTP: 820.00\nExchange: NSE\n")

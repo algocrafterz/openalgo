@@ -21,7 +21,8 @@ from types import SimpleNamespace
 from loguru import logger
 
 from signal_engine import executor as _executor
-from signal_engine import freshness, order_reconcile, orphan_config, orphan_watch, startup
+from signal_engine.intake import freshness
+from signal_engine import order_reconcile, orphan_config, orphan_watch, startup
 from signal_engine.api_client import (
     MarginAPIError,
     cancel_order,
@@ -77,8 +78,8 @@ from signal_engine.executor import (
 )
 from signal_engine.common.logger_setup import setup_logger
 from signal_engine.models import Direction, OrderStatus, Signal, TradeResult, ValidationStatus
-from signal_engine.normalizer import normalize
-from signal_engine.parser import parse
+from signal_engine.intake.normalizer import normalize
+from signal_engine.intake.parser import parse
 from signal_engine.pipeline import single_source
 from signal_engine.risk_store import RISK_DB_PATH, RiskStore
 from signal_engine.runtime import build_risk_engine
@@ -93,7 +94,7 @@ from signal_engine.tracker import (
     flag_entry_exposure,
     leg_pnl,
 )
-from signal_engine.validator import validate
+from signal_engine.intake.validator import validate
 
 _OPENALGO_DB = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "db", "openalgo.db"))
 
@@ -2326,7 +2327,7 @@ def _report_entry_hold(pending, headline: str) -> None:
         f"exchange={pending.exchange} side={pending.action} qty={pending.quantity} "
         f"state={pending.state} since={pending.since.isoformat()} row_id={pending.row_id} "
         f"evidence={pending.evidence or 'none'}. No new entry on this instrument; reconcile at the broker "
-        "then: python -m signal_engine.ingest_outbox --resolve-entry ROW_ID ..."
+        "then: python -m signal_engine.intake.ingest_outbox --resolve-entry ROW_ID ..."
     )
 
 

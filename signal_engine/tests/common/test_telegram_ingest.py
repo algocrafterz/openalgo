@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from signal_engine.common import config
-from signal_engine import ingest, listener
+from signal_engine.intake import ingest, listener
 from signal_engine.common.config import TelegramChannel
 from signal_engine.common.timeutils import IST
 

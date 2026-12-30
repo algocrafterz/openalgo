@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from signal_engine import validator
+from signal_engine.intake import validator
 from signal_engine.common.config import settings
 from signal_engine.models import Signal, ValidationResult
 

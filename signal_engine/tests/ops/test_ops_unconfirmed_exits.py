@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from signal_engine import ingest_outbox
+from signal_engine.intake import ingest_outbox
 from signal_engine.analysis.breakingtrade import alerts, store, tp_watch
 from signal_engine.ops import exits, logscan, readiness
 from signal_engine.ops import model as ops_model

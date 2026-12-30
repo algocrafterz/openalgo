@@ -3,9 +3,9 @@
 BreakingTrade Engine Outbox Migration for OpenAlgo signal_engine
 
 BreakingTrade trade signals and TP exits now reach the engine through the `outbox` table (named
-`alerts` before the 2026-12 rename, see signal_engine/breakingtrade_tables.py) of
+`alerts` before the 2026-12 rename, see signal_engine/intake/breakingtrade_tables.py) of
 signal_engine/data/breakingtrade.db instead of a Telegram channel (see
-signal_engine/ingest_outbox.py). This migration:
+signal_engine/intake/ingest_outbox.py). This migration:
 
   0. renames snapshots -> poll_data and alerts -> outbox when the file still has the old names,
   1. adds the outbox columns to `outbox` (engine_status, engine_channel, engine_dedupe_key,
@@ -37,7 +37,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from signal_engine import breakingtrade_tables, ingest_outbox  # noqa: E402
+from signal_engine.intake import breakingtrade_tables, ingest_outbox  # noqa: E402
 
 MIGRATION_NAME = "breakingtrade_outbox"
 MIGRATION_VERSION = "015"

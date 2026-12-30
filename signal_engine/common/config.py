@@ -339,7 +339,7 @@ class Settings:
     no_progress_loss_cut_min_age_minutes: int
     no_progress_loss_cut_progress_threshold: float  # negative, e.g. -0.80
 
-    #: Telegram channels the engine only RECORDS (signal_engine/ingest.py). Never traded from,
+    #: Telegram channels the engine only RECORDS (signal_engine/intake/ingest.py). Never traded from,
     #: never reposted. Empty by default, so a Settings built without the key ingests nothing.
     ingest_sources: tuple[TelegramChannel, ...] = ()
 

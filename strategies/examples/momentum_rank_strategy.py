@@ -24,7 +24,7 @@ WHAT IT DOES
 
 SAFETY - READ BEFORE WIRING UP TELEGRAM
     This script sends ONLY a human-readable digest message. It deliberately
-    does NOT emit signal_engine/parser.py's "STRATEGY DIRECTION" per-symbol
+    does NOT emit signal_engine/intake/parser.py's "STRATEGY DIRECTION" per-symbol
     alert format, so nothing this script sends can be picked up and
     auto-executed by the live signal_engine Telegram listener. It posts to
     its OWN channel (MOMENTUM_TG_CHAT_ID, "positional-momentum-rank-live"),

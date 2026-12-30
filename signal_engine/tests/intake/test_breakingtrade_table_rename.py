@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from signal_engine import breakingtrade_tables, ingest_outbox
+from signal_engine.intake import breakingtrade_tables, ingest_outbox
 from signal_engine.analysis.breakingtrade import alerts, maintenance, store
 
 # The live schema before the rename (copied from sqlite_master of the real file, read-only).
@@ -407,7 +407,7 @@ def test_unconfirmed_check_reads_a_not_yet_renamed_file(db):
 _CHILD = """
 import sqlite3, sys, time
 sys.path.insert(0, {repo!r})
-from signal_engine import ingest_outbox
+from signal_engine.intake import ingest_outbox
 from signal_engine.analysis.breakingtrade import alerts, store
 store._DB_PATH = ingest_outbox.DB_PATH = {db!r}
 time.sleep(max(0.0, {start!r} - time.time()))

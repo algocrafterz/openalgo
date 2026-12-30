@@ -365,7 +365,7 @@ class TestShippedConfig:
 
     def test_validator_rejects_a_stop_the_spec_cannot_produce_for_the_python_tag_only(self):
         from signal_engine.models import Direction, Signal
-        from signal_engine.validator import _check_sl_distance
+        from signal_engine.intake.validator import _check_sl_distance
 
         def sig(tag):
             return Signal(strategy=tag, direction=Direction.LONG, symbol="TCS", entry=1000.0,

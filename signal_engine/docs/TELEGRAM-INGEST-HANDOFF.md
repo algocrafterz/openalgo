@@ -32,8 +32,8 @@ and was deliberately not done. Behaviour is not affected.
 
 | File | Role |
 | --- | --- |
-| `signal_engine/ingest.py` | Store, live handlers, backfill, market-hours scheduler |
-| `signal_engine/listener.py` | Four hook points: `ingest.register(client)` after the trading handler, `ingest.start_backfill(client)` and `ingest.stop_backfill(task)` in `_serve`, `ingest.close()` at final teardown |
+| `signal_engine/intake/ingest.py` | Store, live handlers, backfill, market-hours scheduler |
+| `signal_engine/intake/listener.py` | Four hook points: `ingest.register(client)` after the trading handler, `ingest.start_backfill(client)` and `ingest.stop_backfill(task)` in `_serve`, `ingest.close()` at final teardown |
 | `signal_engine/common/config.py` | `Settings.ingest_sources` (tuple of `TelegramChannel`, default empty) |
 | `signal_engine/config.yaml` | `telegram.ingest_sources` block, source `BreakingTrade_rajat`, `enabled: true` |
 | `signal_engine/tests/test_telegram_ingest.py` | 75 tests |

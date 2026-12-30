@@ -14,7 +14,8 @@ import pandas as pd
 import pytest
 
 import signal_engine.common.config as _se_config
-from signal_engine import ingest_outbox, strategies, validator
+from signal_engine.intake import ingest_outbox, validator
+from signal_engine import strategies
 from signal_engine.analysis.breakingtrade import (
     alerts,
     eod_summary,
@@ -32,8 +33,8 @@ from signal_engine.analysis.breakingtrade.extractor import (
 from signal_engine.common.config import TelegramChannel, _parse_channel, validate_channels
 from signal_engine.common.config import settings as real_settings
 from signal_engine.models import Direction, ValidationStatus
-from signal_engine.normalizer import normalize
-from signal_engine.parser import parse
+from signal_engine.intake.normalizer import normalize
+from signal_engine.intake.parser import parse
 from signal_engine.tests.conftest import make_signal
 from signal_engine.common.timeutils import IST
 
@@ -510,7 +511,7 @@ class TestOutboxOnlyChannel:
 
         from telethon import events
 
-        from signal_engine import listener
+        from signal_engine.intake import listener
 
         seen = {"builders": 0}
 

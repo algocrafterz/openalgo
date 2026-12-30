@@ -121,7 +121,7 @@ def _entry_hold_state_does_not_leak_between_tests():
 def _never_touch_the_real_breakingtrade_db(tmp_path, monkeypatch):
     """The engine's outbox drain reads data/breakingtrade.db, the poller's live alert log. Any
     test that reaches startup (which starts the drain) must see an empty throwaway file."""
-    monkeypatch.setattr("signal_engine.ingest_outbox.DB_PATH", str(tmp_path / "outbox_bt.db"))
+    monkeypatch.setattr("signal_engine.intake.ingest_outbox.DB_PATH", str(tmp_path / "outbox_bt.db"))
 
 
 @pytest.fixture(autouse=True)

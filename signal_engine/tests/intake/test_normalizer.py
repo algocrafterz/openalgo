@@ -1,8 +1,8 @@
 """Tests for signal normalizer — preprocesses noisy messages into canonical format."""
 
 
-from signal_engine.normalizer import normalize
-from signal_engine.parser import parse
+from signal_engine.intake.normalizer import normalize
+from signal_engine.intake.parser import parse
 
 
 class TestNormalizeBasic:

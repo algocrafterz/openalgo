@@ -96,7 +96,7 @@ partial). `sig_id` is `-` for a TP exit, which has none; the row id identifies i
 1. Find the line in `log/` (search `EXIT UNCONFIRMED`).
 2. Check the broker position for that strategy and symbol (OpenAlgo position book).
 3. If it is still open, close it by hand. If it is flat or reduced as expected, nothing more.
-4. Record that you checked: `PYTHONPATH=. uv run python -m signal_engine.ingest_outbox --resolve
+4. Record that you checked: `PYTHONPATH=. uv run python -m signal_engine.intake.ingest_outbox --resolve
    <row id> --symbol <symbol> --note "what you found"`. The symbol must match the row
    (case and spaces ignored), so a mistyped row id changes nothing. This sets
    `engine_resolved_at` and `engine_resolved_note` only. It sends nothing and the row stays
@@ -150,7 +150,7 @@ be read is retried up to 10 times, then an entry ends `failed` and an exit `unco
 - What to do for each such row:
   1. Check the broker position for that strategy and symbol.
   2. If it is open, close it by hand.
-  3. Record it: `PYTHONPATH=. uv run python -m signal_engine.ingest_outbox --resolve ROW
+  3. Record it: `PYTHONPATH=. uv run python -m signal_engine.intake.ingest_outbox --resolve ROW
      --symbol SYMBOL --note "what you found"`.
 
 ## Cutover

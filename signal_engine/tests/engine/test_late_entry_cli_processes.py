@@ -1,6 +1,6 @@
 """BUG-084 cross-process operator test: the --resolve-entry CLI in SEPARATE processes.
 
-Every child runs `signal_engine.ingest_outbox.main` (the module CLI) against a TEMPORARY trades.db
+Every child runs `signal_engine.intake.ingest_outbox.main` (the module CLI) against a TEMPORARY trades.db
 passed with --trades-db, and prints the DB path it resolved; the test asserts that path is the
 temporary one and never the live data directory. The running sweep (the real
 main.sweep_unresolved_orders with a stubbed order book) runs in the parent process on the same
@@ -35,7 +35,7 @@ _CHILD = (
     "t0 = time.time()\n"
     "while go != '-' and not os.path.exists(go) and time.time() - t0 < 30:\n"
     "    time.sleep(0.005)\n"
-    "from signal_engine import ingest_outbox, db\n"
+    "from signal_engine.intake import ingest_outbox\nfrom signal_engine import db\n"
     "rc = ingest_outbox.main(sys.argv[2:])\n"
     "print('RESOLVED_DB=' + str(db._DB_PATH))\n"
     "sys.exit(rc)\n"

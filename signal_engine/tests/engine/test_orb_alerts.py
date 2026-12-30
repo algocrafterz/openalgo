@@ -23,8 +23,8 @@ Source: signal_engine/strategy_library/intraday/orb/orb.pine
 import pytest
 
 from signal_engine.models import Direction
-from signal_engine.normalizer import normalize
-from signal_engine.parser import parse
+from signal_engine.intake.normalizer import normalize
+from signal_engine.intake.parser import parse
 from signal_engine.strategies import ORB
 
 SEP = "------------------------"

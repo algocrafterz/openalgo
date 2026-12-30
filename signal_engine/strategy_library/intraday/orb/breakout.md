@@ -1461,7 +1461,7 @@ That equality is the regression gate for this feature.
 
 **Alerts**
 - `buildKeyLevelAlert()` emits a decision packet in the existing Telegram envelope.
-- Deliberately **not parseable as a trade signal**: `signal_engine/parser.py` keys off
+- Deliberately **not parseable as a trade signal**: `signal_engine/intake/parser.py` keys off
   `Symbol:` / `Entry:` / `SL:` / `TP:` line prefixes, so the packet uses `Ref Entry`,
   `Ref SL`, `Ref T1` — the parser's `^(\w+)\s*:\s*(.+)$` cannot match across the space.
   An observation alert must never place an order by accident.
@@ -2516,7 +2516,7 @@ Roughly fifteen structural changes have landed since the last successful Trading
 1. It compiles clean.
 2. Strategy Tester runs with `enableKeyLevelExecution = true` and the trade list is inspected —
    specifically that a key-level entry's SL/TP match its alert's `Ref SL` / `Ref T1`.
-3. A key-level entry alert is confirmed parseable by `signal_engine/parser.py` (it goes out
+3. A key-level entry alert is confirmed parseable by `signal_engine/intake/parser.py` (it goes out
    through `buildEntryAlert`, which is the proven format, but this path has never fired).
 4. The PM window is observed opening and closing at the right times, and staying shut on a
    low-volume afternoon.

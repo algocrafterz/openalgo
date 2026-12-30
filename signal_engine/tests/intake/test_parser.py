@@ -2,7 +2,7 @@
 
 import pytest
 
-from signal_engine.parser import parse
+from signal_engine.intake.parser import parse
 
 
 class TestParseValidSignals:

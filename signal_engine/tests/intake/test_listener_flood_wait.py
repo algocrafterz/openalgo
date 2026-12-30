@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from signal_engine import listener
+from signal_engine.intake import listener
 
 
 class _FloodWaitError(Exception):
