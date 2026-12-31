@@ -402,8 +402,6 @@ def _fetch_and_report(
         if vol_snapshot is not None:
             store.save_snapshot(vol_snapshot)
         new_by_scan = store.record_hits(results, captured_at, baseline_exists=baseline_exists)
-        # Breadth row for this stored poll; capture only, swallows its own failures.
-        store.record_scan_summary(mp_snapshot.frame, captured_at, with_hits=True)
 
         # Alert-only: does any currently-open BREAKINGTRADE position's own setup now read the
         # other way? Runs every real poll, independent of whether this poll produced any new
@@ -448,6 +446,10 @@ def _fetch_and_report(
                 print(f"  tail_watch queued {queued} tail entr{'y' if queued == 1 else 'ies'}")
         except Exception as exc:
             print(f"  tail watch failed: {type(exc).__name__}: {exc}")
+
+        # Breadth row for this stored poll, written after every trade-path step (tail_watch
+        # included) so it cannot delay one; capture only, swallows its own failures.
+        store.record_scan_summary(mp_snapshot.frame, captured_at, with_hits=True)
 
     for result in results:
         if result.matches.empty:
@@ -674,6 +676,7 @@ def _tail_burst_poll(session) -> tuple:
     stored_at = table_freshness.bulk_time(snapshot.frame) or captured_at
     stamp = f"{stored_at:%H:%M}"
     stored_stamp = None
+    summary_at = None
     if stamp in _stored_polls(captured_at.date()):
         note = f"vendor table {stamp} already stored"
     elif store.is_duplicate_of_last(snapshot):
@@ -681,11 +684,14 @@ def _tail_burst_poll(session) -> tuple:
     else:
         snapshot.captured_at = stored_at
         store.save_snapshot(snapshot)
-        store.record_scan_summary(snapshot.frame, stored_at)
         snapshot.captured_at = captured_at
         stored_stamp = stamp
+        summary_at = stored_at
         note = f"stored vendor table {stamp}"
     queued = tail_watch.emit(snapshot.frame, captured_at, _ist_now())
+    if summary_at is not None:
+        # After tail_watch so the breadth row cannot delay the tail path; swallows its failures.
+        store.record_scan_summary(snapshot.frame, summary_at)
     return (captured_at, snapshot.frame), stored_stamp, f"{note}, tail_watch queued {queued}"
 
 

@@ -212,3 +212,74 @@ def test_fetch_api_only_passes_the_timeout_to_the_http_client(monkeypatch):
     assert session.fetch_api_only("market_profile", timeout=8.0) is None
     assert session.fetch_api_only("market_profile") is None
     assert seen == [{"timeout": 8.0}, {}]
+
+
+def test_burst_poll_writes_scan_summary_after_tail_emit(monkeypatch, temp_db):
+    from signal_engine.analysis.breakingtrade import tail_watch
+
+    order = []
+    monkeypatch.setattr(poller, "is_trading_day", lambda day: True)
+    monkeypatch.setattr(poller, "_ist_now", lambda: datetime(2026, 10, 14, 13, 17))
+    monkeypatch.setattr(poller, "check_fresh", lambda *_: None)
+    monkeypatch.setattr(poller, "_stored_polls", lambda day: set())
+    monkeypatch.setattr(store, "is_duplicate_of_last", lambda s: False)
+    monkeypatch.setattr(store, "save_snapshot", lambda s: order.append("save") or 1)
+    monkeypatch.setattr(tail_watch, "emit", lambda *a, **k: order.append("emit") or 0)
+    real = store.record_scan_summary
+    monkeypatch.setattr(
+        store, "record_scan_summary", lambda *a, **k: order.append("summary") or real(*a, **k)
+    )
+    poller._tail_burst_poll(_Session(_snapshot(datetime(2026, 10, 14, 13, 16))))
+    assert order == ["save", "emit", "summary"]
+    assert len(_rows(temp_db)) == 1
+
+
+def test_burst_poll_already_stored_writes_no_summary(monkeypatch, temp_db):
+    from signal_engine.analysis.breakingtrade import tail_watch
+
+    monkeypatch.setattr(poller, "is_trading_day", lambda day: True)
+    monkeypatch.setattr(poller, "_ist_now", lambda: datetime(2026, 10, 14, 13, 17))
+    monkeypatch.setattr(poller, "check_fresh", lambda *_: None)
+    monkeypatch.setattr(poller, "_stored_polls", lambda day: {"13:16"})
+    monkeypatch.setattr(tail_watch, "emit", lambda *a, **k: 0)
+    poller._tail_burst_poll(_Session(_snapshot(datetime(2026, 10, 14, 13, 16))))
+    assert not temp_db.exists() or "scan_summary" not in {
+        r[0] for r in sqlite3.connect(temp_db).execute("SELECT name FROM sqlite_master")
+    }
+
+
+def test_regular_poll_writes_scan_summary_after_tail_emit_with_hits(monkeypatch, temp_db):
+    from signal_engine.analysis.breakingtrade import alerts, entry_watch, flip_watch, tail_watch
+
+    order = []
+    snap = _snapshot(datetime(2026, 10, 14, 13, 16))
+
+    class _Full(_Session):
+        def fetch(self, scanner="market_profile", **kw):
+            return snap
+
+    monkeypatch.setattr(poller, "is_trading_day", lambda day: True)
+    monkeypatch.setattr(poller, "_ist_now", lambda: datetime(2026, 10, 14, 13, 17))
+    monkeypatch.setattr(poller, "check_fresh", lambda *_: None)
+    monkeypatch.setattr(poller, "run_scans", lambda *a, **k: [])
+    monkeypatch.setattr(poller, "_tpo_pos_watch", lambda *a, **k: None)
+    monkeypatch.setattr(poller, "_emit_trade_signals", lambda *a, **k: 0)
+    monkeypatch.setattr(store, "is_duplicate_of_last", lambda s: False)
+    monkeypatch.setattr(store, "has_snapshot_before", lambda t: True)
+    monkeypatch.setattr(store, "save_snapshot", lambda s: order.append("save") or 1)
+    monkeypatch.setattr(store, "record_hits", lambda *a, **k: {"X": ["S0"]})
+    monkeypatch.setattr(alerts, "alert_transitions", lambda *a, **k: order.append("alerts"))
+    monkeypatch.setattr(flip_watch, "check", lambda *a, **k: order.append("flip") or 0)
+    monkeypatch.setattr(entry_watch, "check", lambda *a, **k: order.append("entry") or 0)
+    monkeypatch.setattr(tail_watch, "emit", lambda *a, **k: order.append("emit") or 0)
+    real = store.record_scan_summary
+
+    def summary(frame, at, **kw):
+        order.append("summary")
+        assert kw == {"with_hits": True}
+        return real(frame, at, **kw)
+
+    monkeypatch.setattr(store, "record_scan_summary", summary)
+    poller._fetch_and_report(True, False, None, session=_Full(snap))
+    assert order[-2:] == ["emit", "summary"] and order.count("summary") == 1
+    assert len(_rows(temp_db)) == 1
