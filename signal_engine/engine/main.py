@@ -3178,6 +3178,10 @@ async def _apply_late_partial_exit(pos, pending, order_id: str = "") -> None:
     # stop the on-time path would have set, not the original SL (DELHIVERY, SRF 2026-12-31).
     runner_stop_set = False
     if (pending.tp_level or "").upper() == "TP1" and multi_tp_active(settings, pos.strategy):
+        # Label the leg as the on-time path does (once), so the final close is not left
+        # reading TIME alone. exit_types is label-only: no P&L or counter reads it for this.
+        if "TP1" not in pos.exit_types:
+            pos.exit_types.append("TP1")
         target = _runner_sl_target(pos, pending.tp_level)
         if target is not None:
             pos.sl = target[0]
@@ -3198,7 +3202,7 @@ async def _apply_late_partial_exit(pos, pending, order_id: str = "") -> None:
             strategy=pos.strategy, symbol=pos.symbol, entry=pos.entry_price, sl=pos.sl, tp=pos.tp,
             quantity=exit_qty, order_id=order_id, exit_price=fill_price, pnl=leg or 0.0,
             exit_type=(pending.tp_level or "TP1").upper(), sl_after=pos.sl,
-            sig_id=getattr(pos, "sig_id", None) or None,
+            sig_id=getattr(pos, "sig_id", None) or None, pnl_known=leg is not None,
         )
     logger.critical(
         f"EXIT {pos.symbol} [{pos.strategy}]: a partial exit of {exit_qty} completed late; "

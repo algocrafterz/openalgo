@@ -169,3 +169,55 @@ async def test_late_legs_other_than_multi_tp_tp1_write_no_row(tp_level, multi_tp
     await _late(Direction.LONG, _pending(tp_level), multi_tp=multi_tp)
     state = db.fetch_open_position_state("DELHIVERY", "BREAKINGTRADE-TAIL")
     assert state["sl"] == 0.0 and state["exit_types"] == []
+
+
+@pytest.mark.asyncio
+async def test_late_tp1_labels_the_position_once_and_only_for_multi_tp_tp1():
+    pos = await _late(Direction.LONG, _pending("TP1"))
+    assert pos.exit_types == ["TP1"]
+    for tp_level, multi_tp in [("TP1.5", True), ("TP2", True), ("TP1", False)]:
+        other = await _late(Direction.LONG, _pending(tp_level), multi_tp=multi_tp)
+        assert other.exit_types == []
+
+
+@pytest.mark.asyncio
+async def test_late_tp1_label_is_idempotent():
+    pos = _pos(Direction.LONG)
+    pos.exit_types = ["TP1"]
+    with (
+        patch("signal_engine.engine.main.fetch_order_fill_price", new_callable=AsyncMock, return_value=None),
+        patch("signal_engine.engine.main.settings") as st,
+        patch("signal_engine.engine.main.multi_tp_active", return_value=True),
+    ):
+        st.tp1_runner_sl_buffer = 1.0
+        st.use_extended_runner_tiers = False
+        await main._apply_late_partial_exit(pos, _pending("TP1"), "OID1")
+    assert pos.exit_types == ["TP1"]
+
+
+@pytest.mark.asyncio
+async def test_unknown_fill_writes_pnl_unknown_and_zero_pnl():
+    import json
+
+    from signal_engine.engine import db
+
+    _entry_row(Direction.LONG)
+    await _late(Direction.LONG, _pending("TP1"))
+    row = db._get_connection().execute(
+        "SELECT message, context FROM trades WHERE context LIKE '%late_confirmed%'"
+    ).fetchone()
+    assert "P&L unknown" in row[0] and "+0.00" not in row[0]
+    assert json.loads(row[1])["pnl"] == 0.0
+
+
+def test_known_pnl_message_keeps_the_amount():
+    from signal_engine.engine import db
+
+    db.save_late_partial_leg(
+        strategy="S", symbol="X", entry=10.0, sl=9.0, tp=12.0, quantity=5, order_id="O",
+        exit_price=11.0, pnl=5.0, exit_type="TP1", sl_after=10.0,
+    )
+    msg = db._get_connection().execute(
+        "SELECT message FROM trades WHERE symbol='X'"
+    ).fetchone()[0]
+    assert "+5.00" in msg

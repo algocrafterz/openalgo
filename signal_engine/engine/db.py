@@ -409,24 +409,26 @@ def save_tracker_exit(*, strategy: str, symbol: str, entry: float, sl: float, tp
 def save_late_partial_leg(*, strategy: str, symbol: str, entry: float, sl: float, tp: float,
                           quantity: int, order_id: str, exit_price: "float | None", pnl: float,
                           exit_type: str, sl_after: float,
-                          sig_id: "str | None" = None) -> None:
+                          sig_id: "str | None" = None, pnl_known: bool = True) -> None:
     """Write the partial-leg EXIT row for a TP1 exit that was confirmed late (after a timeout).
 
     The on-time TP1 path persists its leg through save() with sl_after in the context, which
     fetch_open_position_state() reads back so a restart puts the runner stop back. A late
     confirmation (main._apply_late_partial_exit) wrote no row at all, so a restart recovered
     the ORIGINAL stop. This row carries the same keys (pnl, exit_types, partial, sl_after).
+    pnl_known=False (no fill price) writes the message as "P&L unknown"; pnl stays as given.
     Never raises: the exit IS done at the broker and a bookkeeping failure must not undo that.
     """
     try:
         conn = _get_connection()
         now = datetime.now(IST).replace(tzinfo=None).isoformat()
+        pnl_text = f"{pnl:+,.2f}" if pnl_known else "unknown"
         conn.execute(
             _INSERT,
             (
                 strategy, Direction.EXIT.value, symbol, entry, sl, tp, quantity,
                 order_id or "-LATE-PARTIAL-", "SUCCESS",
-                f"Late partial exit ({exit_type}) confirmed: P&L {pnl:+,.2f}",
+                f"Late partial exit ({exit_type}) confirmed: P&L {pnl_text}",
                 "", now, now,
                 f"late partial exit: {exit_type}",
                 json.dumps({
