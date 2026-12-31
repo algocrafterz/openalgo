@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+from contextlib import closing
 from datetime import datetime
 
 import pandas as pd
@@ -82,6 +83,18 @@ CREATE TABLE IF NOT EXISTS scan_hits (
     PRIMARY KEY (captured_at, scan, symbol)
 );
 CREATE INDEX IF NOT EXISTS idx_scan_hits_new ON scan_hits (is_new, captured_at);
+
+CREATE TABLE IF NOT EXISTS scan_summary (
+    captured_at   TEXT PRIMARY KEY,
+    rows_total    INTEGER,
+    advancers     INTEGER,
+    decliners     INTEGER,
+    unchanged     INTEGER,
+    net           INTEGER,
+    bullish_hits  INTEGER,
+    bearish_hits  INTEGER,
+    recorded_at   TEXT
+);
 
 """
 
@@ -288,6 +301,78 @@ def record_hits(results, captured_at: datetime, baseline_exists: bool | None = N
                 rows,
             )
     return new_by_scan
+
+
+def record_scan_summary(frame, captured_at: datetime, with_hits: bool = False) -> bool:
+    """Write one breadth row for a stored poll (DATA CAPTURE ONLY; never raises).
+
+    advancers / decliners / unchanged / net come from the sign of the frame's change_pct (net =
+    advancers - decliners; a row with no readable change_pct counts in rows_total only). The
+    vendor's own "Advancers lead / net" figure is not in its JSON (checked on the 2026-12-31 raw
+    replies), so it cannot be captured; this is our count of the same table.
+
+    `with_hits` is True only for a poll whose scans ran and whose scan_hits are already written:
+    bullish_hits / bearish_hits are then the distinct symbols with a hit of direction up / down
+    at this stamp (0 when none). Otherwise they stay NULL, and a NULL never overwrites a value
+    already stored for the stamp. Idempotent: the same stamp is updated in place.
+
+    Returns True when a row was written; any failure is logged and swallowed.
+    """
+    try:
+        stamp = _iso(captured_at)
+        change = (
+            pd.to_numeric(frame["change_pct"], errors="coerce")
+            if "change_pct" in getattr(frame, "columns", [])
+            else None
+        )
+        advancers = decliners = unchanged = net = None
+        if change is not None:
+            advancers = int((change > 0).sum())
+            decliners = int((change < 0).sum())
+            unchanged = int((change == 0).sum())
+            net = advancers - decliners
+        with closing(_connect()) as conn, conn:
+            bullish = bearish = None
+            if with_hits:
+                counts = dict(
+                    conn.execute(
+                        "SELECT direction, COUNT(DISTINCT symbol) FROM scan_hits "
+                        "WHERE captured_at = ? GROUP BY direction",
+                        (stamp,),
+                    ).fetchall()
+                )
+                bullish, bearish = int(counts.get("up", 0)), int(counts.get("down", 0))
+            conn.execute(
+                "INSERT INTO scan_summary (captured_at, rows_total, advancers, decliners, "
+                "unchanged, net, bullish_hits, bearish_hits, recorded_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(captured_at) DO UPDATE SET rows_total = excluded.rows_total, "
+                "advancers = excluded.advancers, decliners = excluded.decliners, "
+                "unchanged = excluded.unchanged, net = excluded.net, "
+                "bullish_hits = COALESCE(excluded.bullish_hits, scan_summary.bullish_hits), "
+                "bearish_hits = COALESCE(excluded.bearish_hits, scan_summary.bearish_hits), "
+                "recorded_at = excluded.recorded_at",
+                (
+                    stamp,
+                    int(len(frame)),
+                    advancers,
+                    decliners,
+                    unchanged,
+                    net,
+                    bullish,
+                    bearish,
+                    datetime.now().isoformat(sep=" ", timespec="seconds"),
+                ),
+            )
+        return True
+    except Exception as exc:  # noqa: BLE001 - capture only: never into the poll or trade path
+        try:
+            from loguru import logger
+
+            logger.warning(f"scan_summary not written: {type(exc).__name__}: {exc}")
+        except Exception:  # noqa: BLE001
+            pass
+        return False
 
 
 def history(symbol: str = None, since: datetime = None) -> pd.DataFrame:

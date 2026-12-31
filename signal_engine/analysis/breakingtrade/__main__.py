@@ -105,6 +105,20 @@ POLL_WINDOWS = (
 #: The last regular poll of the day; nothing touches the vendor after it.
 LAST_REGULAR_MARK = max(end for _start, end, _minutes in POLL_WINDOWS)
 
+# ARCHIVE-ONLY late polls (owner 2026-12-31, data capture only). From the end of the regular
+# windows the vendor table is still fetched (JSON path only, the same call as a burst poll) so
+# the raw reply is archived (raw_archive.py) and the table stored in poll_data plus scan_summary.
+# Nothing else runs on them: no scans, no scan_hits, no alerts, no flip/entry/tail watch, no
+# outbox write, no signal, no volume scanner, no keepalive, and they never touch last_success
+# (the heartbeat) or the regular/burst bookkeeping. POLL_WINDOWS, is_due, _due_marks and the
+# tail burst are not modified by this. One attempt per mark, no catch-up. The loop ends at
+# AUTO_STOP_TIME (15:20), so the last mark that can run is the 15:16 one; a 15:30 mark would need
+# AUTO_STOP_TIME moved (not done: other tests and the watchdog rely on 15:20).
+LATE_ARCHIVE_ENABLED = True
+LATE_ARCHIVE_MINUTES = (16, 46)  # every 30 minutes, same :16/:46 phasing as the regular marks
+LATE_ARCHIVE_END = time(15, 30)
+LATE_ARCHIVE_GRACE_MINUTES = 2  # a mark is attempted only inside its first minutes
+
 
 def _wants_volume(mark) -> bool:
     """True when the regular poll at `mark` also reads the volume scanner."""
@@ -384,6 +398,8 @@ def _fetch_and_report(
         if vol_snapshot is not None:
             store.save_snapshot(vol_snapshot)
         new_by_scan = store.record_hits(results, captured_at, baseline_exists=baseline_exists)
+        # Breadth row for this stored poll; capture only, swallows its own failures.
+        store.record_scan_summary(mp_snapshot.frame, captured_at, with_hits=True)
 
         # Alert-only: does any currently-open BREAKINGTRADE position's own setup now read the
         # other way? Runs every real poll, independent of whether this poll produced any new
@@ -661,11 +677,61 @@ def _tail_burst_poll(session) -> tuple:
     else:
         snapshot.captured_at = stored_at
         store.save_snapshot(snapshot)
+        store.record_scan_summary(snapshot.frame, stored_at)
         snapshot.captured_at = captured_at
         stored_stamp = stamp
         note = f"stored vendor table {stamp}"
     queued = tail_watch.emit(snapshot.frame, captured_at, _ist_now())
     return (captured_at, snapshot.frame), stored_stamp, f"{note}, tail_watch queued {queued}"
+
+
+def _late_archive_marks(day) -> list:
+    """Archive-only poll times for one day: after the last regular mark, up to LATE_ARCHIVE_END
+    and before AUTO_STOP_TIME (the loop exits there). Empty when disabled or not a trading day."""
+    from datetime import datetime as _dt
+    from datetime import timedelta as _td
+
+    if not LATE_ARCHIVE_ENABLED or not is_trading_day(day):
+        return []
+    marks, cursor = [], _dt.combine(day, LAST_REGULAR_MARK) + _td(minutes=1)
+    last = _dt.combine(day, min(LATE_ARCHIVE_END, AUTO_STOP_TIME))
+    while cursor <= last:
+        if cursor.minute in LATE_ARCHIVE_MINUTES:
+            marks.append(cursor)
+        cursor += _td(minutes=1)
+    return marks
+
+
+def _due_late_archive(now, done: set):
+    """The archive-only mark due now (inside its grace, not yet attempted), or None."""
+    for mark in _late_archive_marks(now.date()):
+        if mark not in done and 0 <= (now - mark).total_seconds() < LATE_ARCHIVE_GRACE_MINUTES * 60:
+            return mark
+    return None
+
+
+def _late_archive_poll(session) -> str:
+    """One archive-only poll: Market Profile over JSON only; the raw reply is archived by the
+    fetch itself, the table is stored in poll_data once per vendor stamp, plus its scan_summary.
+    No scans, hits, alerts, watchers or signals. Raises StaleSnapshot on an old table."""
+    from signal_engine.analysis.breakingtrade import store, table_freshness
+
+    if not is_trading_day(_ist_now().date()):
+        return "skipped, not an NSE trading day"
+    snapshot = session.fetch_api_only("market_profile")
+    if snapshot is None:
+        return f"skipped, JSON path not usable ({session.api_note})"
+    check_fresh(snapshot.captured_at, _ist_now())
+    stored_at = table_freshness.bulk_time(snapshot.frame) or snapshot.captured_at
+    stamp = f"{stored_at:%H:%M}"
+    if stamp in _stored_polls(stored_at.date()):
+        return f"raw archived; vendor table {stamp} already stored"
+    if store.is_duplicate_of_last(snapshot):
+        return "raw archived; identical to the previous snapshot - not stored"
+    snapshot.captured_at = stored_at
+    store.save_snapshot(snapshot)
+    store.record_scan_summary(snapshot.frame, stored_at)
+    return f"raw archived; stored vendor table {stamp}"
 
 
 def _stored_polls(day) -> set:
@@ -921,6 +987,11 @@ def _watch(args) -> int:
         f"  {len(_due_marks(_ist_now().date()))} regular marks; volume scanner at "
         + ", ".join(f"{t:%H:%M}" for t in VOLUME_FETCH_TIMES)
     )
+    if LATE_ARCHIVE_ENABLED:
+        logger.info(
+            "  late archive-only polls (JSON, raw archive + poll_data, no scans or signals): "
+            + ", ".join(f"{m:%H:%M}" for m in _late_archive_marks(_ist_now().date()))
+        )
     logger.info(
         "  tail burst (JSON only, market profile only, until a post-close table is processed): "
         + ", ".join(
@@ -972,6 +1043,7 @@ def _watch(args) -> int:
     # stored poll (a regular mark always runs for the other consumers).
     tails_done: set = set()
     burst_stamps: set = set()
+    late_done: set = set()  # archive-only marks already attempted (one attempt each)
     started_at = _ist_now()
     last_keepalive = started_at
     script_version = None
@@ -1054,6 +1126,27 @@ def _watch(args) -> int:
                     logger.warning(
                         f"tail burst {burst_mark:%H:%M} failed: {type(exc).__name__}: {exc}"
                     )
+
+            # Archive-only late poll (see LATE_ARCHIVE_*): only when nothing else is due, and it
+            # shares no state with the regular or burst paths. Any failure is logged and dropped.
+            late = None
+            if pending is None and burst is None and args.store:
+                late = _due_late_archive(now, late_done)
+            if late is not None:
+                late_done.add(late)
+                try:
+                    if session is None:
+                        session = fetcher.ScannerSession(debug_dir=args.debug_dir).__enter__()
+                    started = _ist_now()
+                    note = _late_archive_poll(session)
+                    logger.info(
+                        f"late archive {late:%H:%M} in "
+                        f"{(_ist_now() - started).total_seconds():.0f}s: {note}"
+                    )
+                except StaleSnapshot as exc:
+                    logger.warning(f"late archive {late:%H:%M} skipped, stale data: {exc}")
+                except Exception as exc:
+                    logger.warning(f"late archive {late:%H:%M} failed: {type(exc).__name__}: {exc}")
 
             if pending is not None:
                 if session is None:
