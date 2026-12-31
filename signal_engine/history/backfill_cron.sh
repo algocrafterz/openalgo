@@ -85,10 +85,14 @@ run() { PYTHONPATH="$REPO" "$UV" run python "$@"; }
 # works): fetching them only logged an ERROR traceback per symbol every day.
 # NIFTY: the broker publishes the index's daily bar a session late (2026-10-27 fetched 10-26, not
 # 10-27), so the daily verify would alert every day. Its 1m store is still verified.
-SKIP_1m='COCHINSHIP,GVT&D'
+# CUPID, ENRIN, WOCKPHARMA: BE-series / no-history symbols; the broker serves no bars for them, so
+# they are skipped on 1m and tolerated on both intervals.
+# The 20 NSE_INDEX symbols (NIFTY ... INDIAVIX) are tolerated on daily bars only, for the same
+# reason as NIFTY above: the broker returns the index's daily bar a session late.
+SKIP_1m='COCHINSHIP,GVT&D,CUPID,ENRIN,WOCKPHARMA'
 SKIP_D=''
-TOLERATE_1m='COCHINSHIP,GVT&D'
-TOLERATE_D='COCHINSHIP,GVT&D,NIFTY'
+TOLERATE_1m='COCHINSHIP,GVT&D,CUPID,ENRIN,WOCKPHARMA'
+TOLERATE_D='COCHINSHIP,GVT&D,CUPID,ENRIN,WOCKPHARMA,NIFTY,BANKNIFTY,NIFTYIT,NIFTYAUTO,NIFTYPHARMA,NIFTYFMCG,NIFTYMETAL,NIFTYREALTY,NIFTYENERGY,NIFTYINFRA,NIFTYPSUBANK,NIFTYPVTBANK,NIFTYMEDIA,NIFTYFINSRV2550,NIFTYMIDCAP100,NIFTYSMLCAP100,NIFTY100,NIFTYNXT50,FINNIFTY,MIDCPNIFTY,INDIAVIX'
 
 echo "=== backfill $DAY ==="
 status=0
