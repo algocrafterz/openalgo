@@ -406,6 +406,41 @@ def save_tracker_exit(*, strategy: str, symbol: str, entry: float, sl: float, tp
         logger.error(f"Failed to save tracker exit for {symbol}: {e}")
 
 
+def save_late_partial_leg(*, strategy: str, symbol: str, entry: float, sl: float, tp: float,
+                          quantity: int, order_id: str, exit_price: "float | None", pnl: float,
+                          exit_type: str, sl_after: float,
+                          sig_id: "str | None" = None) -> None:
+    """Write the partial-leg EXIT row for a TP1 exit that was confirmed late (after a timeout).
+
+    The on-time TP1 path persists its leg through save() with sl_after in the context, which
+    fetch_open_position_state() reads back so a restart puts the runner stop back. A late
+    confirmation (main._apply_late_partial_exit) wrote no row at all, so a restart recovered
+    the ORIGINAL stop. This row carries the same keys (pnl, exit_types, partial, sl_after).
+    Never raises: the exit IS done at the broker and a bookkeeping failure must not undo that.
+    """
+    try:
+        conn = _get_connection()
+        now = datetime.now(IST).replace(tzinfo=None).isoformat()
+        conn.execute(
+            _INSERT,
+            (
+                strategy, Direction.EXIT.value, symbol, entry, sl, tp, quantity,
+                order_id or "-LATE-PARTIAL-", "SUCCESS",
+                f"Late partial exit ({exit_type}) confirmed: P&L {pnl:+,.2f}",
+                "", now, now,
+                f"late partial exit: {exit_type}",
+                json.dumps({
+                    "pnl": pnl, "exit_types": [exit_type], "partial": True,
+                    "sl_after": sl_after, "late_confirmed": True,
+                }),
+                exit_price, sig_id or None, _TRADE_MODE,
+            ),
+        )
+        conn.commit()
+    except Exception as e:
+        logger.error(f"Failed to save late partial exit for {symbol}: {e}")
+
+
 #: The classification of an entry the execution guard closed at once
 #: (main._auto_close_on_bad_fill), and the two causes kept in the row's context["reason"].
 #: These are real round trips with a real P&L, but they are NOT the strategy's own exits, so

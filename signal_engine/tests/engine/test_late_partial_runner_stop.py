@@ -28,6 +28,7 @@ def _pos(direction):
     pos.realized_pnl = 0.0
     pos.exit_types = []
     pos.context = {}
+    pos.sig_id = "SIG1"
     return pos
 
 
@@ -103,3 +104,68 @@ def test_hold_accepted_exit_records_the_leg():
         strategy="S", symbol="X", action="SELL", quantity=1, since=None, kind="EXIT"
     )
     assert order.tp_level == ""
+
+
+# ---- restart recovery of the late-confirmed TP1 runner stop ------------------------------------
+
+
+def _entry_row(direction):
+    from signal_engine.engine import db
+    from signal_engine.engine.models import Action, Order
+    from signal_engine.tests.conftest import make_signal
+
+    long_ = direction == Direction.LONG
+    sig = make_signal(strategy="BREAKINGTRADE-TAIL", symbol="DELHIVERY", direction=direction)
+    order = Order(
+        symbol="DELHIVERY", exchange="NSE", action=Action.BUY if long_ else Action.SELL,
+        quantity=100, price=0.0, order_type="MARKET", product="MIS", strategy_tag="BREAKINGTRADE-TAIL",
+    )
+    db.save(sig, order, TradeResult(order_id="E1", status=OrderStatus.SUCCESS, message="ok"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("direction", [Direction.LONG, Direction.SHORT])
+async def test_restart_after_late_tp1_recovers_the_runner_stop(direction):
+    """The late path writes the leg row the on-time path writes (sl_after), so recovery reads it."""
+    from signal_engine.engine import db
+
+    _entry_row(direction)
+    expected = await _normal_path_stop(direction)
+    pos = await _late(direction, _pending("TP1"))
+    assert pos.sl == expected != _pos(direction).sl
+    state = db.fetch_open_position_state("DELHIVERY", "BREAKINGTRADE-TAIL")
+    assert state["sl"] == pytest.approx(expected)
+    assert state["exit_types"] == ["TP1"]
+
+
+@pytest.mark.asyncio
+async def test_late_tp1_leg_pnl_is_recovered_when_the_fill_price_is_known():
+    from signal_engine.engine import db
+
+    _entry_row(Direction.LONG)
+    pos = _pos(Direction.LONG)
+    with (
+        patch("signal_engine.engine.main.fetch_order_fill_price", new_callable=AsyncMock, return_value=470.0),
+        patch("signal_engine.engine.main._book_realised_pnl_delta", new_callable=AsyncMock, return_value=(0.0, 0.0)),
+        patch("signal_engine.engine.main.tracker"),
+        patch("signal_engine.engine.main.risk_engine"),
+        patch("signal_engine.engine.main.settings") as st,
+        patch("signal_engine.engine.main.multi_tp_active", return_value=True),
+    ):
+        st.tp1_runner_sl_buffer = 1.0
+        st.use_extended_runner_tiers = False
+        await main._apply_late_partial_exit(pos, _pending("TP1"), "OID1")
+    state = db.fetch_open_position_state("DELHIVERY", "BREAKINGTRADE-TAIL")
+    assert state["pnl"] == pytest.approx(pos.realized_pnl) and state["pnl"] != 0.0
+    assert state["sl"] == pytest.approx(pos.sl)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tp_level,multi_tp", [("TP1.5", True), ("TP2", True), ("", True), ("TP1", False)])
+async def test_late_legs_other_than_multi_tp_tp1_write_no_row(tp_level, multi_tp):
+    from signal_engine.engine import db
+
+    _entry_row(Direction.LONG)
+    await _late(Direction.LONG, _pending(tp_level), multi_tp=multi_tp)
+    state = db.fetch_open_position_state("DELHIVERY", "BREAKINGTRADE-TAIL")
+    assert state["sl"] == 0.0 and state["exit_types"] == []

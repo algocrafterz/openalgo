@@ -56,6 +56,7 @@ from signal_engine.engine.db import (
     save,
     save_declined,
     save_execution_exit,
+    save_late_partial_leg,
     update_entry_fill,
 )
 from signal_engine.engine.executor import (
@@ -3175,10 +3176,12 @@ async def _apply_late_partial_exit(pos, pending, order_id: str = "") -> None:
     pos.last_sl_retry_at = None
     # The poll re-places the stop from pos.sl: for a multi-TP TP1 leg that must be the runner
     # stop the on-time path would have set, not the original SL (DELHIVERY, SRF 2026-12-31).
+    runner_stop_set = False
     if (pending.tp_level or "").upper() == "TP1" and multi_tp_active(settings, pos.strategy):
         target = _runner_sl_target(pos, pending.tp_level)
         if target is not None:
             pos.sl = target[0]
+            runner_stop_set = True
             logger.warning(
                 f"Runner SL for {pos.symbol}: late TP1 exit, stop moved to {target[1]} "
                 f"{target[0]:.2f} for the re-placed stop [{pos.strategy}]"
@@ -3188,6 +3191,15 @@ async def _apply_late_partial_exit(pos, pending, order_id: str = "") -> None:
         pos.realized_pnl += leg
         tracker.record_exit(pnl=leg, is_partial=True, new_realised_pnl=current_realised)
         risk_engine.record_partial_close(leg, strategy=pos.strategy)
+    if runner_stop_set:
+        # The on-time TP1 leg's row carries sl_after, which a restart reads to put the runner
+        # stop back; without this row it would recover the original SL.
+        save_late_partial_leg(
+            strategy=pos.strategy, symbol=pos.symbol, entry=pos.entry_price, sl=pos.sl, tp=pos.tp,
+            quantity=exit_qty, order_id=order_id, exit_price=fill_price, pnl=leg or 0.0,
+            exit_type=(pending.tp_level or "TP1").upper(), sl_after=pos.sl,
+            sig_id=getattr(pos, "sig_id", None) or None,
+        )
     logger.critical(
         f"EXIT {pos.symbol} [{pos.strategy}]: a partial exit of {exit_qty} completed late; "
         f"tracking {remaining} remaining, the poll re-places the stop"
