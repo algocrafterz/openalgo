@@ -615,6 +615,10 @@ def main() -> None:
     ap.add_argument("--start", default=None, help="YYYY-MM-DD (required with --symbols/--fno)")
     ap.add_argument("--end", default=None)
     ap.add_argument("--interval", default="1m", choices=["1m", "D"])
+    ap.add_argument("--exchange", default="NSE",
+                    help="exchange the --symbols/--fno bars are stored under (default NSE; use "
+                         "NSE_INDEX for index symbols). Extend mode ignores it and uses each "
+                         "stored symbol's own exchange")
     ap.add_argument("--status", action="store_true", help="print coverage and exit")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--repair-gaps", action="store_true",
@@ -667,7 +671,8 @@ def main() -> None:
 
     if not args.start:
         ap.error("--start is required with --symbols or --fno")
-    res = backfill(syms, args.start, args.end, interval=args.interval, dry_run=args.dry_run)
+    res = backfill(syms, args.start, args.end, interval=args.interval, dry_run=args.dry_run,
+                   exchange=args.exchange.strip().upper())
     print(pd.DataFrame([vars(r) for r in res]).to_string(index=False))
 
 
