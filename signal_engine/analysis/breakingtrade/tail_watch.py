@@ -43,7 +43,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 
-from signal_engine.analysis.breakingtrade import alerts, table_freshness, trigger
+from signal_engine.analysis.breakingtrade import alerts, table_freshness, tail_decisions, trigger
 from signal_engine.analysis.breakingtrade.extractor import parse_tail_tpo
 
 STRATEGY = "BREAKINGTRADE-TAIL"
@@ -125,6 +125,7 @@ def _skip(
     entry=None,
     sl=None,
     tp=None,
+    ctx: dict | None = None,
 ) -> None:
     """Record the day's decision for a stock that is not traded. Recorded only, never sent.
 
@@ -143,6 +144,40 @@ def _skip(
         deliver=False,
     )
     record_not_traded(symbol, pick.side, pick.letter, reason, now, entry, sl, tp, raw=text)
+    # Data capture, strictly after the outbox and Not Traded writes; never raises.
+    _log_decision("skipped", symbol, pick, reason, now, entry, sl, tp, ctx)
+
+
+def _log_decision(decision, symbol, pick, reason, now, entry=None, sl=None, tp=None, ctx=None):
+    """One tail_decisions row (data capture only). Swallows every error, returns nothing."""
+    try:
+        info = dict(ctx or {})
+        profile = _profile()
+        price = _price(info.get("price"))
+        if price is not None:
+            info["price_in_band"] = int(_in_band(price, profile))
+        plan_entry = _price(entry)
+        if plan_entry is not None:
+            info["entry_in_band"] = int(_in_band(plan_entry, profile))
+        tail_decisions.record(
+            (now or datetime.now()).strftime("%Y-%m-%d"),
+            symbol,
+            pick.letter,
+            pick.side,
+            decision,
+            reason,
+            entry=entry,
+            sl=sl,
+            tp=tp,
+            vendor_at=info.get("vendor_at"),
+            wall_at=now,
+            context=info,
+        )
+    except Exception as exc:  # noqa: BLE001
+        try:
+            print(f"  tail: decision log for {symbol} failed: {type(exc).__name__}: {exc}")
+        except Exception:  # noqa: BLE001
+            pass
 
 
 #: Stage written on the trades.db DECLINED row of a poller-side skip ("[tail_watch] ...").
@@ -222,7 +257,10 @@ def record_not_traded(
         return False
 
 
-def _defer(symbol: str, pick: TailPick, why: str, day: str) -> None:
+def _defer(
+    symbol: str, pick: TailPick, why: str, day: str, now: datetime | None = None,
+    ctx: dict | None = None,
+) -> None:
     """Note a closed tail that cannot be decided on this poll. Consumes nothing.
 
     One tail_deferred outbox row per stock and day (never sent), so a deferral that is still
@@ -231,19 +269,20 @@ def _defer(symbol: str, pick: TailPick, why: str, day: str) -> None:
     """
     print(f"  tail: {symbol} TPO {pick.letter} deferred, {why}")
     try:
-        if alerts.tail_deferral_today(symbol, day) is not None:
-            return
-        alerts.record(
-            alerts.TAIL_DEFERRED_KIND,
-            f"{STRATEGY} DEFER {symbol} {pick.side} tail TPO {pick.letter}: {why[:160]}",
-            symbol=symbol,
-            direction="up" if pick.side == "buy" else "down",
-            scan=f"{SCAN_NAME} {pick.letter}",
-            strategy=STRATEGY,
-            deliver=False,
-        )
+        if alerts.tail_deferral_today(symbol, day) is None:
+            alerts.record(
+                alerts.TAIL_DEFERRED_KIND,
+                f"{STRATEGY} DEFER {symbol} {pick.side} tail TPO {pick.letter}: {why[:160]}",
+                symbol=symbol,
+                direction="up" if pick.side == "buy" else "down",
+                scan=f"{SCAN_NAME} {pick.letter}",
+                strategy=STRATEGY,
+                deliver=False,
+            )
     except Exception as exc:  # noqa: BLE001 - bookkeeping only
         print(f"  tail: deferral of {symbol} not recorded: {type(exc).__name__}: {exc}")
+    # Data capture, after the outbox write (the first deferral of the day wins; never raises).
+    _log_decision("deferred", symbol, pick, why, now or datetime.fromisoformat(day), ctx=ctx)
 
 
 _DEFER_TEXT = re.compile(r"DEFER \S+ (buy|sell) tail TPO ([A-Z]): (.*)$", re.S)
@@ -404,6 +443,15 @@ def emit(frame, captured_at: datetime, now: datetime) -> int:
     times = table_freshness.row_times(frame)
     candidates = []  # (symbol, pick, quote) that need the bars and quote checks
     seen: set = set()
+    try:
+        contexts = tail_decisions.frame_context(frame)  # data capture only
+    except Exception:  # noqa: BLE001
+        contexts = {}
+    vendor_at: dict = {}
+
+    def _ctx(symbol: str) -> dict:
+        return {**contexts.get(symbol, {}), "vendor_at": vendor_at.get(symbol)}
+
     for index, (symbol, price, tail_tpo) in enumerate(
         zip(frame["symbol"], prices, frame["tail_tpo"], strict=False)
     ):
@@ -418,14 +466,15 @@ def emit(frame, captured_at: datetime, now: datetime) -> int:
             continue
         seen.add(symbol)
         row_at = captured_at if times is None else times[index]
+        vendor_at[symbol] = row_at
         if row_at is None or row_at < end:
             # Closed by the wall clock, but this row's vendor data predates the close: not
             # consumed, looked at again on the next poll.
-            _defer(symbol, pick, "vendor data not yet past the TPO close", day)
+            _defer(symbol, pick, "vendor data not yet past the TPO close", day, now, _ctx(symbol))
             continue
         quote = _price(price)
         if pick.skip_reason:
-            _skip(symbol, pick, pick.skip_reason, now, entry=quote)
+            _skip(symbol, pick, pick.skip_reason, now, entry=quote, ctx=_ctx(symbol))
             continue
         if now - end > timedelta(minutes=TAIL_MAX_DELAY_MIN):
             late = (now - end).total_seconds() / 60
@@ -433,10 +482,13 @@ def emit(frame, captured_at: datetime, now: datetime) -> int:
             reason = f"late: seen {late:.0f} min after the TPO close"
             if why:
                 reason += f" (deferred earlier: {why})"
-            _skip(symbol, pick, reason, now, entry=quote)
+            _skip(symbol, pick, reason, now, entry=quote, ctx=_ctx(symbol))
             continue
         if quote is not None and not _in_band(quote, profile):
-            _skip(symbol, pick, f"price {quote:g} outside the band", now, entry=quote)
+            _skip(
+                symbol, pick, f"price {quote:g} outside the band", now, entry=quote,
+                ctx=_ctx(symbol),
+            )
             continue
         candidates.append((symbol, pick, quote))
 
@@ -444,16 +496,19 @@ def emit(frame, captured_at: datetime, now: datetime) -> int:
         candidates, _run_checks(candidates, now, profile, cfg), strict=True
     ):
         if check.kind == "defer":
-            _defer(symbol, pick, check.why, day)
+            _defer(symbol, pick, check.why, day, now, _ctx(symbol))
             continue
         if check.kind == "skip":
-            _skip(symbol, pick, check.why, now, entry=check.entry, sl=check.sl, tp=check.tp)
+            _skip(
+                symbol, pick, check.why, now, entry=check.entry, sl=check.sl, tp=check.tp,
+                ctx=_ctx(symbol),
+            )
             continue
         plan = check.plan
         if not _in_band(plan.entry, profile):
             _skip(
                 symbol, pick, f"entry {plan.entry:g} outside the band", now,
-                entry=plan.entry, sl=plan.stop, tp=plan.targets[0],
+                entry=plan.entry, sl=plan.stop, tp=plan.targets[0], ctx=_ctx(symbol),
             )
             continue
         if alerts.alert_trade_signal(plan, strategy=STRATEGY, scan_name=SCAN_NAME, kind=KIND):
@@ -462,6 +517,16 @@ def emit(frame, captured_at: datetime, now: datetime) -> int:
                 f"  tail: queued {STRATEGY} {'LONG' if plan.direction == 'up' else 'SHORT'} "
                 f"{symbol} TPO {pick.letter} entry {plan.entry} SL {plan.stop} "
                 f"TP {plan.targets[0]} ltp {plan.ltp}"
+            )
+            # Data capture, after the outbox row is written; never raises.
+            _log_decision(
+                "queued", symbol, pick, "queued as trade_signal_tail", now,
+                plan.entry, plan.stop, plan.targets[0], _ctx(symbol),
+            )
+        else:
+            _log_decision(
+                "skipped", symbol, pick, "signal not queued (outbox write refused it)", now,
+                plan.entry, plan.stop, plan.targets[0], _ctx(symbol),
             )
     return sent
 
