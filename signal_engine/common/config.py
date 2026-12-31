@@ -651,7 +651,6 @@ def _parse_mode_profiles(yml: dict) -> dict[str, dict]:
 #: The one strategy whose profile carries the multi_tp_enabled switch and the optional tp2_r.
 MULTI_TP_STRATEGY = "BREAKINGTRADE-TAIL"
 
-
 def _parse_strategy_profiles(yml: dict) -> dict[str, dict]:
     """Per-strategy TP levels and product. Optional section — empty if missing."""
     raw_profiles = yml.get("strategy_profiles", {})
@@ -729,6 +728,22 @@ def _parse_strategy_profiles(yml: dict) -> dict[str, dict]:
             entry["multi_tp_enabled"] = flag
         elif name == MULTI_TP_STRATEGY:
             raise ConfigError(f"Missing required key 'strategy_profiles.{name}.multi_tp_enabled' in config.yaml")
+        # Optional side filter for the multi-TP booking above. A list of "long" / "short": only
+        # those sides get the partial TP1 + runner stop; the other side books 100% at TP1 as if
+        # multi_tp_enabled were false for it. Absent or empty = every side (current behaviour).
+        # Tail profile only. Read through multi_tp_active(cfg, strategy, direction).
+        if "multi_tp_sides" in profile:
+            if name != MULTI_TP_STRATEGY:
+                raise ConfigError(f"strategy_profiles.{name}.multi_tp_sides is only supported for {MULTI_TP_STRATEGY}")
+            sides = profile["multi_tp_sides"]
+            if sides is None:
+                sides = []
+            if not isinstance(sides, list) or not all(isinstance(x, str) and x.strip().upper() in ("LONG", "SHORT") for x in sides):
+                raise ConfigError(
+                    f"strategy_profiles.{name}.multi_tp_sides must be a list of long / short, got {sides!r}"
+                )
+            if sides:
+                entry["multi_tp_sides"] = sorted({x.strip().upper() for x in sides})
         # Optional second target for the remainder, in multiples of the planned R (TP1 = 1R).
         # null/absent = off. Honoured only with multi_tp_enabled true. Tail profile only.
         if profile.get("tp2_r") is not None:
@@ -1138,14 +1153,34 @@ def _profile_of(cfg, strategy: str):
     return profile if isinstance(profile, dict) else {}
 
 
-def multi_tp_active(cfg, strategy: str) -> bool:
-    """False only when the strategy's profile sets multi_tp_enabled: false (book-all at TP1)."""
-    return _profile_of(cfg, strategy).get("multi_tp_enabled") is not False
+def _side_of(direction) -> str:
+    """"LONG" / "SHORT" (upper case) from an engine Direction, a string, or "" when unknown."""
+    value = getattr(direction, "value", direction)
+    return value.strip().upper() if isinstance(value, str) else ""
 
 
-def tp2_r_for(cfg, strategy: str) -> float | None:
-    """The optional TP2 multiple of planned R, or None (off, or multi_tp_enabled false)."""
-    if not multi_tp_active(cfg, strategy):
+def multi_tp_active(cfg, strategy: str, direction=None) -> bool:
+    """Whether a position of `direction` is managed with multi-TP (partial TP1 + runner stop).
+
+    THE one decision every consumer asks (engine exit sizing, runner stop, late partial,
+    tp_watch levels and TP2). False when the profile sets multi_tp_enabled: false (book-all
+    at TP1). With the optional multi_tp_sides list (e.g. [LONG]) it is also False for a side not
+    listed: that side books 100% at TP1 with no runner stop. `direction` None answers for the
+    strategy as a whole (sides ignored); a side that is not LONG/SHORT while multi_tp_sides is
+    set is False (book-all is the safe side). Absent/empty multi_tp_sides = every side.
+    """
+    profile = _profile_of(cfg, strategy)
+    if profile.get("multi_tp_enabled") is False:
+        return False
+    sides = profile.get("multi_tp_sides")
+    if direction is None or not sides:
+        return True
+    return _side_of(direction) in sides
+
+
+def tp2_r_for(cfg, strategy: str, direction=None) -> float | None:
+    """The optional TP2 multiple of planned R, or None (off, or multi-TP off for this side)."""
+    if not multi_tp_active(cfg, strategy, direction):
         return None
     r = _profile_of(cfg, strategy).get("tp2_r")
     return float(r) if isinstance(r, (int, float)) and not isinstance(r, bool) else None
@@ -1154,7 +1189,9 @@ def tp2_r_for(cfg, strategy: str) -> float | None:
 def no_progress_main_gate_applies(cfg, strategy: str) -> bool:
     """False only when the profile sets no_progress_main_gate_enabled: false AND multi-TP is on.
 
-    multi_tp_enabled false is the book-all revert: the global 90-minute main gate applies again.
+    Decided at STRATEGY level, never per side: multi_tp_sides does not bring the global 90-minute
+    main gate back for the sides it excludes. Multi-TP off for the whole strategy
+    (multi_tp_enabled false) is the book-all behaviour and the main gate applies again.
     """
     if not multi_tp_active(cfg, strategy):
         return True

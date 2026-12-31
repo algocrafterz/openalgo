@@ -272,7 +272,8 @@ def _resolve_exit_qty(signal, pos: TrackedPosition) -> tuple[int, bool]:
     Returns (exit_qty, is_full_exit).
     """
     # 0. multi_tp_enabled false (book-all): never a partial, whatever the signal carries
-    if not multi_tp_active(settings, signal.strategy):
+    # (or this position's side is not in multi_tp_sides: it books everything at TP1 as well)
+    if not multi_tp_active(settings, signal.strategy, pos.direction):
         return pos.quantity, True
 
     # 1. PineScript-provided ExitQtyPct takes priority
@@ -1973,9 +1974,12 @@ async def _replace_runner_sl(
     a flat TP1-sized buffer would sit proportionally tighter, and more exposed to a stop-hunt
     wick, against a level further out (e.g. only 15% of TP2's own distance vs 30% of TP1's).
     """
-    if not multi_tp_active(settings, pos.strategy):
-        # Book-all profile (multi_tp_enabled false): no partial exit exists, so no runner stop.
-        logger.warning(f"Runner SL for {pos.symbol} skipped: multi_tp_enabled is false for {pos.strategy}")
+    if not multi_tp_active(settings, pos.strategy, pos.direction):
+        # Book-all (multi_tp_enabled false, or this side not in multi_tp_sides): no partial
+        # exit exists, so no runner stop.
+        logger.warning(
+            f"Runner SL for {pos.symbol} skipped: multi-TP is off for {pos.strategy} {pos.direction}"
+        )
         return
 
     target = _runner_sl_target(pos, tp_level, override_sl)
@@ -3177,7 +3181,7 @@ async def _apply_late_partial_exit(pos, pending, order_id: str = "") -> None:
     # The poll re-places the stop from pos.sl: for a multi-TP TP1 leg that must be the runner
     # stop the on-time path would have set, not the original SL (DELHIVERY, SRF 2026-12-31).
     runner_stop_set = False
-    if (pending.tp_level or "").upper() == "TP1" and multi_tp_active(settings, pos.strategy):
+    if (pending.tp_level or "").upper() == "TP1" and multi_tp_active(settings, pos.strategy, pos.direction):
         # Label the leg as the on-time path does (once), so the final close is not left
         # reading TIME alone. exit_types is label-only: no P&L or counter reads it for this.
         if "TP1" not in pos.exit_types:

@@ -135,8 +135,12 @@ class TestRunnerStop:
 
     @pytest.mark.asyncio
     async def test_tail_short_runner_stop_is_the_entry(self):
+        # multi_tp_sides (2027-01-01) turns the short's runner stop off in the real config; with
+        # the key absent a short still gets it (the stop arithmetic is unchanged).
         pos = _pos(3, direction=Direction.SHORT)
-        place = await self._run(pos)
+        profiles = dict(settings.strategy_profiles)
+        profiles[TAIL] = {k: v for k, v in profiles[TAIL].items() if k != "multi_tp_sides"}
+        place = await self._run(pos, strategy_profiles=profiles)
         assert place.call_args.kwargs["sl_price"] == pytest.approx(500.0)
 
     @pytest.mark.asyncio

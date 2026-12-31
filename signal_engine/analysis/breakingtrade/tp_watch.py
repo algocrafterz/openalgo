@@ -92,21 +92,26 @@ def _tp1_fraction(strategy: str) -> float:
     return float(fraction)
 
 
-def _levels_for(strategy: str) -> tuple:
+def _levels_for(strategy: str, direction: str | None = None) -> tuple:
     """(levels, split) this strategy's positions are managed with.
 
     A single-target strategy books `tp_levels.TP1` of the position at TP1. Below 1.0 the split is
     (fraction, rest): _exit_qty_pct_of_remaining then sends that percentage, and the remainder
     is left to the engine (its stop, the time exit). No later level is ever sent for it.
+
+    `direction` ("LONG"/"SHORT") applies the profile's multi_tp_sides: a side that is not listed
+    books 100% at TP1 (same answer as the engine's multi_tp_active for that position).
     """
     if strategy in _LEVELS_BY_STRATEGY:
+        from signal_engine.common.config import multi_tp_active, settings, tp2_r_for
+
         levels, _ = _LEVELS_BY_STRATEGY[strategy]
+        if not multi_tp_active(settings, strategy, direction):
+            return (levels, (1.0,))
         fraction = _tp1_fraction(strategy)
         if fraction >= 1.0:
             return (levels, (1.0,))
-        from signal_engine.common.config import settings, tp2_r_for
-
-        if tp2_r_for(settings, strategy) is not None:
+        if tp2_r_for(settings, strategy, direction) is not None:
             # Optional TP2: closes whatever the runner still holds (last level = 100%).
             return (("TP1", "TP2"), (fraction, 1.0 - fraction))
         return (levels, (fraction, 1.0 - fraction))
@@ -245,9 +250,10 @@ def check(captured_at: datetime) -> int:
     # spends the broker data window shared with the rest of the platform.
     quotes: dict[str, float | None] = {}
     for strategy, kind in _WATCHED_STRATEGIES:
-        levels, split = _levels_for(strategy)
         positions = flip_watch._open_positions(today, strategy=strategy)
         for symbol, pos in positions.items():
+            # Per position: the booking depends on its side (multi_tp_sides).
+            levels, split = _levels_for(strategy, pos["direction"])
             last_level = _last_level_hit(symbol, pos["executed_at"], strategy)
             level = _next_level(last_level, levels)
             if level is None:
@@ -263,7 +269,7 @@ def check(captured_at: datetime) -> int:
             if level == "TP2" and strategy in _LEVELS_BY_STRATEGY:
                 from signal_engine.common.config import settings, tp2_r_for
 
-                multiplier = tp2_r_for(settings, strategy)
+                multiplier = tp2_r_for(settings, strategy, pos["direction"])
             expected = _expected_price(pos["entry"], pos["tp"], level, pos["direction"], multiplier)
             crossed = ltp >= expected if pos["direction"] == "LONG" else ltp <= expected
             if not crossed:

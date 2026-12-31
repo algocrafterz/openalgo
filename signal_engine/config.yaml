@@ -1264,6 +1264,16 @@ strategy_profiles:
     #           tp_levels, tp1_runner_sl_buffer, no_progress_main_gate_enabled and tp2_r are
     #           ignored while false. Restart the engine and the poller after changing it.
     multi_tp_enabled: true
+    # 2027-01-01 owner decision, hypothesis from 3 days of small samples (12-31 sell runners gave
+    # back ~Rs 1,430 from their peaks; buy runners added +1,241): only LONG tails get the 50% at TP1
+    # plus runner. A SHORT tail books 100% at TP1 in one exit (the pre-12-30 behaviour): no
+    # runner stop, no TP2. The 90-minute no-progress main gate stays off for both sides (it is a
+    # strategy-level switch, not per side); the loss-cut gate stays on for both.
+    # Decided in one place, common/config.multi_tp_active(cfg, strategy, direction), read by the
+    # engine (exit size, runner stop, late partial) and by tp_watch.
+    # REVERT: remove this key (or set it to []) = every side multi-TP again. Restart the engine
+    # and the poller after changing it.
+    multi_tp_sides: [long]
     tp_levels:
       TP1: 0.5
     tp1_runner_sl_buffer: 1.0
