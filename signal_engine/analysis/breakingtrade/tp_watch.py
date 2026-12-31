@@ -42,7 +42,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from signal_engine.intake import ingest_outbox
-from signal_engine.analysis.breakingtrade import alerts, eod_summary, flip_watch
+from signal_engine.analysis.breakingtrade import alerts, eod_summary, flip_watch, runner_path
 
 # Both strategies the scanner trades, paired with the alert `kind` their TP-hit exit routes
 # to - the same (strategy, channel) pairing __main__.py's _emit_trade_signals() uses for their
@@ -273,4 +273,12 @@ def check(captured_at: datetime) -> int:
             exit_qty_pct = _exit_qty_pct_of_remaining(split, level_index)
             _send_tp_hit(symbol, pos["direction"], ltp, level, exit_qty_pct, strategy, kind)
             sent += 1
+    # DATA CAPTURE ONLY, after every exit of this pass has been decided and sent. Result unused;
+    # runner_path.capture_pass swallows its own errors, the try/except is a second guard.
+    try:
+        tail_open = runner_path.open_positions(today)
+        if tail_open:
+            runner_path.capture_pass(captured_at, tail_open, quotes, eod_summary.fetch_ltp)
+    except Exception:  # noqa: BLE001
+        pass
     return sent
