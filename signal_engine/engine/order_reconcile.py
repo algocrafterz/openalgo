@@ -86,6 +86,8 @@ class UncertainOrder:
     exchange: str = field(default="", compare=False)
     product: str = field(default="", compare=False)
     evidence: str = field(default="", compare=False)
+    #: For a PARTIAL EXIT: the TP leg it books (e.g. "TP1"), so a late fill can move the runner stop.
+    tp_level: str = field(default="", compare=False)
 
 # (strategy, symbol) -> the unresolved order. Bounded by strategies x symbols; an entry is
 # removed when a reconcile settles it.

@@ -1558,6 +1558,7 @@ async def _hold_accepted_exit(
         order_reconcile.UncertainOrder(
             strategy=pos.strategy, symbol=pos.symbol, action=exit_order.action.value,
             quantity=exit_qty, since=sent_at, kind="EXIT",
+            tp_level=(tp_level or "") if not is_full_exit else "",
         )
     )
     await _hold_uncertain_exit(
@@ -1976,13 +1977,26 @@ async def _replace_runner_sl(
         logger.warning(f"Runner SL for {pos.symbol} skipped: multi_tp_enabled is false for {pos.strategy}")
         return
 
+    target = _runner_sl_target(pos, tp_level, override_sl)
+    if target is None:
+        return
+    new_sl_price, anchor_level = target
+    await _place_runner_sl(pos, remaining, tp_level, new_sl_price, anchor_level)
+
+
+def _runner_sl_target(
+    pos, tp_level: str | None = None, override_sl: float | None = None
+) -> tuple[float, str] | None:
+    """The runner's stop price and the rule that chose it, or None when no sane stop exists.
+
+    Pure: places nothing and changes nothing. The caller has already checked multi_tp_active.
+    Shared by the on-time partial exit and the late-confirmed one, so both land on one price.
+    """
     is_long = pos.direction == Direction.LONG
     tighter = max if is_long else min
 
     if override_sl is not None:
-        new_sl_price = tighter(override_sl, pos.sl) if pos.sl else override_sl
-        await _place_runner_sl(pos, remaining, tp_level, new_sl_price, "ladder")
-        return
+        return (tighter(override_sl, pos.sl) if pos.sl else override_sl), "ladder"
 
     if not pos.entry_price or pos.entry_price <= 0:
         # Restart-fallback recovery with no audit trail leaves entry=0; every price derived
@@ -1990,7 +2004,7 @@ async def _replace_runner_sl(
         logger.warning(
             f"Runner SL for {pos.symbol} skipped: entry price unknown, no sane stop can be derived"
         )
-        return
+        return None
 
     structural_sl = structural_runner_sl(
         pos.direction, pos.entry_price, pos.tp, getattr(pos, "context", None) or {}
@@ -2048,7 +2062,7 @@ async def _replace_runner_sl(
     if settings.use_extended_runner_tiers and have_priced_stop and pos.sl:
         new_sl_price = tighter(new_sl_price, pos.sl)
 
-    await _place_runner_sl(pos, remaining, tp_level, new_sl_price, anchor_level)
+    return new_sl_price, anchor_level
 
 
 async def _place_runner_sl(
@@ -3159,6 +3173,16 @@ async def _apply_late_partial_exit(pos, pending, order_id: str = "") -> None:
     pos.sl_order_id = ""
     pos.sl_retry_count = 0
     pos.last_sl_retry_at = None
+    # The poll re-places the stop from pos.sl: for a multi-TP TP1 leg that must be the runner
+    # stop the on-time path would have set, not the original SL (DELHIVERY, SRF 2026-12-31).
+    if (pending.tp_level or "").upper() == "TP1" and multi_tp_active(settings, pos.strategy):
+        target = _runner_sl_target(pos, pending.tp_level)
+        if target is not None:
+            pos.sl = target[0]
+            logger.warning(
+                f"Runner SL for {pos.symbol}: late TP1 exit, stop moved to {target[1]} "
+                f"{target[0]:.2f} for the re-placed stop [{pos.strategy}]"
+            )
     if leg is not None:
         _, current_realised = await _book_realised_pnl_delta()
         pos.realized_pnl += leg

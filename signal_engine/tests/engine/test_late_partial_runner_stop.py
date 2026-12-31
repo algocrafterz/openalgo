@@ -1,0 +1,105 @@
+"""A late-confirmed TP1 partial exit must re-stop the runner at the runner stop, not the original SL.
+
+2026-12-31 DELHIVERY (re-placed trigger 463.55 vs plan entry 461.95) and SRF (2436.5 vs 2444.0):
+_apply_late_partial_exit cleared the stop id but left pos.sl at the original SL, so the tracker's
+missing-stop retry (place_sl_order(sl_price=pos.sl)) put the stop back at the original level.
+"""
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from signal_engine.engine import main
+from signal_engine.engine.models import Direction, OrderStatus, TradeResult
+
+
+def _pos(direction):
+    long_ = direction == Direction.LONG
+    pos = MagicMock()
+    pos.symbol, pos.strategy, pos.exchange, pos.product = "DELHIVERY", "BREAKINGTRADE-TAIL", "NSE", "MIS"
+    pos.quantity = 100
+    pos.entry_price = 461.95 if long_ else 500.0
+    pos.fill_price = pos.entry_price
+    pos.tp = 470.0 if long_ else 492.0
+    pos.sl = 457.0 if long_ else 505.0
+    pos.direction = direction
+    pos.sl_order_id = "SL001"
+    pos.realized_pnl = 0.0
+    pos.exit_types = []
+    pos.context = {}
+    return pos
+
+
+def _pending(tp_level="TP1", qty=50):
+    return SimpleNamespace(quantity=qty, tp_level=tp_level)
+
+
+async def _normal_path_stop(direction):
+    pos = _pos(direction)
+    res = TradeResult(order_id="SL999", status=OrderStatus.SUCCESS, message="m")
+    with (
+        patch("signal_engine.engine.main.place_sl_order", new_callable=AsyncMock, return_value=res),
+        patch("signal_engine.engine.main.settings") as st,
+        patch("signal_engine.engine.main.multi_tp_active", return_value=True),
+    ):
+        st.bracket_enabled = True
+        st.tp1_runner_sl_buffer = 1.0
+        st.use_extended_runner_tiers = False
+        await main._replace_runner_sl(pos, 50, "TP1")
+    return pos.sl
+
+
+async def _late(direction, pending, multi_tp=True):
+    pos = _pos(direction)
+    with (
+        patch("signal_engine.engine.main.fetch_order_fill_price", new_callable=AsyncMock, return_value=None),
+        patch("signal_engine.engine.main.settings") as st,
+        patch("signal_engine.engine.main.multi_tp_active", return_value=multi_tp),
+    ):
+        st.tp1_runner_sl_buffer = 1.0
+        st.use_extended_runner_tiers = False
+        await main._apply_late_partial_exit(pos, pending, "OID1")
+    return pos
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("direction", [Direction.LONG, Direction.SHORT])
+async def test_late_tp1_moves_sl_to_the_normal_path_runner_stop(direction):
+    expected = await _normal_path_stop(direction)
+    original = _pos(direction).sl
+    assert expected != original  # the defect is only visible when the two differ
+    pos = await _late(direction, _pending("TP1"))
+    assert pos.sl == expected
+    assert pos.quantity == 50 and pos.sl_order_id == ""
+
+
+@pytest.mark.asyncio
+async def test_tracker_retry_sends_the_runner_stop():
+    """The tracker's missing-stop retry reads pos.sl: after the late exit that is the runner stop."""
+    expected = await _normal_path_stop(Direction.LONG)
+    pos = await _late(Direction.LONG, _pending("TP1"))
+    assert pos.sl == pytest.approx(expected)
+    assert pos.sl != 457.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tp_level", ["TP1.5", "TP2", ""])
+async def test_other_legs_leave_sl_untouched(tp_level):
+    pos = await _late(Direction.LONG, _pending(tp_level))
+    assert pos.sl == 457.0
+
+
+@pytest.mark.asyncio
+async def test_non_multi_tp_leaves_sl_untouched():
+    pos = await _late(Direction.LONG, _pending("TP1"), multi_tp=False)
+    assert pos.sl == 457.0
+
+
+def test_hold_accepted_exit_records_the_leg():
+    from signal_engine.engine import order_reconcile
+
+    order = order_reconcile.UncertainOrder(
+        strategy="S", symbol="X", action="SELL", quantity=1, since=None, kind="EXIT"
+    )
+    assert order.tp_level == ""
