@@ -112,6 +112,41 @@ def _profile() -> dict:
     return {key: float(profile.get(key, value)) for key, value in _DEFAULT_PROFILE.items()}
 
 
+def _skip_buy_openings() -> frozenset:
+    """Canonical opening categories whose BUY tails are skipped (profile skip_buy_openings).
+
+    Empty when the key is absent or empty, and on any config trouble: no skip is the unchanged
+    behaviour, so a failure here can never block a trade the strategy would otherwise take.
+    """
+    try:
+        from signal_engine.common.config import settings, skip_buy_openings_for
+
+        return skip_buy_openings_for(settings, STRATEGY)
+    except Exception:  # noqa: BLE001
+        return frozenset()
+
+
+def _frame_openings(frame) -> dict:
+    """{symbol: canonical opening} from the frame's `opening` column (first row per symbol).
+
+    The vendor value (gapUp) and the poll_data normalised form (gap_up) both map to one
+    category (config.canonical_opening). A row with no or an unknown opening is left out.
+    """
+    out: dict = {}
+    try:
+        from signal_engine.common.config import canonical_opening
+
+        if "opening" not in frame.columns:
+            return out
+        for symbol, value in zip(frame["symbol"], frame["opening"], strict=False):
+            category = canonical_opening(value)
+            if category and str(symbol) not in out:
+                out[str(symbol)] = category
+    except Exception:  # noqa: BLE001
+        return {}
+    return out
+
+
 def _in_band(price, profile: dict) -> bool:
     lo, hi = profile["min_entry_price"], profile["max_entry_price"]
     return (lo <= 0 or price >= lo) and (hi <= 0 or price <= hi)
@@ -443,6 +478,8 @@ def emit(frame, captured_at: datetime, now: datetime) -> int:
     times = table_freshness.row_times(frame)
     candidates = []  # (symbol, pick, quote) that need the bars and quote checks
     seen: set = set()
+    skip_openings = _skip_buy_openings()
+    openings = _frame_openings(frame) if skip_openings else {}
     try:
         contexts = tail_decisions.frame_context(frame)  # data capture only
     except Exception:  # noqa: BLE001
@@ -508,6 +545,14 @@ def emit(frame, captured_at: datetime, now: datetime) -> int:
         if not _in_band(plan.entry, profile):
             _skip(
                 symbol, pick, f"entry {plan.entry:g} outside the band", now,
+                entry=plan.entry, sl=plan.stop, tp=plan.targets[0], ctx=_ctx(symbol),
+            )
+            continue
+        # Config-driven (profile skip_buy_openings): decided on the finished plan, so the skip
+        # row carries entry, stop and target and tail_decisions.fill_results can later score it.
+        if pick.side == "buy" and openings.get(symbol) in skip_openings:
+            _skip(
+                symbol, pick, f"opening {openings[symbol]} excluded for buy tails", now,
                 entry=plan.entry, sl=plan.stop, tp=plan.targets[0], ctx=_ctx(symbol),
             )
             continue

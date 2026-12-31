@@ -651,6 +651,29 @@ def _parse_mode_profiles(yml: dict) -> dict[str, dict]:
 #: The one strategy whose profile carries the multi_tp_enabled switch and the optional tp2_r.
 MULTI_TP_STRATEGY = "BREAKINGTRADE-TAIL"
 
+#: Vendor opening categories (the api_scan labels). Accepted spellings per category are folded
+#: by canonical_opening(): case, spaces, "_" and "-" are ignored, and the poll_data normalised
+#: forms (gap_up, in_prior_value, above_prior_vah, below_prior_val) map to the same category.
+OPENING_CATEGORIES = ("withinYesterdayValue", "gapUp", "gapDown", "aboveYesterdayVAH", "belowYesterdayVAL")
+_OPENING_ALIASES = {
+    "withinyesterdayvalue": "withinYesterdayValue", "inpriorvalue": "withinYesterdayValue",
+    "invalue": "withinYesterdayValue",
+    "gapup": "gapUp", "gapdown": "gapDown",
+    "aboveyesterdayvah": "aboveYesterdayVAH", "abovepriorvah": "aboveYesterdayVAH",
+    "abovevah": "aboveYesterdayVAH",
+    "belowyesterdayval": "belowYesterdayVAL", "belowpriorval": "belowYesterdayVAL",
+    "belowval": "belowYesterdayVAL",
+}
+
+
+def canonical_opening(value) -> str | None:
+    """The vendor category name for any accepted spelling of an opening value, else None."""
+    if not isinstance(value, str):
+        return None
+    folded = "".join(ch for ch in value.lower() if ch.isalnum())
+    return _OPENING_ALIASES.get(folded)
+
+
 def _parse_strategy_profiles(yml: dict) -> dict[str, dict]:
     """Per-strategy TP levels and product. Optional section — empty if missing."""
     raw_profiles = yml.get("strategy_profiles", {})
@@ -744,6 +767,21 @@ def _parse_strategy_profiles(yml: dict) -> dict[str, dict]:
                 )
             if sides:
                 entry["multi_tp_sides"] = sorted({x.strip().upper() for x in sides})
+        # Optional list of vendor opening categories whose BUY tails are skipped by the poller
+        # (tail_watch). Absent or empty = no skip. Tail profile only; a typo is an error.
+        if "skip_buy_openings" in profile:
+            if name != MULTI_TP_STRATEGY:
+                raise ConfigError(f"strategy_profiles.{name}.skip_buy_openings is only supported for {MULTI_TP_STRATEGY}")
+            openings = profile["skip_buy_openings"]
+            if openings is None:
+                openings = []
+            if not isinstance(openings, list) or any(canonical_opening(x) is None for x in openings):
+                raise ConfigError(
+                    f"strategy_profiles.{name}.skip_buy_openings must be a list of "
+                    f"{sorted(OPENING_CATEGORIES)}, got {openings!r}"
+                )
+            if openings:
+                entry["skip_buy_openings"] = sorted({canonical_opening(x) for x in openings})
         # Optional second target for the remainder, in multiples of the planned R (TP1 = 1R).
         # null/absent = off. Honoured only with multi_tp_enabled true. Tail profile only.
         if profile.get("tp2_r") is not None:
@@ -1196,6 +1234,14 @@ def no_progress_main_gate_applies(cfg, strategy: str) -> bool:
     if not multi_tp_active(cfg, strategy):
         return True
     return _profile_of(cfg, strategy).get("no_progress_main_gate_enabled") is not False
+
+
+def skip_buy_openings_for(cfg, strategy: str) -> frozenset:
+    """Canonical opening categories whose BUY tails are skipped (empty = skip nothing)."""
+    raw = _profile_of(cfg, strategy).get("skip_buy_openings")
+    if not isinstance(raw, (list, tuple, set, frozenset)):
+        return frozenset()
+    return frozenset(c for c in (canonical_opening(x) for x in raw) if c)
 
 
 def runner_sl_buffer(cfg, strategy: str) -> float:

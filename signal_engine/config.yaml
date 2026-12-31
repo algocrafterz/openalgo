@@ -1274,6 +1274,15 @@ strategy_profiles:
     # REVERT: remove this key (or set it to []) = every side multi-TP again. Restart the engine
     # and the poller after changing it.
     multi_tp_sides: [long]
+    # 2027-01-01 owner decision, hypothesis (buy tails after a gapUp opening went 0 for 5 over 3
+    # days, p ~ 0.01-0.08, grouping chosen after the data): the poller (tail_watch) skips a BUY
+    # tail whose vendor opening is listed here, with reason "opening gapUp excluded for buy tails".
+    # The skip is recorded as a Not Traded row and a tail_decisions row (with plan entry/stop/
+    # target, so it gets MAE/MFE shadow results). Sells and other openings are untouched. Values:
+    # withinYesterdayValue, gapUp, gapDown, aboveYesterdayVAH, belowYesterdayVAL (poll_data
+    # spellings such as gap_up are accepted). REVERT: remove this key (or set it to []). Restart
+    # the poller only; the engine does not read it.
+    skip_buy_openings: [gapUp]
     tp_levels:
       TP1: 0.5
     tp1_runner_sl_buffer: 1.0
