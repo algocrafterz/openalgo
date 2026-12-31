@@ -590,7 +590,9 @@ class ScannerSession:
             frame = _pick_scanner_table(self._page.evaluate(_EXTRACT_TABLES_JS))
             yield normalize_table(frame, captured_at=captured_at)
 
-    def _fetch_via_api(self, scanner: str = "market_profile") -> Snapshot | None:
+    def _fetch_via_api(
+        self, scanner: str = "market_profile", timeout: float | None = None
+    ) -> Snapshot | None:
         """The Market Profile table from the vendor's JSON, or None to use the browser.
 
         None means "this path is not usable right now" and is explained in self.api_note; it
@@ -603,7 +605,8 @@ class ScannerSession:
             self.api_note = "no saved session for today"
             return None
         try:
-            with api_scan.ApiSession(jsessionid) as api:
+            session_args = {} if timeout is None else {"timeout": timeout}
+            with api_scan.ApiSession(jsessionid, **session_args) as api:
                 rows = (
                     api.market_profile_rows() if scanner == "market_profile" else api.volume_rows()
                 )
@@ -638,15 +641,19 @@ class ScannerSession:
             self.api_note = f"scanner JSON no longer matches the expected shape: {exc}"
             return None
 
-    def fetch_api_only(self, scanner: str = "market_profile") -> Snapshot | None:
+    def fetch_api_only(
+        self, scanner: str = "market_profile", timeout: float | None = None
+    ) -> Snapshot | None:
         """The live table from the vendor's JSON, or None. Never opens a browser or signs in.
 
         For the BREAKINGTRADE-TAIL burst polls: the same live calls as the JSON path of fetch(),
         but a missing or signed-out session, or an unusable endpoint, returns None (reason in
         self.api_note) instead of falling back to the browser sign-in. It does not touch the
         login guard either; the regular marks handle sign-in under it.
+
+        timeout: per-request HTTP timeout in seconds (None keeps the client default).
         """
-        return self._fetch_via_api(scanner)
+        return self._fetch_via_api(scanner, timeout=timeout)
 
     def fetch(
         self, scanner: str = "market_profile", days_back: int = 0, attempts: int = 3

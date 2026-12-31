@@ -123,10 +123,11 @@ def test_due_late_archive_once_inside_grace(monkeypatch):
 
 class _Session:
     def __init__(self, snapshot):
-        self.snapshot, self.api_note, self.calls = snapshot, None, []
+        self.snapshot, self.api_note, self.calls, self.timeouts = snapshot, None, [], []
 
-    def fetch_api_only(self, scanner="market_profile"):
+    def fetch_api_only(self, scanner="market_profile", timeout=None):
         self.calls.append(scanner)
+        self.timeouts.append(timeout)
         return self.snapshot
 
 
@@ -168,3 +169,46 @@ def test_late_poll_json_unusable_is_a_skip(monkeypatch):
     session = _Session(None)
     session.api_note = "session signed out"
     assert "JSON path not usable" in poller._late_archive_poll(session)
+
+
+def test_late_poll_uses_a_short_vendor_timeout(monkeypatch, temp_db):
+    monkeypatch.setattr(poller, "is_trading_day", lambda day: True)
+    monkeypatch.setattr(poller, "_ist_now", lambda: datetime(2026, 10, 14, 13, 17))
+    monkeypatch.setattr(poller, "check_fresh", lambda *_: None)
+    monkeypatch.setattr(poller, "_stored_polls", lambda day: {"13:16"})
+    session = _Session(_snapshot(datetime(2026, 10, 14, 13, 16)))
+    poller._late_archive_poll(session)
+    assert session.timeouts == [poller.LATE_ARCHIVE_FETCH_TIMEOUT_S] == [8.0]
+
+
+def test_burst_poll_keeps_the_default_timeout(monkeypatch, temp_db):
+    from signal_engine.analysis.breakingtrade import tail_watch
+
+    monkeypatch.setattr(poller, "is_trading_day", lambda day: True)
+    monkeypatch.setattr(poller, "_ist_now", lambda: datetime(2026, 10, 14, 13, 17))
+    monkeypatch.setattr(poller, "check_fresh", lambda *_: None)
+    monkeypatch.setattr(poller, "_stored_polls", lambda day: {"13:16"})
+    monkeypatch.setattr(tail_watch, "emit", lambda *a, **k: 0)
+    session = _Session(_snapshot(datetime(2026, 10, 14, 13, 16)))
+    poller._tail_burst_poll(session)
+    assert session.timeouts == [None]
+
+
+def test_fetch_api_only_passes_the_timeout_to_the_http_client(monkeypatch):
+    from signal_engine.analysis.breakingtrade import fetcher
+
+    seen = []
+
+    class _Boom(Exception):
+        pass
+
+    def fake_api(jsessionid, **kwargs):
+        seen.append(kwargs)
+        raise fetcher.api_scan.ApiError("stop here")
+
+    monkeypatch.setattr(fetcher, "saved_jsessionid", lambda: "J")
+    monkeypatch.setattr(fetcher.api_scan, "ApiSession", fake_api)
+    session = fetcher.ScannerSession()
+    assert session.fetch_api_only("market_profile", timeout=8.0) is None
+    assert session.fetch_api_only("market_profile") is None
+    assert seen == [{"timeout": 8.0}, {}]

@@ -118,6 +118,10 @@ LATE_ARCHIVE_ENABLED = True
 LATE_ARCHIVE_MINUTES = (16, 46)  # every 30 minutes, same :16/:46 phasing as the regular marks
 LATE_ARCHIVE_END = time(15, 30)
 LATE_ARCHIVE_GRACE_MINUTES = 2  # a mark is attempted only inside its first minutes
+# Per-request HTTP timeout of a late poll: it shares the loop with tp_watch, so a hung vendor
+# must not hold the afternoon TP checks for the 30 s client default. Regular and burst polls
+# keep the default.
+LATE_ARCHIVE_FETCH_TIMEOUT_S = 8.0
 
 
 def _wants_volume(mark) -> bool:
@@ -718,7 +722,7 @@ def _late_archive_poll(session) -> str:
 
     if not is_trading_day(_ist_now().date()):
         return "skipped, not an NSE trading day"
-    snapshot = session.fetch_api_only("market_profile")
+    snapshot = session.fetch_api_only("market_profile", timeout=LATE_ARCHIVE_FETCH_TIMEOUT_S)
     if snapshot is None:
         return f"skipped, JSON path not usable ({session.api_note})"
     check_fresh(snapshot.captured_at, _ist_now())
