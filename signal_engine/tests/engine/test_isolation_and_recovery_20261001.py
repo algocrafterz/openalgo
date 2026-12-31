@@ -149,38 +149,64 @@ class TestEntryTimeoutRecoveryIgnoresStaleOrders:
             order_reconcile.clear_uncertain("BREAKOUT-PY", "RELIANCE")
 
 
+def _tcs_ownership_evidence(h, row_qty):
+    """The untracked-exit recovery's ownership evidence (Fix 5): the startup readiness flag and a
+    MIS positionbook row for TCS. The test files do not set these, so recovery used to refuse
+    before reaching the check these tests are about."""
+    row = {"symbol": "TCS", "exchange": "NSE", "product": "MIS", "quantity": row_qty}
+    h.stack.enter_context(patch("signal_engine.engine.executor.UNRESOLVED_REGISTRY_READY", True))
+    h.stack.enter_context(
+        patch("signal_engine.engine.main.fetch_positionbook", AsyncMock(return_value=[row]))
+    )
+    h.stack.enter_context(patch("signal_engine.engine.main.fetch_all_open_positions", return_value=[]))
+
+
 class TestRestartFallbackDoesNotTakeAnotherStrategysPosition:
     @pytest.mark.asyncio
     async def test_tcs_pine_exit_does_not_sell_breakout_py_shares(self, logged):
-        """Broker net TCS = +107, all of it BREAKOUT-PY's. Pine's TP1 (not in tracker) finds no
-        position of its own, so nothing is sold."""
+        """Broker net TCS = +107, all of it BREAKOUT-PY's. Pine's TP1 (not in tracker) has no
+        entry of its own in trades.db, so recovery refuses and nothing is sold."""
         tracker = _real_tracker()
         tracker.register(
             _position(symbol="TCS", strategy="BREAKOUT-PY", quantity=107, direction=Direction.LONG)
         )
         h = harness(tracker=tracker)
+        _tcs_ownership_evidence(h, 107)
         with h.stack, _net(107):
             await _handle_exit(_exit_signal(strategy="BREAKOUT", symbol="TCS", tp_level="TP1"))
             h.send_order.assert_not_awaited()
-            assert logged.has("EXIT: no open position for TCS (strategy=BREAKOUT)")
+            assert logged.has("no open entry trade in trades.db for this strategy on the symbol")
         assert tracker.find_position("TCS", "BREAKOUT-PY").quantity == 107
 
     @pytest.mark.asyncio
-    async def test_own_share_of_a_shared_net_position_is_recovered(self):
-        """Net 140 with BREAKOUT-PY holding 107: the other 33 shares are the caller's."""
+    async def test_shared_net_position_is_not_recovered_when_another_strategy_holds_it(self, logged):
+        """Net 140 with BREAKOUT-PY holding 107 of it. Even with an entry of its own, Pine cannot
+        prove which of the 140 are its shares, so recovery refuses and sends nothing (the old
+        'sell only the 33 own shares' derivation was replaced by this refusal)."""
+        from datetime import datetime
+
+        from signal_engine.common.timeutils import IST
+
         tracker = _real_tracker()
         tracker.register(
             _position(symbol="TCS", strategy="BREAKOUT-PY", quantity=107, direction=Direction.LONG)
         )
-        h = harness(tracker=tracker)
+        entry = {"entry": 3000.0, "sl": 2990.0, "tp": 3030.0, "order_id": "E1", "quantity": 33,
+                 "direction": Direction.LONG,
+                 "executed_at": datetime.now(IST).replace(tzinfo=None).isoformat()}
+        h = harness(tracker=tracker, fetch_last_entry_trade=MagicMock(return_value=entry))
+        _tcs_ownership_evidence(h, 140)
         with h.stack, _net(140):
             await _handle_exit(_exit_signal(strategy="BREAKOUT", symbol="TCS"))
-        assert h.send_order.await_count == 1
+            assert logged.has("has an open entry or position on the same symbol and exchange")
+        h.send_order.assert_not_awaited()
+        assert tracker.find_position("TCS", "BREAKOUT-PY").quantity == 107
 
     @pytest.mark.asyncio
     async def test_unshared_position_recovery_is_unchanged(self, logged):
         tracker = _real_tracker()
         h = harness(tracker=tracker)
+        _tcs_ownership_evidence(h, 0)
         with h.stack, _net(0):
             await _handle_exit(_exit_signal(strategy="BREAKOUT", symbol="TCS"))
             assert logged.has("EXIT: no open position for TCS (strategy=BREAKOUT)")
