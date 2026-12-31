@@ -218,8 +218,8 @@ class TestPageLabels:
                 (CAT_POLICY, "Tail spans more than one TPO period [B,C]"),
             "[tail_watch] TPO D buy tail: buy and sell tail both on TPO D":
                 (CAT_POLICY, "Buy and sell tail on the same TPO period (D)"),
-            "[tail_watch] TPO B buy tail: stop distance 0.1000% below minimum 0.2500%":
-                (CAT_STOP, "TPO B tail: stop too close to the entry (0.1000%, minimum 0.2500%)"),
+            "[tail_watch] TPO B buy tail: stop distance 0.1000% below minimum 0.4000%":
+                (CAT_STOP, "TPO B tail: stop too close to the entry (0.1000%, minimum 0.4000%)"),
             "[tail_watch] TPO B buy tail: price 489 already past SL 490":
                 (CAT_LATE, "TPO B tail: price 489 had already passed the SL"),
             "[tail_watch] TPO E buy tail: expired: deferred (x) and not decided before the 12:00 entry cutoff":

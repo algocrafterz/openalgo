@@ -4,7 +4,7 @@ Owner rules (2026-12-29): letters B-E only; first valid tail decides the stock f
 skip consumes it too); multi-letter and two-sided tails are skipped; entry reference is the TPO
 close; LONG SL = TPO low, TP1 = entry + (close - low); SHORT mirrors; TP1 exits 100%; late
 window 8 minutes after the TPO close; no entry at or after 12:00; price band 250-10000; stop
-floor 0.25%; min_rr 0.5 for this strategy only. The strategy needs no Telegram chat id.
+floor 0.40%; min_rr 0.5 for this strategy only. The strategy needs no Telegram chat id.
 """
 
 from datetime import datetime, timedelta
@@ -301,10 +301,20 @@ class TestMinStop:
         plan, _ = trigger.plan_trade_tail("X", "buy", "B", ok, 1000.5, min_sl_pct=0.0025)
         assert plan is not None
 
+    def test_profile_floor_040_skips_030_and_passes_045(self):
+        floor = real_settings.strategy_profiles["BREAKINGTRADE-TAIL"]["min_sl_pct"]
+        assert floor == 0.004
+        lo30 = trigger.TpoOhlc(high=1001.0, low=997.0, close=1000.0, last_bar_at=at(10, 10))
+        plan, why = trigger.plan_trade_tail("X", "buy", "B", lo30, 1000.0, min_sl_pct=floor)
+        assert plan is None and "below minimum" in why and "0.4000%" in why
+        lo45 = trigger.TpoOhlc(high=1001.0, low=995.5, close=1000.0, last_bar_at=at(10, 10))
+        plan, _ = trigger.plan_trade_tail("X", "buy", "B", lo45, 1000.0, min_sl_pct=floor)
+        assert plan is not None
+
     def test_validator_floor_is_the_profile_value(self):
         tag = strategies.BREAKINGTRADE_TAIL
-        bad = make_signal(strategy=tag, entry=1000.0, sl=998.0, tp=1002.0)
-        good = make_signal(strategy=tag, entry=1000.0, sl=997.5, tp=1002.5, symbol="INFY")
+        bad = make_signal(strategy=tag, entry=1000.0, sl=997.0, tp=1003.0)
+        good = make_signal(strategy=tag, entry=1000.0, sl=995.5, tp=1004.5, symbol="INFY")
         assert validator._check_sl_distance(bad).status == ValidationStatus.IGNORED
         assert validator._check_sl_distance(good) is None
 
@@ -395,7 +405,7 @@ class TestPriceBand:
 
         profile = real_settings.strategy_profiles["BREAKINGTRADE-TAIL"]
         assert (profile["min_entry_price"], profile["max_entry_price"]) == (250.0, 10000.0)
-        assert profile["min_sl_pct"] == 0.0025 and profile["product"] == "MIS"
+        assert profile["min_sl_pct"] == 0.004 and profile["product"] == "MIS"
         assert profile["tp_levels"] == {"TP1": 0.5}  # 50% at TP1, runner to the time exit
         import tempfile
 
@@ -610,7 +620,7 @@ class TestMinRrOverride:
         text = "\n".join(log_effective_limits(engine, "analyze", 25_000))
         assert "enabled channels=intraday-breakingtrade-tail-analyze" in text
         assert (
-            "strategy BREAKINGTRADE-TAIL price band=250-10000 min_sl_pct=0.25% (0 = no filter) "
+            "strategy BREAKINGTRADE-TAIL price band=250-10000 min_sl_pct=0.40% (0 = no filter) "
             "min_rr=0.5" in text
         )
         assert text.isascii()

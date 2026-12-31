@@ -1273,10 +1273,10 @@ strategy_profiles:
     # Honoured only with multi_tp_enabled true. tp_watch then sends a TP2 exit (ExitQtyPct 100)
     # for whatever is left; the runner stop stays in place until then.
     tp2_r: null
-    # 2026-12-29 owner rules: stops under 0.25% and entries outside Rs 250-10000 are declined
+    # 2026-12-29 owner rules: stops under 0.40% (raised from 0.25% on 2026-12-31) and entries outside Rs 250-10000 are declined
     # (both modes). min_rr 0.5 overrides the global risk.min_rr 0.75 for this strategy only
     # (validator._min_rr_for); a starting value, to be tuned after the first runs.
-    min_sl_pct: 0.0025
+    min_sl_pct: 0.004
     min_entry_price: 250
     max_entry_price: 10000
     min_rr: 0.5

@@ -130,7 +130,7 @@ class TestCurrentLiveConfig:
         text = "\n".join(log_effective_limits(live_engine, "live", 22_000))
         assert "enabled channels=intraday-breakingtrade-tail-analyze" in text
         assert (
-            "strategy BREAKINGTRADE-TAIL price band=250-10000 min_sl_pct=0.25% (0 = no filter) "
+            "strategy BREAKINGTRADE-TAIL price band=250-10000 min_sl_pct=0.40% (0 = no filter) "
             "min_rr=0.5" in text
         )
         assert "BREAKINGTRADE-RI" not in text
