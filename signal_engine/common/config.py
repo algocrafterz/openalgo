@@ -782,6 +782,20 @@ def _parse_strategy_profiles(yml: dict) -> dict[str, dict]:
                 )
             if openings:
                 entry["skip_buy_openings"] = sorted({canonical_opening(x) for x in openings})
+        # Optional pre-entry stale-price skip (poller, tail_watch): a tail whose live quote at
+        # decision time is already this many planned R (or more) toward TP1 from the plan entry
+        # is skipped. null/absent = off. Tail profile only; a number above 0 and below 1 (at 1R
+        # the quote is at TP1, which plan_trade_tail already refuses).
+        if profile.get("max_entry_adverse_r") is not None:
+            cap = profile["max_entry_adverse_r"]
+            if name != MULTI_TP_STRATEGY:
+                raise ConfigError(f"strategy_profiles.{name}.max_entry_adverse_r is only supported for {MULTI_TP_STRATEGY}")
+            if isinstance(cap, bool) or not isinstance(cap, (int, float)) or not 0.0 < cap < 1.0:
+                raise ConfigError(
+                    f"strategy_profiles.{name}.max_entry_adverse_r must be a number above 0 and "
+                    f"below 1 (multiple of planned R), got {cap!r}"
+                )
+            entry["max_entry_adverse_r"] = float(cap)
         # Optional second target for the remainder, in multiples of the planned R (TP1 = 1R).
         # null/absent = off. Honoured only with multi_tp_enabled true. Tail profile only.
         if profile.get("tp2_r") is not None:
@@ -1242,6 +1256,14 @@ def skip_buy_openings_for(cfg, strategy: str) -> frozenset:
     if not isinstance(raw, (list, tuple, set, frozenset)):
         return frozenset()
     return frozenset(c for c in (canonical_opening(x) for x in raw) if c)
+
+
+def max_entry_adverse_r_for(cfg, strategy: str) -> float | None:
+    """The pre-entry stale-price cap in planned R, or None (off: no such skip)."""
+    raw = _profile_of(cfg, strategy).get("max_entry_adverse_r")
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not 0.0 < raw < 1.0:
+        return None
+    return float(raw)
 
 
 def runner_sl_buffer(cfg, strategy: str) -> float:

@@ -18,7 +18,9 @@ THE RULES (owner, 2026-12-29)
   Levels   LONG: SL = TPO low, TP1 = entry + (close - low). SHORT: SL = TPO high,
            TP1 = entry - (high - close). TP1 exits 100% (tp_watch).
   Filters  Price band and minimum stop distance from strategy_profiles.BREAKINGTRADE-TAIL. The
-           engine applies both again, with the rest of its gates.
+           engine applies both again, with the rest of its gates. Optional profile keys add
+           poller-only skips: skip_buy_openings (buy tails on listed openings) and
+           max_entry_adverse_r (live quote already that many planned R toward TP1).
 
 STATE. The one-decision-per-stock rule lives in the outbox table (alerts.tail_decided_today):
 a queued 'trade_signal_tail' row or a 'tail_skip' row for the symbol today. It survives a poller
@@ -124,6 +126,41 @@ def _skip_buy_openings() -> frozenset:
         return skip_buy_openings_for(settings, STRATEGY)
     except Exception:  # noqa: BLE001
         return frozenset()
+
+
+def _max_entry_adverse_r() -> float | None:
+    """The profile's max_entry_adverse_r (planned R), or None when off.
+
+    None when the key is absent and on any config trouble: no skip is the unchanged behaviour,
+    so a failure here can never block a trade the strategy would otherwise take.
+    """
+    try:
+        from signal_engine.common.config import max_entry_adverse_r_for, settings
+
+        return max_entry_adverse_r_for(settings, STRATEGY)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+#: Float slack for the stale-price boundary: (275.15 - 274.75) / 0.80 is 0.49999999999996 in
+#: binary, and a quote exactly at the cap must be skipped.
+_ADVERSE_EPS = 1e-9
+
+
+def entry_adverse_r(side: str, entry, stop, quote) -> float | None:
+    """How far the quote already is from the plan entry toward TP1, in planned R.
+
+    Positive = adverse (a buy quoted above its entry, a sell below), negative = better than
+    the plan. None when any input is missing or the planned risk is not positive.
+    """
+    entry, stop, quote = _price(entry), _price(stop), _price(quote)
+    if entry is None or stop is None or quote is None:
+        return None
+    risk = abs(entry - stop)
+    if risk <= 0:
+        return None
+    sign = 1.0 if side == "buy" else -1.0
+    return sign * (quote - entry) / risk
 
 
 def _frame_openings(frame) -> dict:
@@ -480,6 +517,7 @@ def emit(frame, captured_at: datetime, now: datetime) -> int:
     seen: set = set()
     skip_openings = _skip_buy_openings()
     openings = _frame_openings(frame) if skip_openings else {}
+    max_adverse = _max_entry_adverse_r()
     try:
         contexts = tail_decisions.frame_context(frame)  # data capture only
     except Exception:  # noqa: BLE001
@@ -554,6 +592,22 @@ def emit(frame, captured_at: datetime, now: datetime) -> int:
             _skip(
                 symbol, pick, f"opening {openings[symbol]} excluded for buy tails", now,
                 entry=plan.entry, sl=plan.stop, tp=plan.targets[0], ctx=_ctx(symbol),
+            )
+            continue
+        # Config-driven (profile max_entry_adverse_r): a quote already this far toward TP1
+        # means the vendor -> poller delay ate the trade; the engine's bad-fill guard would
+        # close most such fills at once, paying two legs of charges for nothing.
+        adverse = entry_adverse_r(pick.side, plan.entry, plan.stop, plan.ltp)
+        if (
+            max_adverse is not None
+            and adverse is not None
+            and adverse >= max_adverse - _ADVERSE_EPS
+        ):
+            _skip(
+                symbol, pick,
+                f"price {plan.ltp:g} already {adverse:.2f}R toward TP1 from entry "
+                f"{plan.entry:g} (max {max_adverse:g}R)",
+                now, entry=plan.entry, sl=plan.stop, tp=plan.targets[0], ctx=_ctx(symbol),
             )
             continue
         if alerts.alert_trade_signal(plan, strategy=STRATEGY, scan_name=SCAN_NAME, kind=KIND):

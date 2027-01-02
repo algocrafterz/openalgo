@@ -1283,6 +1283,17 @@ strategy_profiles:
     # spellings such as gap_up are accepted). REVERT: remove this key (or set it to []). Restart
     # the poller only; the engine does not read it.
     skip_buy_openings: [gapUp]
+    # 2027-01-01 owner-requested analysis, hypothesis (87 trades, 4 sessions): the poller skips a
+    # tail whose live quote at decision time is already this many planned R (or more) toward
+    # TP1 from the plan entry (the TPO close), with reason "price X already 0.NNR toward TP1".
+    # The value equals risk.max_entry_slippage_r, the engine's post-fill bad-fill guard: all 5
+    # guard trips so far were quoted at >= 0.50R before the order (5 of the 6 quoted that far;
+    # 0 trips among the 81 quoted below), so those orders only paid entry + exit charges (-401
+    # sandbox net). Recorded as a Not
+    # Traded row and a tail_decisions row with the plan (shadow MAE/MFE). Both sides.
+    # Analysis: .hermes/cache/scratch/entry_distance_analysis.md. REVERT: remove this key (or
+    # set it to null). Restart the poller only; the engine does not read it.
+    max_entry_adverse_r: 0.5
     tp_levels:
       TP1: 0.5
     tp1_runner_sl_buffer: 1.0
