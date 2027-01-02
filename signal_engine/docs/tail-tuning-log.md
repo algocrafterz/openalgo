@@ -202,6 +202,12 @@ Sessions are counted from the date of the change, not from the first data. Bonfe
 | F2 | Index daily bars are missing for 2026-12-31. The `TOLERATE_D` list in `signal_engine/history/backfill_cron.sh` (line 95) holds the index symbols and CUPID, ENRIN, WOCKPHARMA. | open | After the bars exist, remove the index symbols from `TOLERATE_D`. |
 | F3 | No 15:30 poll. The poller stops by itself at 15:20. | open | Owner decides whether to extend the poller. Last 10 minutes of tails are not captured. |
 | F4 | CUPID, ENRIN, WOCKPHARMA cannot be back-filled (the broker does not serve them). | accepted | Keep them in `TOLERATE_D`. fill_results skips them. |
+| F5 | ATHERENERG 2026-12-30: a timed-out entry really filled and sat in ENTRY HOLD with no stop. `LATE_ADOPTION_ENABLED` stays False (owner rule 2026-10-26; tests pin it). The engine already logs a CRITICAL hold escalation every 10 minutes (symbol, strategy, side, quantity, evidence, NO STOP, the `--resolve-entry` command). An outgoing operator alert was NOT added: the PRD (2026-11-24) says the engine sends no outgoing Telegram of any kind and no other engine channel exists. | pending owner decision | Options: (1) keep the CRITICAL log only; (2) let the ops workflow or logscan report open holds; (3) reverse the 2026-11-24 decision for this one alert. |
+| F6 | SUPREMEIND false TP alert on a bad-fill close: a harmless race. | accepted, no change | Options considered: (1) do nothing; (2) suppress the TP alert when a bad-fill close is pending; (3) check the position before alerting. Revisit only if it causes a wrong close. |
+| F7 | 2026-01-01 `sandbox_daily_pnl` row: the snapshot job does not run because OpenAlgo is stopped at 23:59. The catch-up row has NULL realised P&L and MTM. | open | Use fills for P&L, not this row. |
+| F8 | Automatic shadow fill (commit 311d19737): close_day fills BREAKINGTRADE-TAIL shadow results after a clean backfill only. | done | After an unclean backfill, run the shadow fill by hand. |
+| F9 | Late partial leg message fix (commit bda676f50): leg P&L is no longer counted twice in the message. | done | None. |
+| F10 | T6 rule (commit acf316ddd, `max_entry_adverse_r`). Live-from date: n/a until the poller restart time is confirmed. | waiting | Record the poller restart time, then set the live-from date. |
 
 Related fact: 4 symbols had no bars in past analysis. Only 3 are named in this file. The 4th name is n/a. Other names in TOLERATE_D: COCHINSHIP, GVT&D.
 
