@@ -1,8 +1,8 @@
 """Alert-only orphan detection and entry-hold escalation.
 
 NOTHING HERE PLACES OR CANCELS AN ORDER. It reads the order book and the position book, compares
-them with what the engine tracks and holds, and logs CRITICAL (the engine's only alert channel:
-outgoing Telegram was removed in November 2026). Adoption of a fill stays disabled
+them with what the engine tracks and holds, and logs CRITICAL (its alert channel; the one outgoing Telegram message is the hold alert in
+hold_telegram.py, owner decision 2027-01-02). Adoption of a fill stays disabled
 (order_reconcile.LATE_ADOPTION_ENABLED): the owner rule is that only the operator releases a hold.
 
 2026-12-30: a timed-out ATHERENERG tail entry and a LAURUSLABS entry filled at the broker, the

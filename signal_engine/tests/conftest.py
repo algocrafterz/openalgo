@@ -404,3 +404,13 @@ def logged():
 
     with capturing() as found:
         yield found
+
+
+@pytest.fixture(autouse=True)
+def _no_real_hold_telegram(monkeypatch):
+    """No test may post to Telegram: the hold alert's sender is a no-op unless a test replaces it."""
+    from signal_engine.engine import hold_telegram
+
+    monkeypatch.setattr(hold_telegram, "_send_fn", lambda text, chat_id, timeout=5.0: "ok")
+    monkeypatch.setattr(hold_telegram, "_read_env", lambda: {})
+    hold_telegram.reset()

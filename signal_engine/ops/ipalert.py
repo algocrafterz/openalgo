@@ -4,7 +4,7 @@ The broker rejects the login when the public IP is not on its allow-list. The fa
 funds check does not always carry the reason (2026-11-06 reported 'Invalid openalgo apikey' while
 OpenAlgo's own log held 'INVALID_IP'), so the check also looks for INVALID_IP in today's OpenAlgo
 log. The egress IP is logged masked (a.b.xxx.xxx). Never raises. Nothing is sent to Telegram
-(outgoing notifications were removed in November 2026); the open-day report carries the failed
+(the engine's only Telegram post is the entry-hold alert); the open-day report carries the failed
 broker check.
 """
 

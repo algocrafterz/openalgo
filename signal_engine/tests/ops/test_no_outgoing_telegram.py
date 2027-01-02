@@ -110,7 +110,8 @@ ALLOWED: dict[str, dict[str, str]] = {
         "telegram host": (
             "INBOUND SIGNAL TRANSPORT: the Bot API URL send() posts trade signals to, so the "
             "engine's Telethon listener reads them back and trades them. send() refuses every "
-            "kind outside _SIGNAL_KINDS, so no notification can go through it"
+            "kind outside _SIGNAL_KINDS; the one notification is send_operator() (entry-hold "
+            "alert, owner decision 2027-01-02), which takes an explicit chat id"
         ),
         "sendMessage": (
             "INBOUND SIGNAL TRANSPORT: the Bot API method in that same URL (_TELEGRAM_API)"

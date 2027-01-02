@@ -920,6 +920,20 @@ orphan_watch:
   hold_escalation_age_minutes: 5
   hold_re_alert_seconds: 600
 
+# ── Hold Telegram alert (2027-01-02) ─────────────────────
+# Owner decision: the ONE outgoing Telegram message the engine makes. When an entry hold is
+# escalated (orphan_watch.hold_escalation, same cadence) the text is also posted by
+# signal_engine/engine/hold_telegram.py. Paper mode posts to the signal-engine-analyze channel,
+# live mode to signal-engine-live, using the bot token BREAKINGTRADE_BOT_TOKEN. The two chat ids
+# are not stored here: these keys NAME the .env variables that hold them. A missing variable
+# means no send and one warning. `enabled: false` (or removing this section) switches it off.
+hold_telegram:
+  enabled: true
+  analyze_chat_id_key: SIGNAL_ENGINE_ANALYZE_CHAT_ID
+  live_chat_id_key: SIGNAL_ENGINE_LIVE_CHAT_ID
+  # Seconds before the post is abandoned (it runs on a daemon thread, never on the engine loop).
+  timeout_seconds: 5
+
 # ── BreakingTrade tail entry latency (2026-12-30) ─────────
 # Read by signal_engine/common/latency_config.py. Every key is required; a missing or invalid key stops
 # the poller and the engine at start-up (no silent default).

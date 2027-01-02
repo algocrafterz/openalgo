@@ -4,7 +4,7 @@ Startup: auto-login with TOTP, verify broker auth, log the startup summary.
 Shutdown: log the shutdown summary and revoke the broker session (scheduled stop only).
 Squareoff: cancel all pending orders and close all MIS positions (3:02 PM failsafe).
 
-Nothing here sends to Telegram (outgoing notifications were removed in November 2026). Every
+Nothing here sends to Telegram (the only engine post is the entry-hold alert, hold_telegram.py). Every
 failure is logged with logger.error or logger.exception and keeps its exit code.
 
 Usage:

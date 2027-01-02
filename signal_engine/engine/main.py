@@ -22,7 +22,7 @@ from loguru import logger
 
 from signal_engine.engine import executor as _executor
 from signal_engine.intake import freshness
-from signal_engine.engine import order_reconcile, orphan_config, orphan_watch, startup
+from signal_engine.engine import hold_telegram, order_reconcile, orphan_config, orphan_watch, startup
 from signal_engine.engine.api_client import (
     MarginAPIError,
     cancel_order,
@@ -3425,7 +3425,7 @@ async def _sweep_entry_hold(pending, now: datetime) -> None:
 def _escalate_entry_hold(pending, now: datetime) -> None:
     """Alert-only: a hold with a definite fill, or an old one, is escalated with the exact command.
 
-    Sends nothing and adopts nothing (see orphan_watch). Never raises into the sweep.
+    Adopts nothing (see orphan_watch); the only outgoing message is hold_telegram's operator alert. Never raises into the sweep.
     """
     try:
         text = orphan_watch.hold_escalation(
@@ -3433,6 +3433,7 @@ def _escalate_entry_hold(pending, now: datetime) -> None:
         )
         if text:
             logger.critical(text)
+            hold_telegram.notify(pending, text)
     except Exception:  # noqa: BLE001 - an alert must never break the sweep
         logger.exception(f"Entry hold escalation failed for {pending.symbol} [{pending.strategy}]")
 

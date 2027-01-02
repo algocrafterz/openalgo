@@ -6483,7 +6483,7 @@ nets positions per symbol, so the broker-side position is the sum; the engine at
 
 ## Telegram notification cleanup (2026-11-24)
 
-Owner decision: the signal_engine sends no outgoing Telegram notification of any kind. Strategy
+Owner decision: the signal_engine sends no outgoing Telegram notification of any kind. The single exception (owner decision 2027-01-02) is the unresolved entry-hold alert (`engine/hold_telegram.py`), sent to the signal-engine-analyze (paper) or signal-engine-live channel and switched by `hold_telegram.enabled` in config.yaml. Strategy
 channels remain inbound signal sources. This section supersedes every earlier notification
 passage in this file (outcome mirroring 2026-09-11, strategy cards, BTST channels, the pinned day
 summary, `notify_level`, the admin channel, Telegram ops alerts, the close-day line, the

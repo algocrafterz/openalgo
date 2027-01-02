@@ -425,6 +425,11 @@ def _credentials(kind: str = None) -> tuple:
     return token, (chat.strip() if chat else chat)
 
 
+def _post(token: str, payload: dict, timeout: float):
+    """The one Bot API call. The URL carries the token: callers never log it or an exception."""
+    return httpx.post(_TELEGRAM_API.format(token=token), json=payload, timeout=timeout)
+
+
 def send(text: str, kind: str = None, monospace: bool = False) -> tuple[bool, int | None]:
     """Deliver one message to the channel that `kind` belongs to.
 
@@ -471,11 +476,7 @@ def send(text: str, kind: str = None, monospace: bool = False) -> tuple[bool, in
     else:
         payload["text"] = text
     try:
-        response = httpx.post(
-            _TELEGRAM_API.format(token=token),
-            json=payload,
-            timeout=15,
-        )
+        response = _post(token, payload, 15)
         if response.status_code == 200:
             try:
                 message_id = response.json().get("result", {}).get("message_id")
@@ -495,6 +496,29 @@ def send(text: str, kind: str = None, monospace: bool = False) -> tuple[bool, in
     except Exception as exc:  # noqa: BLE001 - alerting must never break collection
         print(f"  [alerts] delivery failed: {type(exc).__name__}: {exc}")
         return False, None
+
+
+def send_operator(text: str, chat_id: str, timeout: float = 5.0) -> str:
+    """Post one operator alert (engine hold escalation) to an explicit chat id. Never raises.
+
+    Owner decision 2027-01-02: the single outgoing notification the engine makes. Same bot token
+    and Bot API transport as send(). Returns a short result for the caller to log: "ok",
+    "http <status>", "no token", "no chat" or an exception CLASS NAME. Neither the URL nor an
+    exception message is ever returned or printed: the bot token sits in the URL.
+    """
+    token = _clean_token(_env().get("BREAKINGTRADE_BOT_TOKEN"))
+    chat = str(chat_id or "").strip()
+    if not token:
+        return "no token"
+    if not chat:
+        return "no chat"
+    try:
+        response = _post(
+            token, {"chat_id": chat, "text": text, "disable_web_page_preview": True}, timeout
+        )
+    except Exception as exc:  # noqa: BLE001 - the message may carry the URL, so only the class
+        return type(exc).__name__
+    return "ok" if response.status_code == 200 else f"http {response.status_code}"
 
 
 def channel_name_for(kind: str) -> str:
