@@ -56,6 +56,7 @@ export const navItems: NavItem[] = [
   { href: '/platforms', label: 'Platforms', icon: Layers, collapseBelow: 'xl' },
   { href: '/strategy', label: 'Strategies', icon: Boxes, collapseBelow: 'xl' },
   { href: '/logs', label: 'Logs', icon: FileBarChart, collapseBelow: 'xl' },
+  { href: '/live-tail', label: 'Live Tail', icon: Zap, collapseBelow: 'always' },
   { href: '/tools', label: 'Tools', icon: Wrench, collapseBelow: 'xl' },
 ]
 
