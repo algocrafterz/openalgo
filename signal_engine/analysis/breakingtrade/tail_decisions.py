@@ -9,7 +9,8 @@ A 'deferred' row is provisional: the stock's final decision (queued / skipped) r
 A final row is never replaced (INSERT OR IGNORE semantics), so a re-run adds nothing.
 
 The result columns (mae_r, mfe_r, close_r, first_touch, filled_at) start NULL. fill_results()
-fills them after the close from 1-minute bars; it is a manual helper, not run by anything.
+fills them after the close from 1-minute bars. close_day.sh runs it once after the backfill has
+joined, through fill_results_safe() (never raises) and main().
 """
 
 from __future__ import annotations
@@ -337,4 +338,43 @@ def fill_results(day: str, bars_source=None, path: str | None = None, force: boo
     return filled
 
 
-__all__ = ["record", "frame_context", "compute_result", "fill_results", "duckdb_bars", "db_path"]
+def fill_results_safe(day: str, bars_source=None, path: str | None = None) -> int | None:
+    """fill_results that never raises: the filled-row count, or None when it could not run.
+
+    For the end-of-day hook. Idempotent (a row with a result is not touched again), so a retry or a
+    second run adds nothing. Failures are printed, never propagated.
+    """
+    try:
+        return fill_results(day, bars_source, path)
+    except Exception as exc:  # noqa: BLE001
+        print(f"  tail: results for {day} not filled: {type(exc).__name__}: {exc}")
+        return None
+
+
+def main(argv: list[str] | None = None) -> int:
+    """`python -m signal_engine.analysis.breakingtrade.tail_decisions DAY`: always exits 0.
+
+    A failure here must never change the close-day status, so the outcome is only printed.
+    """
+    import sys
+
+    args = list(sys.argv[1:] if argv is None else argv)
+    if not args:
+        print("tail_decisions: no day given, nothing filled")
+        return 0
+    count = fill_results_safe(args[0])
+    if count is None:
+        print(f"tail_decisions: {args[0]} not filled (see the line above)")
+    else:
+        print(f"tail_decisions: {args[0]} {count} row(s) filled")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
+
+__all__ = [
+    "record", "frame_context", "compute_result", "fill_results", "fill_results_safe", "main",
+    "duckdb_bars", "db_path",
+]

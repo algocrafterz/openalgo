@@ -193,11 +193,25 @@ if [ "$(date -d "$DAY" +%u)" -eq 5 ]; then
 fi
 
 wait "$BACKFILL_PID"
+BACKFILL_RC=$?
 
 # Needs the session's 1-minute bars, so after the backfill; reads Historify only.
 step value_areas "${OPS[@]}" value-areas --day "$DAY" >> "$LOGS/ops_cron.log" 2>&1
 
 step jobs "${OPS[@]}" jobs --day "$DAY" >> "$LOGS/ops_cron.log" 2>&1
+
+# BREAKINGTRADE-TAIL shadow results (mae_r, mfe_r, close_r, first_touch) from the day's 1-minute
+# bars, so they no longer wait for a manual fill_results. Only after a clean backfill (a partial
+# store would score rows on incomplete bars). Deliberately not a step() (same as the log-scan block
+# below): idempotent, capped at 120 s, and a failure is logged and never changes the close-day
+# status, the manifest or the retry. Writes tail_decisions.db only; historify is read-only.
+if [ "$BACKFILL_RC" -eq 0 ]; then
+  timeout --kill-after=10 120 env PYTHONPATH=. "$UV" run python -m signal_engine.analysis.breakingtrade.tail_decisions "$DAY" \
+    >> "$LOGS/ops_cron.log" 2>&1 \
+    || echo "WARNING: tail_decisions fill_results failed for $DAY (close-day not affected)" >> "$LOGS/ops_cron.log"
+else
+  echo "tail_decisions fill_results skipped for $DAY: the backfill did not finish clean" >> "$LOGS/ops_cron.log"
+fi
 
 # Record the day's failed checks in the bug tracker in plain code, before the AI review, so a
 # review that cannot run (usage limit, expired sign-in, deadline) loses no finding.
