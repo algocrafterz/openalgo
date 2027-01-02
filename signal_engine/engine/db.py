@@ -422,13 +422,17 @@ def save_late_partial_leg(*, strategy: str, symbol: str, entry: float, sl: float
     try:
         conn = _get_connection()
         now = datetime.now(IST).replace(tzinfo=None).isoformat()
-        pnl_text = f"{pnl:+,.2f}" if pnl_known else "unknown"
+        # Not "P&L +x": the closing row's P&L already contains this leg (includes_leg_pnl), and a
+        # second "P&L" figure made sums of the rows' messages count the leg twice.
+        text = (
+            f"leg {pnl:+,.2f}, counted in the closing row's P&L" if pnl_known else "P&L unknown"
+        )
         conn.execute(
             _INSERT,
             (
                 strategy, Direction.EXIT.value, symbol, entry, sl, tp, quantity,
                 order_id or "-LATE-PARTIAL-", "SUCCESS",
-                f"Late partial exit ({exit_type}) confirmed: P&L {pnl_text}",
+                f"Late partial exit ({exit_type}) confirmed: {text}",
                 "", now, now,
                 f"late partial exit: {exit_type}",
                 json.dumps({

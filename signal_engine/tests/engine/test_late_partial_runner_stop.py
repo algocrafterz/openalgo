@@ -221,3 +221,37 @@ def test_known_pnl_message_keeps_the_amount():
         "SELECT message FROM trades WHERE symbol='X'"
     ).fetchone()[0]
     assert "+5.00" in msg
+
+
+def test_late_leg_message_is_not_a_second_pnl_figure():
+    """The closing row's 'P&L +x' already contains the leg (includes_leg_pnl). The leg row must not
+    also read 'P&L +y', or anything that adds the rows' P&L figures counts the leg twice
+    (JUBLFOOD 2027-01-01: +100.30 on the leg row and +40.80 cumulative on the close)."""
+    import re
+
+    from signal_engine.engine import db
+
+    db.save_late_partial_leg(
+        strategy="S", symbol="X", entry=10.0, sl=9.0, tp=12.0, quantity=5, order_id="O",
+        exit_price=11.0, pnl=5.0, exit_type="TP1", sl_after=10.0,
+    )
+    msg = db._get_connection().execute("SELECT message FROM trades WHERE symbol='X'").fetchone()[0]
+    assert "+5.00" in msg
+    assert not re.search(r"P&L\s*[+-]?\d", msg)
+    assert "closing row" in msg
+
+
+def test_late_leg_plus_close_is_one_trade_with_the_close_pnl():
+    from signal_engine.engine import db
+
+    _entry_row(Direction.LONG)
+    db.save_late_partial_leg(
+        strategy="BREAKINGTRADE-TAIL", symbol="DELHIVERY", entry=461.95, sl=457.0, tp=470.0,
+        quantity=34, order_id="L1", exit_price=464.9, pnl=100.3, exit_type="TP1", sl_after=462.0,
+    )
+    db.save_tracker_exit(
+        strategy="BREAKINGTRADE-TAIL", symbol="DELHIVERY", entry=461.95, sl=462.0, tp=470.0,
+        quantity=35, exit_price=460.0, pnl=40.8, exit_types=["TP1", "SL"], includes_leg_pnl=100.3,
+    )
+    trades = db.fetch_day_trades(db._TRADE_MODE)
+    assert [round(t["total_pnl"], 2) for t in trades] == [40.8]
