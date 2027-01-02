@@ -36,6 +36,7 @@ from services.strategy_metrics_service import (
 )
 from services.strategy_trade_enrichment import (
     add_excursions,
+    add_exit_info,
     charge_bases,
     charges_basis,
     enrich_trades,
@@ -250,7 +251,9 @@ def get_daily_performance(
         # Ratios like Sharpe mean nothing over one day; the trades themselves
         # are what a single-session view shows.
         with_excursions, covered, total = add_excursions(
-            with_hold_minutes(enriched), start_date, end_date
+            add_exit_info(with_hold_minutes(enriched), start_date, end_date),
+            start_date,
+            end_date,
         )
         response["trades"] = sorted(
             with_excursions, key=lambda t: t["closed_at"] or "", reverse=True

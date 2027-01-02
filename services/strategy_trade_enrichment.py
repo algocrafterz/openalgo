@@ -14,6 +14,7 @@ means no R for that trade.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -373,11 +374,13 @@ def enrich_trades(
     for trade, cost in zip(trades, costs, strict=True):
         stop = _match_stop(trade, index) if index else None
         risk_amount = r_multiple = net_r_multiple = entry_slippage = signal_sl = None
+        signal_entry = None
         r_exclusion = (
             None if stop is not None else (R_NO_SIGNAL_DATA if not index else R_NO_UNIQUE_MATCH)
         )
         if stop is not None:
             signal_sl = stop[1]
+            signal_entry = stop[0]
             entry_slippage = _entry_slippage(trade, stop[0])
             risk_per_share = abs(stop[0] - stop[1])
             risk_amount = round(risk_per_share * float(trade["closed_quantity"]), 2)
@@ -401,9 +404,105 @@ def enrich_trades(
                 "data_flag": trade_data_flag(trade),
                 "entry_slippage": entry_slippage,
                 "signal_sl": signal_sl,
+                "signal_entry": signal_entry,
             }
         )
     return enriched
+
+
+def _load_exit_rows(start_date: str, end_date: str, db_path: Path | None) -> dict[tuple, list]:
+    """(strategy, symbol, mode, date) -> [(exit_fill, context dict), ...] for the signal
+    engine's EXIT rows in the range. Read-only; empty if the DB is missing or unreadable."""
+    path = Path(db_path) if db_path else SIGNAL_TRADES_DB
+    if not path.exists():
+        return {}
+    conn = None
+    try:
+        conn = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=5)
+        rows = conn.execute(
+            "SELECT strategy, symbol, trade_mode, substr(executed_at, 1, 10), fill_price, context "
+            "FROM trades WHERE direction = 'EXIT' AND status = 'SUCCESS' "
+            "AND substr(executed_at, 1, 10) BETWEEN ? AND ?",
+            (start_date, end_date),
+        ).fetchall()
+    except sqlite3.Error:
+        logger.exception("Could not read exit reasons from the signal database")
+        return {}
+    finally:
+        if conn is not None:
+            conn.close()
+    index: dict[tuple, list] = {}
+    for strategy, symbol, mode, day, fill, context in rows:
+        try:
+            payload = json.loads(context) if context else {}
+        except (TypeError, ValueError):
+            payload = {}
+        if not isinstance(payload, dict) or fill is None:
+            continue
+        index.setdefault((strategy, symbol, mode, day), []).append((float(fill), payload))
+    return index
+
+
+def _num(value: Any) -> float | None:
+    try:
+        return None if value is None else float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _exit_fields(payload: dict | None) -> dict[str, Any]:
+    payload = payload or {}
+    types = payload.get("exit_types")
+    return {
+        "exit_types": [str(x) for x in types] if isinstance(types, list) else None,
+        "exit_class": payload.get("exit_class") or None,
+        "exit_cause": payload.get("reason") or None,
+        "exit_detail": payload.get("detail") or None,
+        "signal_price": _num(payload.get("signal_entry")),
+        "slippage_r": _num(payload.get("slippage_r")),
+    }
+
+
+def add_exit_info(
+    trades: list[dict], start_date: str, end_date: str, db_path: Path | None = None
+) -> list[dict]:
+    """Copies of `trades` with `exit_types`, `exit_class`, `exit_cause`, `exit_detail`,
+    `signal_price` and `slippage_r`, read from the signal engine's recorded EXIT rows.
+
+    Display only. An EXIT row is matched on strategy, symbol, mode and date, and on the exit
+    fill equal to the trade's exit price; when several rows match equally well the trade
+    gets no exit reason rather than a guess. Every field is None when unknown.
+    `signal_price` falls back to the matched entry signal's alert price (`signal_entry`).
+    """
+    index = _load_exit_rows(start_date, end_date, db_path)
+    out = []
+    for trade in trades:
+        payload = None
+        cands = index.get(
+            (
+                trade.get("strategy"),
+                trade.get("symbol"),
+                trade.get("mode"),
+                trade.get("trade_date"),
+            ),
+            [],
+        )
+        price = _num(trade.get("exit_price"))
+        if price is not None and cands:
+            tol = max(0.02, price * 0.0005)
+            near = sorted(
+                ((abs(fill - price), i) for i, (fill, _p) in enumerate(cands) if abs(fill - price) <= tol)
+            )
+            if near and (len(near) == 1 or near[0][0] < near[1][0]):
+                payload = cands[near[0][1]][1]
+            elif near:
+                labels = {json.dumps(cands[i][1].get("exit_types")) for _d, i in near}
+                payload = cands[near[0][1]][1] if len(labels) == 1 else None
+        fields = _exit_fields(payload)
+        if fields["signal_price"] is None:
+            fields["signal_price"] = _num(trade.get("signal_entry"))
+        out.append({**trade, **fields})
+    return out
 
 
 def trades_broker(rows: list) -> str:

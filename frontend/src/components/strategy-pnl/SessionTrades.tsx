@@ -8,6 +8,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { exitReason } from '@/lib/exitReason'
 import {
   basisFromCounts,
   type ChargesBasisFields,
@@ -95,6 +96,12 @@ export function SessionTrades({
               <TableHead className="text-right" title={MAE_HINT}>
                 MAE
               </TableHead>
+              <TableHead title="Why the trade closed. Hover a value for the full detail.">
+                Exit reason
+              </TableHead>
+              <TableHead className="text-right" title="Alert price of the signal">
+                Signal price
+              </TableHead>
               <TableHead>Broker</TableHead>
               <TableHead className="text-right">{chargesLabel(basis)}</TableHead>
             </TableRow>
@@ -142,6 +149,10 @@ export function SessionTrades({
                 </TableCell>
                 <TableCell className="text-right font-mono text-red-600">
                   {t.mae == null ? '—' : formatCurrency(t.mae)}
+                </TableCell>
+                <TableCell title={exitReason(t).title}>{exitReason(t).label}</TableCell>
+                <TableCell className="text-right font-mono">
+                  {t.signal_price == null ? '—' : t.signal_price.toFixed(2)}
                 </TableCell>
                 <TableCell className="text-muted-foreground">{t.broker ?? '—'}</TableCell>
                 <TableCell className="text-right font-mono text-muted-foreground">

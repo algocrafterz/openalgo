@@ -771,6 +771,17 @@ export interface PerformanceTrade extends ChargeBasesTradeFields {
   /** Rupees, positive; upper-bound estimate from 1-minute bars (single-day views only). */
   mfe?: number | null
   mae?: number | null
+  /** Recorded exit types from the signal engine, e.g. ['SL'] or ['BAD_FILL_CLOSE']; null when not matched. */
+  exit_types?: string[] | null
+  exit_class?: string | null
+  exit_cause?: string | null
+  exit_detail?: string | null
+  /** The signal's alert price for the entry. */
+  signal_price?: number | null
+  /** Entry slippage in R; recorded for bad-fill closes only. */
+  slippage_r?: number | null
+  /** Entry slippage in rupees (fill against signal price), when the signal was matched. */
+  entry_slippage?: number | null
 }
 
 export interface StrategyComparisonRow
