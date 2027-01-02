@@ -838,6 +838,11 @@ def react_logs_workflow():
     return serve_react_app()
 
 
+@react_bp.route("/live-tail", strict_slashes=False)
+def react_live_tail():
+    return serve_react_app()
+
+
 @react_bp.route("/logs/not-traded", strict_slashes=False)
 def react_logs_not_traded():
     return serve_react_app()

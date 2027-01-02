@@ -84,6 +84,7 @@ from blueprints.master_contract_status import (
     master_contract_status_bp,  # Import the master contract status blueprint
 )
 from blueprints.not_traded import not_traded_bp  # Not Traded Signals page (/logs/not-traded)
+from blueprints.live_tail import live_tail_bp  # Live Tail page (/live-tail)
 from blueprints.oiprofile import oiprofile_bp  # Import the OI Profile blueprint
 from blueprints.oitracker import oitracker_bp  # Import the OI tracker blueprint
 from blueprints.openscript import openscript_bp  # Trader authored OpenScript sources
@@ -389,6 +390,7 @@ def create_app():
     app.register_blueprint(bug_tracker_bp)  # Register Bug Tracker blueprint
     app.register_blueprint(ops_workflow_bp)  # Register Daily Workflow blueprint
     app.register_blueprint(not_traded_bp)  # Register Not Traded Signals blueprint
+    app.register_blueprint(live_tail_bp)  # Register Live Tail blueprint
     app.register_blueprint(ops_findings_bp)  # Register workflow finding-to-bug blueprint
     app.register_blueprint(ops_actions_bp)  # Register workflow run-again blueprint
     app.register_blueprint(postback_bp)  # Register broker postback (order-update webhook) blueprint
